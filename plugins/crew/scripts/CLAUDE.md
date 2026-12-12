@@ -950,8 +950,8 @@ and the two writers never overwrite each other's fields even when they interleav
 - The lock is on the SIBLING, never the state file: `atomic_write_json` replaces the
   state file's inode, so a lock on the old inode would guard nothing after the first
   write. The sweep reaps stale `*.json.lock` siblings on the same anchored globs as
-  the other artifacts, and an acquire touches the lock's mtime so a live loop's lock
-  is never reaped mid-use.
+  the other artifacts, only once their state file is gone (see Orphan Cleanup), and
+  an acquire touches the lock's mtime so a live loop's lock is never reaped mid-use.
 - The wait is BOUNDED (2s, under the hook's 5s budget in hooks.json), never an
   indefinite block. A lock that cannot be taken is a FAILED write: the Stop hook
   fails OPEN (allow + loud `systemMessage`, no write, because blocking without
@@ -1209,7 +1209,20 @@ The `session-start.py` hook cleans up stale state files on every session start:
   destructive touch there is and the refuse-to-touch contract binds it too: a
   downgraded install must not destroy a live loop it cannot even read. It leaves a
   one-line stderr note when it declines a file it would otherwise have swept.
-- Applies to `build-state-*` and `measure-twice-state-*` files
+- **Every delete re-checks under the state lock.** The scan is a snapshot, so
+  before unlinking, the sweep takes the file's sibling lock (`models.state_lock`)
+  and re-reads it: a file now missing, newer-schema, or no longer stale (freshly
+  written, or reactivated so the 7-day limit applies) is kept. The lock is tried
+  once, never waited on: a busy lock skips the file for this session start (the
+  next one retries), never deletes it unlocked.
+- **A deleted file's lock sibling stays**, including one the re-check just
+  created: a writer may be waiting on it, and unlinking it would split that writer
+  onto a new inode. It ages out through the orphan-lock reap below.
+- Applies only to crew's own state names (`state_discovery.is_loop_state_file`):
+  the exact legacy `build-state.json` / `measure-twice-state.json` or the
+  `-<id>` form. A prefix collision such as `build-statement.json` is foreign: it
+  is never deleted and never given a lock sibling. A crew-named file holding
+  non-object JSON reads as inactive and goes after 1 day.
 - **Non-state artifacts older than 7 days** are also swept, but EVERY glob is
   anchored to a crew-specific name (cleanup runs over the SHARED `~/.claude` root
   too, so a bare-suffix glob would delete foreign files):
@@ -1237,7 +1250,11 @@ The `session-start.py` hook cleans up stale state files on every session start:
     `build-state-*.json.lock` and the measure-twice pair), NEVER a bare `*.lock`.
     An acquire touches the lock's mtime, so only locks whose loop is long gone reach
     the age threshold: deleting one mid-use would split that loop's writers across
-    two inodes.
+    two inodes. An aged lock is reaped only as an orphan: its state file must be
+    absent, the sweep then takes the lock non-blocking (held means a live writer,
+    so it is kept), and while holding it re-checks that the state file is still
+    absent, the lock still past 7 days, and the path still names the inode it
+    holds (a concurrent sweep may have reaped it and a writer re-created it).
 
 **Review-run + debate dirs: REPORTED, never deleted here.** `session-start` no
 longer `rmtree`s review-run dirs (`.crew/reviews/<session>/run-*`) or stale debate

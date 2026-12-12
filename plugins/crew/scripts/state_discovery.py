@@ -113,14 +113,17 @@ def is_active_value(value: object) -> bool:
 def is_loop_state_file(filename: str) -> bool:
     """Check if a filename is a loop state file (legacy or session-scoped).
 
-    Matches:
+    Matches ONLY the names crew writes: the exact legacy name or the hyphen +
+    session-id form, the same anchoring as the cleanup globs. A prefix collision
+    (``build-statement.json``) is foreign: the cleanup sweep runs over the shared
+    ``~/.claude`` root and must never delete or lock it.
     - build-state.json / build-state-abc123.json
     - measure-twice-state.json / measure-twice-state-xyz789.json
     """
-    return (
-        (filename.startswith("build-state")
-         or filename.startswith("measure-twice-state"))
-        and filename.endswith(".json")
+    return any(
+        filename == f"{prefix}.json"
+        or (filename.startswith(f"{prefix}-") and filename.endswith(".json"))
+        for prefix in ("build-state", "measure-twice-state")
     )
 
 

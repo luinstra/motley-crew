@@ -28,9 +28,15 @@ if sys.version_info < (3, 11):
     print(_DIAG, file=sys.stderr)
     sys.exit(0)
 
+import os
 import re
 import time
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # non-POSIX: the orphan-lock reap falls back to its re-checks alone
+    fcntl = None
 
 import artifact_prune
 from models import (
@@ -51,7 +57,10 @@ from models import (
     DEFAULT_DEADLINE_MINUTES,
     DEFAULT_MAX_STOP_FIRES,
     LOAD_FUTURE_SCHEMA,
+    LOAD_MISSING,
     LOAD_OK,
+    state_lock,
+    StateLockError,
 )
 from state_discovery import crew_base, is_loop_state_file, is_active_state_file, is_active_value
 from host_detect import detect_host
@@ -72,11 +81,84 @@ def _emit(result: SessionStartResult) -> None:
     print(result.to_cursor_json() if is_cursor else result.to_json())
 
 
+def _sweep_limit(data) -> float:
+    """Age past which a loop state file is swept: 7 days while it claims to be
+    active, 1 day otherwise (a corrupt/unreadable file reads as inactive)."""
+    active = isinstance(data, dict) and is_active_value(data.get("active", False))
+    return MAX_AGE_SECONDS if active else STALE_INACTIVE_SECONDS
+
+
+def _unlink_if_still_stale(json_file: Path) -> bool:
+    """Delete ``json_file`` only if, re-read under its state lock, it is still
+    stale. The scan that chose it is a snapshot: a loop re-initialized,
+    reactivated, or freshly written since is kept, as is one that vanished or now
+    carries a newer schema. The lock is tried once, never waited on (cleanup is
+    best-effort inside the hook's budget), and ``StateLockError`` propagates: a
+    busy lock means skip this file this time, never delete it unlocked.
+
+    The lock sibling is left in place, including one this check just created:
+    deleting a lock a writer may be waiting on would split that writer onto a new
+    inode, so it ages out through the orphan-lock reap instead.
+    """
+    with state_lock(json_file, timeout=0):
+        current, status = read_state_json(json_file)
+        if status in (LOAD_MISSING, LOAD_FUTURE_SCHEMA):
+            return False
+        if time.time() - json_file.stat().st_mtime <= _sweep_limit(current):
+            return False
+        json_file.unlink()
+        return True
+
+
+def _reap_orphan_lock(lock_file: Path) -> bool:
+    """Delete an aged state lock whose state file is gone.
+
+    The lock is taken non-blocking first (a holder is a live writer: keep it),
+    and while it is held the state file's absence, the lock's age, and that the
+    path still names the held inode are checked again. An acquire touches the
+    lock's mtime before it waits, so a writer that opened it since the scan
+    reads as young and is kept.
+    """
+    state_file = lock_file.with_suffix("")
+    if state_file.exists():
+        return False
+    try:
+        fd = os.open(str(lock_file), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        if fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+        if state_file.exists():
+            return False
+        held = os.fstat(fd)
+        if time.time() - held.st_mtime <= MAX_AGE_SECONDS:
+            return False
+        # Another sweep may have reaped the inode we opened and a writer re-created
+        # the path since: unlink only if the path still names the inode we hold.
+        current = os.stat(lock_file)
+        if (current.st_dev, current.st_ino) != (held.st_dev, held.st_ino):
+            return False
+        # shortcut: a writer that opened this lock but has not yet touched it can
+        # still lock the unlinked inode; the 7-day age gate means no live loop is
+        # that writer, so upgrade only if locks are ever reaped young.
+        lock_file.unlink()
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
 def cleanup_stale_files(directory: Path) -> None:
     """Remove stale state files, preserving active sessions.
 
     - Inactive state files older than 1 day: delete
-    - Active state files older than MAX_AGE_DAYS (7): force-deactivate and delete
+    - Active state files older than MAX_AGE_DAYS (7): delete (no deactivate
+      step: the file is simply removed)
     - Non-state files (context-snapshot): delete if older than MAX_AGE_DAYS
     """
     if not directory.is_dir():
@@ -119,6 +201,8 @@ def cleanup_stale_files(directory: Path) -> None:
     # state filename, and swept only past MAX_AGE_DAYS. A lock in use is kept young
     # (the acquire touches its mtime), so this only reaps locks whose loop is long
     # gone: deleting one mid-use would split that loop's writers across two inodes.
+    # So a lock is reaped only as an orphan (`_reap_orphan_lock`): its state file
+    # absent and its flock free, both re-checked while holding it.
     # Same exact + `-<id>` anchoring as the rest, never a bare `*.lock`.
     non_state_patterns = [
         "context-snapshot-*.json",
@@ -145,7 +229,7 @@ def cleanup_stale_files(directory: Path) -> None:
         try:
             if is_loop_state_file(json_file.name):
                 age = now - json_file.stat().st_mtime
-                _, status = read_state_json(json_file)
+                data, status = read_state_json(json_file)
                 if status == LOAD_FUTURE_SCHEMA:
                     # Refuse to touch a newer-schema file, the same contract every
                     # other mutating path honors: deleting is the most destructive
@@ -161,16 +245,14 @@ def cleanup_stale_files(directory: Path) -> None:
                             f"not sweeping it.",
                             file=sys.stderr,
                         )
-                elif is_active_state_file(json_file):
-                    # Active but very old (>7 days) — force-deactivate and delete
-                    if age > MAX_AGE_SECONDS:
-                        json_file.unlink()
-                else:
-                    # Inactive (incl. corrupt/unreadable): delete if older than 1 day
-                    if age > STALE_INACTIVE_SECONDS:
-                        json_file.unlink()
-        except (OSError, AttributeError, KeyError, ValueError):
-            pass  # Skip files that can't be processed
+                elif status == LOAD_MISSING:
+                    continue  # vanished since the scan; nothing to sweep or lock
+                elif age > _sweep_limit(data):
+                    # Active past 7 days, or inactive (incl. corrupt/unreadable)
+                    # past 1 day. The delete re-checks under the state lock.
+                    _unlink_if_still_stale(json_file)
+        except (OSError, AttributeError, KeyError, ValueError, StateLockError):
+            pass  # Skip files that can't be processed (a busy lock included)
 
     # Clean up non-state files
     for pattern in non_state_patterns:
@@ -178,7 +260,10 @@ def cleanup_stale_files(directory: Path) -> None:
             try:
                 age = now - json_file.stat().st_mtime
                 if age > MAX_AGE_SECONDS:
-                    json_file.unlink()
+                    if json_file.name.endswith(".json.lock"):
+                        _reap_orphan_lock(json_file)
+                    else:
+                        json_file.unlink()
             except (OSError, AttributeError, KeyError, ValueError):
                 pass
 

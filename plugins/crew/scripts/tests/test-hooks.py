@@ -2590,6 +2590,291 @@ def main():
                          + list(crew_dir.glob("*-state*.json"))):
                 f.unlink()
 
+            # --- every state-file delete and orphan-lock reap re-checks under the lock ---
+            log_section("Stale state cleanup: lock-guarded re-check")
+            import contextlib as _ctx
+            import importlib.util as _ilu
+            import types as _types
+            _race_spec = _ilu.spec_from_file_location(
+                "crew_session_start_race", SCRIPT_DIR / "session-start.py")
+            _race_ss = _ilu.module_from_spec(_race_spec)
+            _race_spec.loader.exec_module(_race_ss)
+            _fcntl = _race_ss.fcntl  # None where the platform has no fcntl
+            _two_days_ago = _time.time() - (2 * 86400)
+            _eight_days_ago = _time.time() - (8 * 86400)
+            _real_state_lock = _race_ss.state_lock
+
+            def _stale_inactive(path: Path) -> None:
+                path.write_text(json.dumps({"active": False, "loop": "bl",
+                                            "task": "old", "schema": 3}))
+                os.utime(path, (_two_days_ago, _two_days_ago))
+
+            def _aged_lock(path: Path) -> None:
+                path.write_text("")
+                os.utime(path, (_eight_days_ago, _eight_days_ago))
+
+            def _cleanup_with_lock(directory: Path, lock_cm) -> None:
+                _race_ss.state_lock = lock_cm
+                try:
+                    _race_ss.cleanup_stale_files(directory)
+                finally:
+                    _race_ss.state_lock = _real_state_lock
+
+            with tempfile.TemporaryDirectory() as _race_td:
+                race_dir = Path(_race_td)
+
+                # The real lock path: the stale file goes, the lock sibling its
+                # re-check created stays for the aged-orphan sweep (no fcntl, no
+                # lock file is ever created).
+                control = race_dir / "build-state-control.json"
+                _stale_inactive(control)
+                _race_ss.cleanup_stale_files(race_dir)
+                control_lock = race_dir / "build-state-control.json.lock"
+                if not control.exists() and (control_lock.exists() or _fcntl is None):
+                    log_pass("Race cleanup removes a stale inactive file and keeps its lock sibling")
+                else:
+                    log_fail("Race cleanup removes a stale inactive file and keeps its lock sibling",
+                             "state gone, lock kept",
+                             f"state={control.exists()} lock={control_lock.exists()}")
+
+                # A writer lands between the scan and the delete: fresh, kept.
+                refreshed = race_dir / "measure-twice-state-fresh.json"
+                _stale_inactive(refreshed)
+
+                @_ctx.contextmanager
+                def _refreshing_lock(path, *a, **k):
+                    with _real_state_lock(path, *a, **k):
+                        os.utime(path, None)
+                        yield
+
+                _cleanup_with_lock(race_dir, _refreshing_lock)
+                if refreshed.exists():
+                    log_pass("Race cleanup keeps a file made fresh between scan and delete")
+                else:
+                    log_fail("Race cleanup keeps a file made fresh between scan and delete",
+                             "kept", "deleted")
+
+                # Reactivated but still 2 days old: only the re-read verdict
+                # (active, so the 7-day limit) can save it.
+                revived = race_dir / "build-state-revived.json"
+                _stale_inactive(revived)
+
+                @_ctx.contextmanager
+                def _reactivating_lock(path, *a, **k):
+                    with _real_state_lock(path, *a, **k):
+                        path.write_text(json.dumps({"active": True, "loop": "bl",
+                                                    "task": "back", "schema": 3}))
+                        os.utime(path, (_two_days_ago, _two_days_ago))
+                        yield
+
+                _cleanup_with_lock(race_dir, _reactivating_lock)
+                if revived.exists():
+                    log_pass("Race cleanup keeps a file reactivated between scan and delete")
+                else:
+                    log_fail("Race cleanup keeps a file reactivated between scan and delete",
+                             "kept", "deleted")
+
+                # Rewritten by a newer crew between scan and delete, still old
+                # enough to sweep: only refuse-to-touch can save it.
+                upgraded = race_dir / "build-state-upgraded.json"
+                _stale_inactive(upgraded)
+
+                @_ctx.contextmanager
+                def _upgrading_lock(path, *a, **k):
+                    with _real_state_lock(path, *a, **k):
+                        path.write_text(json.dumps({"active": False, "loop": "bl",
+                                                    "task": "newer", "schema": 99}))
+                        os.utime(path, (_two_days_ago, _two_days_ago))
+                        yield
+
+                _cleanup_with_lock(race_dir, _upgrading_lock)
+                if upgraded.exists():
+                    log_pass("Race cleanup keeps a file rewritten to a newer schema between scan and delete")
+                else:
+                    log_fail("Race cleanup keeps a file rewritten to a newer schema between scan and delete",
+                             "kept", "deleted")
+                for _f in (refreshed, revived, upgraded):
+                    _f.unlink(missing_ok=True)
+
+                # Vanished before the locked re-read: nothing deleted, no error.
+                vanished = race_dir / "build-state-vanished.json"
+                _stale_inactive(vanished)
+
+                @_ctx.contextmanager
+                def _vanishing_lock(path, *a, **k):
+                    with _real_state_lock(path, *a, **k):
+                        path.unlink()
+                        yield
+
+                _race_ss.state_lock = _vanishing_lock
+                try:
+                    vanished_result = _race_ss._unlink_if_still_stale(vanished)
+                except Exception as exc:
+                    vanished_result = exc
+                finally:
+                    _race_ss.state_lock = _real_state_lock
+                if vanished_result is False:
+                    log_pass("Race cleanup tolerates a file that vanished before the locked re-read")
+                else:
+                    log_fail("Race cleanup tolerates a file that vanished before the locked re-read",
+                             "False, no error", repr(vanished_result))
+
+                # A busy state lock skips the file, never deletes it unlocked.
+                busy = race_dir / "build-state-busy.json"
+                _stale_inactive(busy)
+
+                @_ctx.contextmanager
+                def _busy_lock(path, *a, **k):
+                    raise _race_ss.StateLockError("simulated busy lock")
+                    yield  # pragma: no cover
+
+                try:
+                    _cleanup_with_lock(race_dir, _busy_lock)
+                    raised = None
+                except Exception as exc:
+                    raised = exc
+                if busy.exists() and raised is None:
+                    log_pass("Race cleanup skips (keeps) a file whose state lock is busy")
+                else:
+                    log_fail("Race cleanup skips (keeps) a file whose state lock is busy",
+                             "kept, no error", f"exists={busy.exists()} raised={raised!r}")
+                busy.unlink(missing_ok=True)
+
+                # Only crew's exact names are state files: a stale foreign
+                # prefix collision is neither deleted nor given a lock sibling,
+                # while crew's own non-object file is swept past 1 day.
+                foreign_list = race_dir / "build-statement.json"
+                crew_list = race_dir / "build-state-list.json"
+                for _f in (foreign_list, crew_list):
+                    _f.write_text("[]")
+                    os.utime(_f, (_two_days_ago, _two_days_ago))
+                _race_ss.cleanup_stale_files(race_dir)
+                foreign_list_lock = race_dir / "build-statement.json.lock"
+                if foreign_list.exists() and not foreign_list_lock.exists():
+                    log_pass("Cleanup leaves a stale foreign build-statement.json alone (no delete, no lock)")
+                else:
+                    log_fail("Cleanup leaves a stale foreign build-statement.json alone (no delete, no lock)",
+                             "kept, no lock",
+                             f"exists={foreign_list.exists()} lock={foreign_list_lock.exists()}")
+                if not crew_list.exists():
+                    log_pass("Cleanup sweeps a stale non-object crew state file after 1 day")
+                else:
+                    log_fail("Cleanup sweeps a stale non-object crew state file after 1 day",
+                             "deleted", "still exists")
+                foreign_list.unlink(missing_ok=True)
+                for _lf in race_dir.glob("*.lock"):
+                    _lf.unlink()
+
+                # Aged locks: kept while the state file exists, reaped as an orphan.
+                live_state = race_dir / "build-state-live.json"
+                live_state.write_text(json.dumps({"active": True, "loop": "bl",
+                                                  "task": "live", "schema": 3}))
+                live_lock = race_dir / "build-state-live.json.lock"
+                orphan_lock = race_dir / "measure-twice-state-gone.json.lock"
+                for _lf in (live_lock, orphan_lock):
+                    _aged_lock(_lf)
+                _race_ss.cleanup_stale_files(race_dir)
+                if live_lock.exists():
+                    log_pass("Cleanup keeps an aged state lock whose state file exists")
+                else:
+                    log_fail("Cleanup keeps an aged state lock whose state file exists",
+                             "kept", "deleted")
+                if not orphan_lock.exists():
+                    log_pass("Cleanup reaps an aged orphan state lock (state file gone)")
+                else:
+                    log_fail("Cleanup reaps an aged orphan state lock (state file gone)",
+                             "deleted", "still exists")
+
+                if _fcntl is None:
+                    print(f"{YELLOW}~ SKIP{NC}: no fcntl on this platform (sweep lock-contention tests)")
+                else:
+                    # A busy state lock is tried once, never waited on: a few
+                    # contended files must not eat the hook's whole budget.
+                    contended = race_dir / "build-state-contended.json"
+                    _stale_inactive(contended)
+                    _busy_fd = os.open(str(race_dir / "build-state-contended.json.lock"),
+                                       os.O_RDWR | os.O_CREAT, 0o600)
+                    try:
+                        _fcntl.flock(_busy_fd, _fcntl.LOCK_EX)
+                        _t0 = _time.monotonic()
+                        _race_ss.cleanup_stale_files(race_dir)
+                        _elapsed = _time.monotonic() - _t0
+                    finally:
+                        os.close(_busy_fd)
+                    if contended.exists() and _elapsed < 1.0:
+                        log_pass("Cleanup skips a file whose state lock is really held, without waiting")
+                    else:
+                        log_fail("Cleanup skips a file whose state lock is really held, without waiting",
+                                 "kept in under 1s",
+                                 f"exists={contended.exists()} elapsed={_elapsed:.2f}s")
+                    contended.unlink(missing_ok=True)
+
+                    # An aged orphan lock another process holds is kept.
+                    held_lock = race_dir / "build-state-held.json.lock"
+                    _aged_lock(held_lock)
+                    _holder = subprocess.Popen(
+                        [sys.executable, "-c",
+                         "import fcntl, os, sys\n"
+                         "fd = os.open(sys.argv[1], os.O_RDWR)\n"
+                         "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+                         "print('held', flush=True)\n"
+                         "sys.stdin.read()\n",
+                         str(held_lock)],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+                    try:
+                        _holder.stdout.readline()
+                        _race_ss.cleanup_stale_files(race_dir)
+                    finally:
+                        _holder.stdin.close()
+                        _holder.wait(timeout=10)
+                    if held_lock.exists():
+                        log_pass("Cleanup keeps an aged orphan lock another process holds")
+                    else:
+                        log_fail("Cleanup keeps an aged orphan lock another process holds",
+                                 "kept", "deleted")
+
+                    def _reap_with_flock(lock_file: Path, flock_fn) -> bool:
+                        _race_ss.fcntl = _types.SimpleNamespace(
+                            flock=flock_fn, LOCK_EX=_fcntl.LOCK_EX, LOCK_NB=_fcntl.LOCK_NB)
+                        try:
+                            return _race_ss._reap_orphan_lock(lock_file)
+                        finally:
+                            _race_ss.fcntl = _fcntl
+
+                    # The reap re-checks under the lock: a state file that appears
+                    # between the scan and the unlink keeps its lock.
+                    late_lock = race_dir / "build-state-late.json.lock"
+                    _aged_lock(late_lock)
+
+                    def _flock_then_create(fd, op):
+                        (race_dir / "build-state-late.json").write_text("{}")
+                        return _fcntl.flock(fd, op)
+
+                    reaped = _reap_with_flock(late_lock, _flock_then_create)
+                    if not reaped and late_lock.exists():
+                        log_pass("Orphan-lock reap re-checks the state file under the lock")
+                    else:
+                        log_fail("Orphan-lock reap re-checks the state file under the lock",
+                                 "kept", f"reaped={reaped} exists={late_lock.exists()}")
+
+                    # Another sweep reaped the inode this one opened and a writer
+                    # re-created the path (aged too, so only the inode check can
+                    # tell): the replacement is kept.
+                    swapped_lock = race_dir / "build-state-swapped.json.lock"
+                    _aged_lock(swapped_lock)
+
+                    def _flock_after_swap(fd, op):
+                        swapped_lock.unlink()
+                        _aged_lock(swapped_lock)
+                        return _fcntl.flock(fd, op)
+
+                    reaped = _reap_with_flock(swapped_lock, _flock_after_swap)
+                    if not reaped and swapped_lock.exists():
+                        log_pass("Orphan-lock reap keeps a lock re-created on a new inode since it opened")
+                    else:
+                        log_fail("Orphan-lock reap keeps a lock re-created on a new inode since it opened",
+                                 "kept", f"reaped={reaped} exists={swapped_lock.exists()}")
+
             # =========================================================================
             # STALE TODO CLEANUP TESTS
             # =========================================================================
@@ -3229,14 +3514,18 @@ def main():
             is_active_state_file = sd_module.is_active_state_file
 
             # is_loop_state_file — positive cases
-            for fname in ["build-state.json", "build-state-abc123.json", "measure-twice-state-xyz789.json"]:
+            for fname in ["build-state.json", "build-state-abc123.json",
+                          "measure-twice-state.json", "measure-twice-state-xyz789.json"]:
                 if is_loop_state_file(fname):
                     log_pass(f"is_loop_state_file('{fname}') -> True")
                 else:
                     log_fail(f"is_loop_state_file('{fname}')", "True", "False")
 
             # is_loop_state_file — negative cases
-            for fname in ["context-snapshot.json", "build-state.txt", "random.json"]:
+            # A prefix collision is foreign (the sweep runs over the shared ~/.claude).
+            for fname in ["context-snapshot.json", "build-state.txt", "random.json",
+                          "build-statement.json", "build-statebackup.json",
+                          "measure-twice-stateX.json"]:
                 if not is_loop_state_file(fname):
                     log_pass(f"is_loop_state_file('{fname}') -> False")
                 else:
