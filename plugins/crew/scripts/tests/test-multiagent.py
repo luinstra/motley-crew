@@ -14490,6 +14490,188 @@ def test_process_group_reaping():
               timeout=1, config_toml='[seats.gemini]\nprint_timeout = "1s"\n')
 
 
+def test_proc_supervisor():
+    """run_reaped under the supervisor matches a direct launch (output, launch
+    error, signal returncode), reaps a TERM-ignoring grandchild whose leader
+    already exited, and takes the provider down when crew itself is SIGKILLed."""
+    log_section("run_reaped: supervisor lifeline and direct-launch parity")
+    import signal as _signal
+    from multiagent.providers import _proc
+
+    def _gone(pid):
+        # A zombie still answers kill(pid, 0), so read the process state instead.
+        r = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                           capture_output=True, text=True)
+        state = r.stdout.strip()
+        # Empty stdout counts as gone only when ps itself reported no error.
+        return (not state and not r.stderr.strip()) or state.startswith("Z")
+
+    def _wait_gone(pid, limit):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if _gone(pid):
+                return True
+            time.sleep(0.05)
+        return _gone(pid)
+
+    def _read_pid(path, limit=10):
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            text = path.read_text().strip() if path.exists() else ""
+            if text:
+                return int(text)
+            time.sleep(0.02)
+        return None
+
+    def _kill(pid):
+        try:
+            os.kill(pid, _signal.SIGKILL)
+        except OSError:
+            pass
+
+    # More stdin than a pipe buffer holds: the launch handshake must not stall it.
+    payload = "x" * 200_000
+    res = _proc.run_reaped(
+        [sys.executable, "-c",
+         "import sys; d = sys.stdin.read(); sys.stdout.write(d.upper()); "
+         "sys.stderr.write('err'); sys.exit(3)"],
+        input_text=payload, timeout=30)
+    check("normal path returns (rc, stdout, stderr) with stdin intact",
+          res == (3, payload.upper(), "err"), "(3, <200KB upper>, 'err')",
+          repr(res)[:200])
+
+    fd_dir = Path("/dev/fd")
+    before = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+    try:
+        _proc.run_reaped(["/nonexistent/crew-provider"], timeout=10)
+        err = None
+    except FileNotFoundError as exc:
+        err = exc
+    after = len(list(fd_dir.iterdir())) if fd_dir.is_dir() else None
+    check("a missing binary raises FileNotFoundError naming it, leaking no fd",
+          err is not None and "/nonexistent/crew-provider" in str(err) and before == after,
+          "FileNotFoundError, fd count unchanged", f"err={err!r} fds={before}->{after}")
+
+    for sig in (_signal.SIGTERM, _signal.SIGKILL):
+        res = _proc.run_reaped(
+            [sys.executable, "-c", f"import os; os.kill(os.getpid(), {int(sig)})"],
+            timeout=10)
+        check(f"a provider killed by {sig.name} yields returncode -{int(sig)}",
+              res is not _proc.TIMEOUT and res[0] == -sig, f"-{int(sig)}", repr(res))
+
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+
+        # The leader exits at once; a backgrounded grandchild that IGNORES SIGTERM
+        # keeps stdout open, so communicate() times out with the leader gone.
+        pidfile = root / "grandchild.pid"
+        leader = root / "leader.sh"
+        leader.write_text(
+            "#!/bin/sh\n"
+            f"sh -c 'trap \"\" TERM; echo $$ > \"{pidfile}\"; exec sleep 30' &\n"
+            "exit 0\n")
+        leader.chmod(0o755)
+        saved = _proc.REAP_DEADLINE_SECONDS
+        _proc.REAP_DEADLINE_SECONDS = 1
+        try:
+            res = _proc.run_reaped([str(leader)], timeout=1)
+        finally:
+            _proc.REAP_DEADLINE_SECONDS = saved
+        gpid = _read_pid(pidfile, limit=1)
+        gone = gpid is not None and _wait_gone(gpid, 3)
+        if gpid is not None and not gone:
+            _kill(gpid)
+        check("timeout returns TIMEOUT and reaps a TERM-ignoring grandchild",
+              res is _proc.TIMEOUT and gone, "TIMEOUT, grandchild gone",
+              f"res={res!r} pid={gpid} gone={gone}")
+
+        # crew SIGKILLed mid-run: only the supervisor's live pipe can reap the
+        # provider. It ignores TERM, so this also proves the KILL escalation.
+        pidfile = root / "sleeper.pid"
+        sleeper = root / "sleeper.py"
+        sleeper.write_text(
+            "import os, signal, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+            "time.sleep(60)\n")
+        helper = root / "helper.py"
+        helper.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(SCRIPT_DIR)!r})\n"
+            "from multiagent.providers._proc import run_reaped\n"
+            f"run_reaped([sys.executable, {str(sleeper)!r}], timeout=60)\n")
+        crew = subprocess.Popen([sys.executable, str(helper)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        spid = None
+        try:
+            spid = _read_pid(pidfile)
+            crew.kill()
+            crew.wait(timeout=5)
+            gone = spid is not None and _wait_gone(spid, 10)
+        finally:
+            if crew.poll() is None:
+                crew.kill()
+            if spid is not None and not _gone(spid):
+                _kill(spid)
+        check("a SIGKILLed crew takes its TERM-ignoring provider down within 10s",
+              gone, "provider gone", f"pid={spid} gone={gone}")
+
+        # crew times out, its TERM kills the provider, then crew is SIGKILLed
+        # before its own KILL: the supervisor must still finish the escalation.
+        ppidfile, gpidfile = root / "provider.pid", root / "gc.pid"
+        provider = root / "provider.sh"
+        provider.write_text(
+            "#!/bin/sh\n"
+            f"sh -c 'trap \"\" TERM; echo $$ > \"{gpidfile}\"; exec sleep 60' &\n"
+            f"echo $$ > \"{ppidfile}\"\n"
+            "exec sleep 60\n")
+        provider.chmod(0o755)
+        helper = root / "grace.py"
+        helper.write_text(
+            "import sys\n"
+            f"sys.path.insert(0, {str(SCRIPT_DIR)!r})\n"
+            "from multiagent.providers._proc import run_reaped\n"
+            f"run_reaped([{str(provider)!r}], timeout=1)\n")
+        crew = subprocess.Popen([sys.executable, str(helper)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        ppid = gpid = None
+        try:
+            ppid, gpid = _read_pid(ppidfile), _read_pid(gpidfile)
+            # The provider dying proves the timeout TERM landed; crew's KILL is 5s out.
+            in_grace = ppid is not None and _wait_gone(ppid, 10)
+            time.sleep(0.5)
+            crew.kill()
+            crew.wait(timeout=5)
+            gone = in_grace and gpid is not None and _wait_gone(gpid, 10)
+        finally:
+            if crew.poll() is None:
+                crew.kill()
+            for pid in (ppid, gpid):
+                if pid is not None and not _gone(pid):
+                    _kill(pid)
+        check("crew SIGKILLed in the timeout grace window still loses its "
+              "TERM-ignoring grandchild within 10s",
+              gone, "grandchild gone", f"provider={ppid} grandchild={gpid} gone={gone}")
+
+        # A crew started with stdin closed gets fd 0 back from os.pipe(); the
+        # supervisor's stdio setup must not clobber its pipe ends with it.
+        helper = root / "nostdin.py"
+        helper.write_text(
+            "import os, sys\n"
+            f"sys.path.insert(0, {str(SCRIPT_DIR)!r})\n"
+            "from multiagent.providers._proc import run_reaped\n"
+            "os.close(0)\n"
+            "res = run_reaped([sys.executable, '-c', 'print(\"ok\")'], timeout=30)\n"
+            "sys.stdout.write(repr(res))\n")
+        out = subprocess.run([sys.executable, str(helper)], capture_output=True,
+                             text=True, timeout=60)
+        check("a crew with fd 0 closed still gets a normal (rc, stdout, stderr)",
+              out.stdout == repr((0, "ok\n", "")), repr((0, "ok\n", "")),
+              f"stdout={out.stdout!r} stderr={out.stderr[-300:]!r}")
+
+
 # =============================================================================
 # Seat-roster drift guard: the shipped roster + panel resolution, pinned.
 # =============================================================================
@@ -19859,6 +20041,7 @@ def main():
     test_agy_run()
     test_agy_is_available()
     test_process_group_reaping()
+    test_proc_supervisor()
     test_render()
     test_prompts()
     test_targets()

@@ -22,6 +22,51 @@
   the two paths from drifting. The parity test in `test-multiagent.py` asserts
   `render` output == `prompts.build_prompt(...)`.
 
+## Why the provider supervisor exists
+
+Every provider CLI runs through `providers/_proc.py`'s `run_reaped`, which starts
+it in its own session so a timeout can kill the whole process group, grandchildren
+included. That same session boundary detaches the provider from crew's own group,
+so when the host kills crew's shell outright (a user abort, a cancelled tool call,
+a shell timeout, all of which may arrive as SIGKILL), nothing would reap the
+provider, and it would keep running and billing with no one to read its output.
+
+On POSIX a small supervisor closes that gap. Crew launches it (`sys.executable
+-I -S -c`, stdlib only) as the leader of the new group, and it launches the provider
+inside that group. Crew holds the write end of a liveness pipe and never writes
+to it; the kernel closes it when crew dies, by any signal. EOF on that pipe makes
+the supervisor send SIGTERM to the group, wait three seconds, and then always send
+SIGKILL, so a TERM-ignoring provider or grandchild is still reaped. The
+supervisor ignores SIGTERM itself so it survives its own TERM long enough to
+escalate, and it stays single-threaded so resetting the provider's signal
+dispositions before exec is safe.
+
+The supervisor is transparent to callers. Provider stdout and stderr are the
+pipes crew reads; a provider killed by a signal is re-raised on the supervisor, so
+the returncode is the same negative value a direct launch gives; a launch failure
+crosses a separate status pipe as its errno and is re-raised as the matching
+`OSError` subclass, so a missing binary is still `FileNotFoundError`. The
+supervisor's pipe ends are moved above fd 2, so a crew started with stdin, stdout,
+or stderr closed does not get them clobbered by the provider's stdio setup.
+
+On a timeout crew closes the liveness pipe first, which hands the same TERM,
+three-second grace, KILL escalation to the supervisor; it finishes that even if
+the provider dies of the TERM at once and crew is killed during the grace. That
+holds while the provider is still running: if it had already exited (a grandchild
+holding the output pipes is what kept crew waiting), the supervisor exited with
+it and only crew's reap runs. Crew then runs its own reap as the backstop: it
+signals the group by its known id (the supervisor's pid) even after the leader
+has exited, escalating TERM to KILL until the group is empty. Because the supervisor ignores TERM and sits out its grace, a
+timed-out call takes about three seconds longer to return. Non-POSIX platforms
+launch the provider directly and keep only crew's reap.
+
+Accepted residuals, both marked `shortcut:` in the code: the supervisor does not
+reap a grandchild that outlives a provider which exited normally (it exits with
+the provider, and waiting on the group would stall every call on a daemonized
+child); crew's timeout reap still catches one that holds the output pipes, unless
+crew itself dies mid-reap, while a daemon that closed them escapes. And a group id can in principle be reused between the group emptying and
+a late signal.
+
 ## agy seat re-validation (history)
 
 The agy-channel seat (then named `agy`, now `gemini`) was re-validated 2026-07-01: a 3-run `crew probe agy` = pass/pass/pass

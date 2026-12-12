@@ -61,6 +61,7 @@ multiagent/
 ├── findings.py          # PURE parser + complete-linkage grouping + grouped-digest renderer (no I/O, no model calls, never raises); powers `collect --group`
 └── providers/
     ├── __init__.py      # ProviderResult (six-field core plus optional channel, continuation, and run stamps), Provider ABC (external adapter: run() + supports_workspace_write + supports_continuation), registry + known_seat_names()
+    ├── _proc.py         # run_reaped, the one provider subprocess runner: own process group reaped TERM then KILL by its known pgid on timeout; on POSIX a supervisor leads the group and kills it on live-pipe EOF (crew died, or crew's timeout closed the pipe to hand it the escalation), preserving output, signal returncodes, and launch errors (WHY → engine-notes)
     ├── codex.py         # CodexProvider — the live codex model-seats (`codex exec - --sandbox read-only -o <tmp>`, prompt via stdin); each seat's name/model/reasoning_effort arrives from its SeatSpec, so a `[seats.<name>]` codex row in config is a first-class seat
     ├── cursor.py        # CursorProvider — the live cursor model-seats; each seat is driven by its SeatSpec, so a `[seats.<name>]` cursor row in config is a first-class seat
     ├── agy.py           # AgyProvider (default panel) - `agy -p <prompt> --model … --sandbox` (NOT --dangerously-skip-permissions)
