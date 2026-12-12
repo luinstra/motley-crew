@@ -11,6 +11,7 @@ verified tag are expectations, not guarantees.
 - The marker table adopts CODEX_THREAD_ID and CODEX_SANDBOX_NETWORK_DISABLED; CODEX_CI is observed but not adopted because a CI-flavored name is the likeliest future collision (verified: probe 2026-08-12 S1/P1 and S2/P1, codex 0.147.0)
 - Codex does NOT emulate Claude: CLAUDECODE and CLAUDE_CODE_ENTRYPOINT are absent, in both captures (verified: probe 2026-08-12 S1/P1 and S2/P1, codex 0.147.0)
 - Unaided detection before the marker fill read unknown, the conservative fallback; with markers filled it reads codex, and the CREW_HOST=codex export remains an operator override, no longer mandatory (verified: probe 2026-08-12 S1/P0, codex 0.147.0)
+- A Codex session launched from Pi's bash tool inherits Pi's markers, and Pi wins detection; export CREW_HOST=codex in that session (inferred: host_policy.py precedence)
 - Prefix matching on CODEX is unusable as a detector: genuine Claude hosts carry CODEX_COMPANION_* companion vars, so only the exact adopted names count (inferred: recorded Claude-host capture)
 - CLAUDE_PROJECT_DIR is unset in this host, so crew_base() resolves from the process cwd; run crew commands from the project root (verified: probe 2026-08-12 S1/P0, codex 0.147.0)
 - The crew plugin installs via the codex plugin CLI to ~/.codex/plugins/cache/<marketplace>/<plugin>/<version>/crew, depth 6 from ~/.codex, so a locate walk needs -maxdepth 6 (verified: probe 2026-08-12 S1/P0, codex 0.147.0)

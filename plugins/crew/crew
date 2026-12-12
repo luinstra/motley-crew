@@ -45,6 +45,19 @@ if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 # -----------------------------------------------------------------------------
 
+import os  # noqa: E402
+
+import pi_context  # noqa: E402
+
+# `pi-root <dir>` gives a non-Python caller the same project-root rule; it exits
+# before the engine import to stay cheap.
+if __name__ == "__main__" and len(sys.argv) == 3 and sys.argv[1] == "pi-root":
+    print(pi_context.project_root(Path(sys.argv[2])))
+    raise SystemExit(0)
+# A call from Pi's bash tool carries the live PI_SESSION_ID: map it to the session,
+# host and root the engine and `crew state` read, so Pi recipes need no env prefix.
+pi_context.apply_bash_context(os.environ)
+
 from multiagent.cli import main  # noqa: E402
 
 if __name__ == "__main__":

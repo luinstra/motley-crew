@@ -20,10 +20,10 @@ tuning (``[dispatch.<kind>]``, keys declared by each provider class's
     cwd that is itself a terminal ``.crew`` artifact dir re-anchors to its parent
     with a one-time stderr advisory: the ONE resolver every ``.crew/`` path in the
     codebase now derives from, state layer and review engine alike),
-  * harness   the CURRENT host's own user file, ``~/.claude/crew-config.toml`` or
-    ``~/.codex/crew-config.toml`` (the host is ``channels.current_host()``; a
-    Cursor or unknown host has no harness file, and another host's file is never
-    read), and
+  * harness   the CURRENT host's own user file, ``~/.claude/crew-config.toml``,
+    ``~/.codex/crew-config.toml`` or ``~/.pi/crew-config.toml`` (the host is
+    ``channels.current_host()``; a Cursor or unknown host has no harness file,
+    and another host's file is never read), and
   * shared    ``~/.crew-config.toml`` (resolved against ``$HOME`` via
     ``Path.home()``).
 
@@ -92,7 +92,7 @@ class ConfigLayer:
 
 
 # The hosts that own a user config file, and its dir under $HOME.
-_HARNESS_DIRS = {"claude": ".claude", "codex": ".codex"}
+_HARNESS_DIRS = {"claude": ".claude", "codex": ".codex", "pi": ".pi"}
 
 # Parsed files, keyed by path: (data, loaded).
 _layer_cache: dict[Path, tuple[dict, bool]] = {}
@@ -124,8 +124,9 @@ def _global_config_path() -> Path:
 
 
 def harness_config_path(host: str) -> Path | None:
-    """``host``'s own user config (``~/.claude/crew-config.toml`` or
-    ``~/.codex/crew-config.toml``), or ``None`` for a host without one."""
+    """``host``'s own user config (``~/.claude/crew-config.toml``,
+    ``~/.codex/crew-config.toml`` or ``~/.pi/crew-config.toml``), or ``None`` for
+    a host without one."""
     directory = _HARNESS_DIRS.get(host)
     return Path.home() / directory / "crew-config.toml" if directory else None
 
@@ -685,8 +686,8 @@ def _extract_deadline_minutes(data: dict, layer: str) -> int | None:
     # live outside the project and take an out-of-band edit, while the project
     # .crew/config.toml sits in the tree the bounded agent writes to routinely,
     # which would make the opt-out one Write away from the thing it bounds.
-    # The harness file (~/.claude/crew-config.toml or ~/.codex/crew-config.toml,
-    # selected by the detected host or CREW_HOST) is a user file, so it can honor 0.
+    # The harness file (~/.claude, ~/.codex or ~/.pi crew-config.toml, selected
+    # by the detected host or CREW_HOST) is a user file, so it can honor 0.
     #
     # This closes the ROUTINE channels (templated CLI, in-tree config), which is
     # the whole promise: like every bound here, it is a convention, not a
@@ -701,8 +702,8 @@ def _extract_deadline_minutes(data: dict, layer: str) -> int | None:
         _warn_once(
             f"deadline_minutes:{layer}",
             f"[tuning].deadline_minutes = 0 (no deadline) is honored only in "
-            f"a user file (the current host's ~/.claude/crew-config.toml or "
-            f"~/.codex/crew-config.toml, or the shared ~/.crew-config.toml); "
+            f"a user file (the current host's ~/.claude, ~/.codex or ~/.pi "
+            f"crew-config.toml, or the shared ~/.crew-config.toml); "
             f"ignoring it here",
         )
         return None

@@ -19,6 +19,7 @@ A Claude Code plugin for persistence, specialized agents, and tech-stack guidanc
 - **Claude Code** is the full experience: 8 agents, Stop-enforced persistence loops, and sk stack detection.
 - **Codex** is supported; see [`plugins/crew/docs/codex-host.md`](plugins/crew/docs/codex-host.md).
 - **Cursor** is supported: commands import, hooks deliver, and the one-shot flows (review, dispatch, debate) run end to end. Persistence loops are enabled, with two caveats: stop-coercion is unverified on this host, so a loop's Stop-hook enforcement is best-effort there, and the hooks only emit Cursor-shaped output when the host is bound (export `CREW_HOST=cursor` in the shell that launches Cursor, until automatic detection ships). Subagent-dependent commands are unsupported. See [`plugins/crew/docs/cursor-host.md`](plugins/crew/docs/cursor-host.md).
+- **Pi** is partial: a `crew` call from Pi's bash tool picks up the Pi session and project root with no env prefix, and every seat runs external there. crew ships no Pi hooks yet, so loops get no Stop-hook enforcement on Pi. Pi as a review or executor seat is separate: see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
 
 ## The Workflow
 
@@ -338,7 +339,8 @@ on this machine):
 - the **shared** file `~/.crew-config.toml`, read on every host;
 - the **harness** file for the host crew is running under:
   `~/.claude/crew-config.toml` on Claude Code, `~/.codex/crew-config.toml` on
-  Codex. Only the current host's file is read; Cursor has none. Write it by hand
+  Codex, `~/.pi/crew-config.toml` on Pi. Only the current host's file is read;
+  Cursor has none. Write it by hand
   (`/crew:init` keeps targeting the shared file) when one host needs different
   settings from the other.
 
@@ -594,7 +596,7 @@ claude-crew/
 │   │   │   ├── models.py           # Dataclasses for JSON structures
 │   │   │   ├── persistent-mode.py  # Build + measure-twice loop enforcement
 │   │   │   ├── session-start.py    # State restoration
-│   │   │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, fixtures/)
+│   │   │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
 │   │   └── docs/
 │   │       └── CLAUDE.md     # User config template
 │   └── sk/

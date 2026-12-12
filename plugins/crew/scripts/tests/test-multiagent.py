@@ -465,7 +465,8 @@ def test_child_env_scrub():
 
     check("IDENTITY_ENV_NAMES covers every host marker table",
           set(host_policy.CODEX_HOST_MARKERS + host_policy.CURSOR_HOST_MARKERS
-              + host_policy.CLAUDE_HOST_MARKERS) <= IDENTITY_ENV_NAMES,
+              + host_policy.CLAUDE_HOST_MARKERS + host_policy.PI_HOST_MARKERS)
+          <= IDENTITY_ENV_NAMES,
           "marker tables subset", repr(sorted(IDENTITY_ENV_NAMES)))
 
     # Pinned independently of IDENTITY_ENV_NAMES, so dropping one from the set fails.
@@ -1881,7 +1882,7 @@ def test_host_detection():
             invalid = channels._detect_host({"CREW_HOST": "wat"})
             repeated = channels._detect_host({"CREW_HOST": "wat"})
         expected_warning = (
-            "crew: CREW_HOST='wat' is not a known host (claude, codex, cursor); "
+            "crew: CREW_HOST='wat' is not a known host (claude, codex, cursor, pi); "
             "treating the host as unknown (no native channel)\n"
         )
         check("invalid CREW_HOST -> unknown with exact one-time warning",

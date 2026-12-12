@@ -21,10 +21,11 @@ scripts/
 ├── models.py            # Dataclasses for all JSON structures
 ├── persistent-mode.py   # Stop hook: enforces continuation
 ├── session-start.py     # SessionStart hook: restores state
-├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Codex > Cursor > Claude (stdlib, shared by hooks and engine)
+├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Pi > Codex > Cursor > Claude (stdlib, shared by hooks and engine)
+├── pi_context.py        # Pi bash-tool identity: maps PI_SESSION_ID to the session, CREW_HOST=pi and the project root before the engine loads (stdlib; the dispatcher calls it, and `crew pi-root <dir>` exposes its root rule)
 ├── host_detect.py       # Hook-side host detector, a thin wrapper over host_policy (never imports the engine)
 ├── artifact_prune.py    # ENUMERATE-only stale-artifact finder (single source shared by `crew swab` + the session-start reporter); never deletes
-├── tests/               # Unit tests (test-hooks.py, test-multiagent.py, fixtures/)
+├── tests/               # Unit tests (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
 └── multiagent/          # Multi-model review/council engine (see below)
 ```
 
@@ -40,16 +41,29 @@ the engine returns. A missing external CLI produces a named skipped result.
 
 Host selection is explicit when needed: `CREW_HOST=claude` selects the native
 Claude Task channel, `CREW_HOST=codex` selects the Codex-host external fallback,
-and `CREW_HOST=cursor` selects the Cursor-host external route. With no override,
-detection applies `host_policy.py`'s marker tables in Codex > Cursor > Claude
-order; the hooks (`host_detect.py`) and the engine (`channels.py`) both delegate
-to it, so there is one table. An unknown host has no native channel and keeps
+`CREW_HOST=cursor` selects the Cursor-host external route, and `CREW_HOST=pi`
+selects the Pi host, where every seat (Claude seats included) runs external. With
+no override, detection applies `host_policy.py`'s marker tables in Pi > Codex >
+Cursor > Claude order (Pi's marker is `PI_CODING_AGENT`); the hooks
+(`host_detect.py`) and the engine (`channels.py`) both delegate to it, so there
+is one table. An unknown host has no native channel and keeps
 Claude seats external. The override is process-local: it and every other host or
 session identity name (`child_env.IDENTITY_ENV_NAMES`) are scrubbed before EVERY
 external provider child, version and capability probes included, so nested crew
 calls re-detect their host. The project-dir names go too, so a nested crew in a
 write-mode seat roots at the cwd the provider pinned. Billing, auth and PATH are
 never scrubbed.
+
+A crew call from Pi's bash tool carries the live `PI_SESSION_ID`. The dispatcher
+(`pi_context.apply_bash_context`, before the engine import) maps it to
+`CLAUDE_SESSION_ID`, `CREW_HOST=pi` and a `CLAUDE_PROJECT_DIR` found from the
+shell's cwd (the nearest `.crew` up to the git top, else the git top, else the
+cwd; outside git the walk stops at `$HOME`), and drops identity inherited from an
+outer host, so a Pi recipe needs no env prefix. An explicit non-pi `CREW_HOST`
+wins and leaves the env untouched, as does a call with no `PI_SESSION_ID`; an
+explicit `--session-id` still outranks the env. A Claude or Codex session started
+from Pi's bash inherits `PI_CODING_AGENT` and a stale `PI_SESSION_ID`, so its crew
+calls detect and map as Pi; set `CREW_HOST=claude` (or `codex`) in that session.
 
 ```
 multiagent/
@@ -63,7 +77,7 @@ multiagent/
 ├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
 ├── seats.py             # The seat CATALOG loader: reads shipped `seats.toml`, merges the user's config layers per-seat-per-key, exposes merged_catalog()/merged_panels()/seat_spec()/task_seats()/group_tokens()/premium_off_seats() + PROVIDER_KINDS + the SeatSpec dataclass
 ├── seats.toml           # DATA: the shipped seat + panel catalog (`[seats.<name>]` rows, `[panels]` rosters); merged with the project/harness/shared config layers. The one place a built-in model seat is declared
-├── config.py            # THREE layers memoized per path (project `.crew/config.toml`, the current host's hand-written `~/.claude/crew-config.toml` or `~/.codex/crew-config.toml` (none on a Cursor or unknown host), shared `~/.crew-config.toml`) as `ConfigLayer` rows + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); project>harness>shared>builtin; every per-file warning names its file (`(config file: <path>)`), while the merged-catalog sweep warnings judge the folded result and name none; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
+├── config.py            # THREE layers memoized per path (project `.crew/config.toml`, the current host's hand-written `~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml` (none on a Cursor or unknown host), shared `~/.crew-config.toml`) as `ConfigLayer` rows + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); project>harness>shared>builtin; every per-file warning names its file (`(config file: <path>)`), while the merged-catalog sweep warnings judge the folded result and name none; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
 ├── render.py            # side-by-side panel + --json rendering (the faithful projection + raw-fallback)
 ├── findings.py          # PURE parser + complete-linkage grouping + grouped-digest renderer (no I/O, no model calls, never raises); powers `collect --group`
 └── providers/
@@ -343,7 +357,10 @@ Key contracts (do NOT regress):
   it is a pure path-prefix rename (identical args, output, exit codes). The old
   `cli.py` path still works (the dispatcher just imports it), but shipped commands
   emit only `crew`. Users add ONE allowlist rule (`Bash(*/crew *)`) covering the
-  engine AND `crew state …` (see below).
+  engine AND `crew state …` (see below). Before the engine import it applies
+  the Pi bash identity mapping (a no-op without `PI_SESSION_ID`), and
+  `crew pi-root <dir>` prints `pi_context.project_root(<dir>)` and exits there,
+  so a non-Python caller shares the one root rule.
 - **`render --stage-all <comma-roles>` (N→1 collapse; ad-hoc only).** Stages one
   LABELED prompt PER comma-listed role in a SINGLE call — one
   `prompt-<role>.txt` each in the FLAT session dir (never a run dir; see the
@@ -584,9 +601,9 @@ Key contracts (do NOT regress):
 - Three-layer config (env retired): tuning lives in up to THREE TOML files, highest
   first: project `.crew/config.toml`, the CURRENT host's harness file
   (`~/.claude/crew-config.toml` on a Claude host, `~/.codex/crew-config.toml` on a
-  Codex host; a Cursor or unknown host has none, and another host's file is never
-  read), and shared `~/.crew-config.toml` (`config.py`, `raw_layers()`, memoized per
-  path). The harness file is hand-written: nothing creates it (`scaffold-config`
+  Codex host, `~/.pi/crew-config.toml` on a Pi host; a Cursor or unknown host has
+  none, and another host's file is never read), and shared `~/.crew-config.toml`
+  (`config.py`, `raw_layers()`, memoized per path). The harness file is hand-written: nothing creates it (`scaffold-config`
   still targets the shared or project file), and `crew doctor`'s `config` census
   shows which layers this host reads and which loaded. Every per-file config
   warning names its file (`(config file: <path>)`), per-file seat warnings

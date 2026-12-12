@@ -20,8 +20,8 @@ $ARGUMENTS
 > `[tuning].timeout` (review, council, run, and probe seats), `[build].executor`, `[build].executor_retries`,
 > `[build].resume_executor` (default ON; `false` opts out; codex/cursor only),
 > `[panels]`). The loader also reads a hand-written harness file between those
-> two, `~/.claude/crew-config.toml` or `~/.codex/crew-config.toml` for the
-> current host; init never writes it, and `crew doctor` shows which files
+> two, `~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or
+> `~/.pi/crew-config.toml` for the current host; init never writes it, and `crew doctor` shows which files
 > loaded. Init DETECTS installed provider CLIs, then writes a **commented**
 > starter config. Not to be confused with `/crew:crew-config`, which copies
 > the CLAUDE.md operating-instructions doc and touches NO `.toml`.

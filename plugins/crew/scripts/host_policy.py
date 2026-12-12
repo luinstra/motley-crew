@@ -15,18 +15,21 @@ CODEX_HOST_MARKERS: tuple[str, ...] = (
     "CODEX_SANDBOX_NETWORK_DISABLED",
 )
 CURSOR_HOST_MARKERS: tuple[str, ...] = ()
+# Pi sets this in its own process env, so every child of a Pi session sees it.
+PI_HOST_MARKERS: tuple[str, ...] = ("PI_CODING_AGENT",)
 CLAUDE_HOST_MARKERS: tuple[str, ...] = (
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
 )
-KNOWN_HOSTS = ("claude", "codex", "cursor")
+KNOWN_HOSTS = ("claude", "codex", "cursor", "pi")
 
 
 def detect_host(env: Mapping[str, str], warn: Callable[[str, str], None]) -> str:
-    """Resolve ``CREW_HOST`` first, else markers in Codex > Cursor > Claude order.
+    """Resolve ``CREW_HOST`` first, else markers in Pi > Codex > Cursor > Claude order.
 
     Empty-valued markers count as absent. ``warn(key, message)`` reports an
-    invalid override.
+    invalid override. A Claude or Codex session launched from inside Pi
+    inherits Pi's marker and detects as pi; ``CREW_HOST`` overrides that.
     """
     override = env.get("CREW_HOST", "")
     if override:
@@ -41,6 +44,7 @@ def detect_host(env: Mapping[str, str], warn: Callable[[str, str], None]) -> str
         return "unknown"
 
     for host, markers in (
+        ("pi", PI_HOST_MARKERS),
         ("codex", CODEX_HOST_MARKERS),
         ("cursor", CURSOR_HOST_MARKERS),
         ("claude", CLAUDE_HOST_MARKERS),

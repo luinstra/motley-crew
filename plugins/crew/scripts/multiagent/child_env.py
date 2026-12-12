@@ -4,7 +4,12 @@ from __future__ import annotations
 
 import os
 
-from host_policy import CLAUDE_HOST_MARKERS, CODEX_HOST_MARKERS, CURSOR_HOST_MARKERS
+from host_policy import (
+    CLAUDE_HOST_MARKERS,
+    CODEX_HOST_MARKERS,
+    CURSOR_HOST_MARKERS,
+    PI_HOST_MARKERS,
+)
 
 # Host and session identity a provider child must not inherit, so a nested crew
 # call re-detects its own host. Auth, billing, provider settings and PATH are
@@ -13,6 +18,7 @@ IDENTITY_ENV_NAMES = frozenset({
     *CLAUDE_HOST_MARKERS,
     *CODEX_HOST_MARKERS,
     *CURSOR_HOST_MARKERS,
+    *PI_HOST_MARKERS,
     "AI_AGENT",
     "CLAUDE_CODE_CHILD_SESSION",
     "CLAUDE_CODE_EXECPATH",
@@ -26,11 +32,16 @@ IDENTITY_ENV_NAMES = frozenset({
     "CLAUDE_SESSION_ID",
     "CLAUDE_WORKING_DIRECTORY",
     "CODEX_SESSION_ID",
+    "CREW_DELEGATED_CHILD",
     "CREW_HOST",
     # Cursor's agent-shell identity, scrubbed even while its marker table is empty.
     "CURSOR_AGENT",
     "CURSOR_CONVERSATION_ID",
     "CURSOR_INVOKED_AS",
+    "PI_CODING_AGENT_SESSION_ID",
+    # Pi's bash sets this to the parent session's transcript path.
+    "PI_SESSION_FILE",
+    "PI_SESSION_ID",
 })
 
 

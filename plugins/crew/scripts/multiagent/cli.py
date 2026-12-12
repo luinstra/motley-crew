@@ -1463,8 +1463,8 @@ def _print_dispatch_options() -> None:
     """The ``dispatch --options`` listing: every provider kind's declared
     ``[dispatch.<kind>]`` keys, kinds sorted, keys in declaration order."""
     print("dispatch options: set per provider KIND under [dispatch.<kind>] in")
-    print(".crew/config.toml (project), the host's ~/.claude/crew-config.toml or")
-    print("~/.codex/crew-config.toml (harness), or ~/.crew-config.toml (shared); the")
+    print(".crew/config.toml (project), the host's ~/.claude, ~/.codex or ~/.pi")
+    print("crew-config.toml (harness), or ~/.crew-config.toml (shared); the")
     print("higher layer wins per key.")
     print()
     by_kind = dispatch_options_by_kind()
