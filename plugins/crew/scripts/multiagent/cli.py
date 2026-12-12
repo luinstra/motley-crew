@@ -1999,9 +1999,11 @@ def cmd_build_executor(args: argparse.Namespace) -> int:
     first resolve to read ``source: "state"`` and ignore a new ``--executor``;
     cancel the prior loop before starting a genuinely different build. The
     resolved value is either the sentinel (the native Task path build.md runs as
-    today) OR a catalog seat whose resolved execution is engine-runnable and
-    write-capable; anything else exits 2 naming the reason, never a silent
-    fallback.
+    today), a catalog seat that resolves native on this host (build.md spawns
+    the same ``crew:executor`` Task at the seat's pin, emitted as
+    ``task_model``), OR a catalog seat whose resolved execution is
+    engine-runnable and write-capable; anything else exits 2 naming the reason,
+    never a silent fallback.
     """
     sid = _resolve_session_id(args.session_id)
     if "<" in sid or ">" in sid:
@@ -2060,20 +2062,20 @@ def cmd_build_executor(args: argparse.Namespace) -> int:
 
     # 2. Validate. The sentinel bypasses the seat checks: it IS the Task path,
     #    which the engine never runs and which no registry knows.
-    channel = channels.native_channel(channels.current_host())
+    host = channels.current_host()
+    channel = channels.native_channel(host)
+    task_model = None
     if executor != "crew:executor":
         spec = seats.seat_spec(executor)
         if spec is None:
             print(
-                f"error: build executor {executor!r} is not an engine-runnable registered "
-                f"seat (a Task seat like opus/sonnet is orchestrator-owned and "
-                f"unrunnable by the engine; a group token like cursor names no "
-                f"single seat); registered seats: "
-                f"{', '.join(known_seat_names())}",
+                f"error: build executor {executor!r} is not a registered seat (a "
+                f"group token like cursor names no single seat); registered "
+                f"seats: {', '.join(known_seat_names())}",
                 file=sys.stderr,
             )
             return 2
-        resolved = channels.resolve_seat(spec, host=channels.current_host())
+        resolved = channels.resolve_seat(spec, host=host)
         if resolved is None:
             print(
                 f"error: executor seat '{executor}' resolves to no eligible "
@@ -2081,17 +2083,27 @@ def cmd_build_executor(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        if resolved.native or not resolved.engine_runnable:
+        if resolved.native:
+            # build.md spawns the crew:executor Task at this pin.
+            # shortcut: pin re-derived per resolve, persist it if a mid-loop model edit ever matters
+            task_model = spec.model
+        elif resolved.channel == "claude":
             print(
-                f"error: build executor {executor!r} is not an engine-runnable registered "
-                f"seat (a Task seat like opus/sonnet is orchestrator-owned and "
-                f"unrunnable by the engine; a group token like cursor names no "
-                f"single seat); registered seats: "
-                f"{', '.join(known_seat_names())}",
+                f"error: build executor {executor!r} is a Claude seat, but host "
+                f"{host!r} has no native Claude channel; a Claude seat implements "
+                f"only through the native Task route on a Claude host, because "
+                f"the claude CLI seat is read-only",
                 file=sys.stderr,
             )
             return 2
-        if not resolved.supports_workspace_write:
+        elif not resolved.engine_runnable:
+            print(
+                f"error: build executor {executor!r} resolves to channel "
+                f"{resolved.channel!r}, which the engine cannot run",
+                file=sys.stderr,
+            )
+            return 2
+        elif not resolved.supports_workspace_write:
             print(
                 f"error: build executor {executor!r} is read-only (does not "
                 f"support workspace-write); the build seam dispatches it in write "
@@ -2112,6 +2124,7 @@ def cmd_build_executor(args: argparse.Namespace) -> int:
             "resume_executor": resume_executor,
             "source": source,
             "channel": channel,
+            "task_model": task_model,
         },
         ensure_ascii=False,
     ))
@@ -6080,18 +6093,23 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resolve /crew:build's implement-step executor (active-loop stamp "
              "source: state > --executor flag > [build].executor config > "
              "builtin) and PRINT {executor, retries, resume_executor, source, "
-             "channel} JSON. An unreadable or session-mismatched active state exits 2 "
+             "channel, task_model} JSON. An unreadable or session-mismatched active state exits 2 "
              "instead of silently resolving fresh; empty or inactive state falls "
              "back to the normal chain. Validates the crew:executor sentinel "
-             "(the native Task path) OR a catalog seat whose resolved execution "
-             "is engine-runnable and supports workspace-write; a native-only "
-             "seat, group token, unknown, unresolved, or read-only seat exits 2 "
-             "naming the reason. Runs NOTHING.",
+             "(the native Task path), a seat resolved native on this host (a "
+             "Claude seat on a Claude host: the crew:executor Task at the "
+             "seat's pin, emitted as task_model, null otherwise), OR a catalog "
+             "seat whose resolved execution is engine-runnable and supports "
+             "workspace-write; a Claude seat off a Claude host, group token, "
+             "unknown, unresolved, or read-only seat exits 2 naming the reason. "
+             "Runs NOTHING.",
     )
     be.add_argument(
         "--executor", dest="executor", default=None,
         help="explicit executor seat: a write-capable subprocess seat (e.g. "
-             "luna) or the crew:executor sentinel for the default Task "
+             "luna), a Claude seat such as opus (a crew:executor Task at "
+             "that model, Claude host only), or the crew:executor sentinel "
+             "for the default Task "
              "path. Active-loop stamp source: \"state\" wins over this flag; "
              "otherwise this flag wins over [build].executor config and the "
              "builtin crew:executor.",

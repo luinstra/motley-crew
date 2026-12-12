@@ -79,7 +79,9 @@ The IMPLEMENT step defaults to `Task(crew:executor)` (Claude); `--executor
 <seat>` (start-of-`$ARGUMENTS`) routes it through an external resolved
 write-capable seat instead (or the literal `crew:executor` to force the
 default),
-the panel still gating completion. Precedence: active-loop stamp (`source: "state"`,
+the panel still gating completion. A Claude seat such as `opus` runs the same
+`crew:executor` Task at that seat's model, on a Claude host only (its claude
+CLI seat elsewhere is read-only). Precedence: active-loop stamp (`source: "state"`,
 only when an active valid loop with a non-empty stamp matches the resolved
 session) > `--executor` flag > `[build].executor` config > builtin.
 `[build].executor_retries` (int `0..2`, default `0`) retries
@@ -101,14 +103,17 @@ when the user passed one; otherwise OMIT it. Always pass the literal session id:
 "${CLAUDE_PLUGIN_ROOT}/crew" build-executor --session-id <session-id>
 ```
 
-Keep `executor`, `retries`, `resume_executor`, and `channel` from its one-line
-JSON; the builtin `crew:executor` sentinel keeps `channel` present as JSON
-`null` when no external channel is resolved. **If it exits 2, SURFACE the reason and STOP**: a misconfigured executor
-(unknown seat, native-only seat, group token, unresolved execution, or
-read-only seat) must NOT silently run as Claude.
+Keep `executor`, `retries`, `resume_executor`, `channel`, and `task_model`
+from its one-line JSON. The builtin `crew:executor` sentinel reports the host's
+native channel (`"claude"` on a Claude host, JSON `null` on a host without
+one). `task_model` is the model pin of a Claude seat resolved native on this
+host, and JSON `null` for the sentinel and for an external seat. **If it exits 2, SURFACE the reason and STOP**: a misconfigured executor
+(unknown seat, a Claude seat off a Claude host, group token, unresolved
+execution, or read-only seat) must NOT silently run as Claude.
 On a resumed loop, this command reads the active loop's frozen executor, so
 running it again after resume or compaction returns the executor the loop
-started with even without the original `--executor`; a removed or
+started with even without the original `--executor` (a stamped Claude seat
+re-emits its `task_model`); a removed or
 misconfigured seat, or an unreadable build state, exits nonzero and stops.
 After any resume or compaction, RE-RUN this resolve recipe with
 `--session-id <session-id>` before the next implement round so the frozen stamp
@@ -131,13 +136,17 @@ Step 1 and the Step 3 revision both run the IMPLEMENT step through this ONE
 block, given a task PROMPT (do NOT duplicate the fork at the two sites). The
 step yields the round's **summary**.
 
-**If `executor == "crew:executor"`** (default): spawn the executor agent with
-the caller's PROMPT verbatim (INCLUDING its `Create todos to track progress.`
-sentence); the summary is the Task's returned text:
+**If `executor == "crew:executor"` (default) OR `task_model` is non-null** (a
+Claude seat resolved native; branch on `task_model`, never `channel`): spawn
+the executor agent with the caller's PROMPT verbatim (INCLUDING its `Create
+todos to track progress.` sentence); the summary is the Task's returned text.
+Omit the `model` line only when `task_model` is null; never drop a non-null pin
+(that would run the round at the session's model, not the seat the user chose):
 
 ```
 Task(
   subagent_type="crew:executor",
+  model="<task_model>",
   prompt=<the caller's PROMPT, verbatim>
 )
 ```

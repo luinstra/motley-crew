@@ -104,17 +104,22 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   `-o` keeps ad-hoc freedom).
 - `dispatch` — write-mode single-seat WORK delegation (see below).
 - `build-executor` (RESOLVE-ONLY): prints
-  `{executor, retries, resume_executor, source, channel}` JSON for
+  `{executor, retries, resume_executor, source, channel, task_model}` JSON for
   /crew:build's implement step (active-loop stamp (`source: "state"`, only when
   an active valid loop with a non-empty stamp matches the resolved session) >
   `--executor` flag > `[build].executor` config > builtin `crew:executor`). An
   unreadable or session-mismatched active state file exits 2 rather than
   silently resolving fresh. Validates the resolved value is the `crew:executor`
-  sentinel OR a catalog seat whose resolved execution is engine-runnable and
-  supports workspace-write; a native-only seat, group token, unknown,
-  unresolved, or read-only seat exits 2 naming the reason. Runs NOTHING.
-  The builtin sentinel keeps the ``channel`` key present with JSON ``null`` when
-  no external channel is resolved.
+  sentinel, a seat resolved native on this host, OR a catalog seat whose
+  resolved execution is engine-runnable and supports workspace-write. A native
+  Claude seat (a Claude seat such as opus on a Claude host) is the
+  `crew:executor` Task at that seat's pin: `task_model` carries the pin,
+  re-derived from the catalog on every resolve (a `source: "state"` resume
+  included), and is `null` for the sentinel and for an external seat. A Claude
+  seat off a Claude host exits 2 naming the seat and the host (its claude CLI
+  seat is read-only), as do a group token, unknown, unresolved, or read-only
+  seat. Runs NOTHING. The sentinel's `channel` is the host's native channel:
+  `"claude"` on a Claude host, JSON `null` on a host without one.
 - `render` — build/stage a seat prompt; `--stage-all` collapses N stages into one call.
 - `seats` — resolve/print a panel; `--debate` prints the config-aware full debate panel.
 - `collect` — fold per-seat `<seat>.json` into a digest; `--group`/`--full`/`--report-unparsed`.

@@ -8139,6 +8139,24 @@ def test_build_md_executor_fork_sentinels():
         all_failed,
     )
 
+    # A native Claude seat executor rides the same crew:executor Task at its pin.
+    section = norm[section_start:section_end]
+    task_fence = section[section.find("Task("):section.find(")", section.find("Task("))]
+    check(
+        "build.md executor fork: the executor Task fence carries model=\"<task_model>\"",
+        'subagent_type="crew:executor"' in task_fence
+        and 'model="<task_model>"' in task_fence,
+        "crew:executor Task with model=<task_model>",
+        task_fence,
+    )
+    check(
+        "build.md executor fork: the Task branch keys on task_model, not channel",
+        "OR `task_model` is non-null" in section
+        and "branch on `task_model`, never `channel`" in section,
+        "task_model branch condition",
+        section[:400],
+    )
+
 
 def test_measure_twice_md_loop_sentinels():
     log_section("measure-twice.md loop sentinels")
@@ -19865,17 +19883,60 @@ def test_build_executor():
     parser = cli.build_parser()
     help_out = parser.format_help()
     normalized_help = " ".join(help_out.split())
-    check("build-executor help documents resume_executor",
-          "{executor, retries, resume_executor, source, channel} JSON" in normalized_help,
-          "help includes resume_executor", help_out)
+    check("build-executor help documents resume_executor and task_model",
+          "{executor, retries, resume_executor, source, channel, task_model} JSON"
+          in normalized_help,
+          "help includes resume_executor and task_model", help_out)
 
-    # A Task seat (opus) and a group token (cursor) both fail the
-    # subprocess-registry gate -> exit 2, stderr-only, NO stdout JSON.
-    with project_config('[build]\nexecutor = "opus"\n'):
+    # A Claude seat resolved native (the suite pins CREW_HOST=claude) is a valid
+    # executor: build.md spawns the crew:executor Task at the seat's pin.
+    with project_config(""):
+        rc, out, err = _run_be_fresh("opus")
+        j = json.loads(out) if out.strip() else {}
+        check("--executor opus on a Claude host -> exit 0, task_model opus",
+              rc == 0 and j.get("executor") == "opus" and j.get("channel") == "claude"
+              and j.get("task_model") == "opus" and j.get("source") == "flag",
+              "opus/claude/task_model=opus/flag", f"rc={rc} out={out!r} err={err!r}")
+    for name in ("opus", "fable"):
+        with project_config(f'[build]\nexecutor = "{name}"\n'):
+            rc, out, err = _run_be_fresh()
+            j = json.loads(out) if out.strip() else {}
+            check(f"[build].executor={name} -> source config, task_model {name}",
+                  rc == 0 and j.get("executor") == name and j.get("source") == "config"
+                  and j.get("channel") == "claude" and j.get("task_model") == name,
+                  f"{name}/config/task_model={name}", f"rc={rc} out={out!r} err={err!r}")
+    with project_config(
+        '[seats.house-claude]\nvia = ["claude"]\nmodel = "haiku"\n'
+        '[build]\nexecutor = "house-claude"\n'
+    ):
         rc, out, err = _run_be_fresh()
-        check("executor=opus (Task seat) -> exit 2 naming Task-seat, no stdout",
-              rc == 2 and "opus" in err and "Task seat" in err and out.strip() == "",
-              "exit2 Task-seat", f"rc={rc} out={out!r} err={err!r}")
+        j = json.loads(out) if out.strip() else {}
+        check("config-declared Claude seat -> task_model is its pin (haiku)",
+              rc == 0 and j.get("executor") == "house-claude"
+              and j.get("task_model") == "haiku",
+              "house-claude/task_model=haiku", f"rc={rc} out={out!r} err={err!r}")
+    with project_config(""):
+        rc, out, err = _run_be_fresh()
+        j = json.loads(out) if out.strip() else {}
+        check("sentinel -> task_model key present as null",
+              rc == 0 and "task_model" in j and j["task_model"] is None,
+              "task_model null", f"rc={rc} out={out!r}")
+    with project_config('[build]\nexecutor = "luna"\n'):
+        rc, out, err = _run_be_fresh()
+        j = json.loads(out) if out.strip() else {}
+        check("external codex seat -> task_model key present as null",
+              rc == 0 and j.get("channel") == "codex"
+              and "task_model" in j and j["task_model"] is None,
+              "codex/task_model null", f"rc={rc} out={out!r}")
+    with crew_config(project="", host="codex"):
+        rc, out, err = _run_be_fresh("opus")
+        check("--executor opus on a Codex host -> exit 2 naming host and read-only cause",
+              rc == 2 and out.strip() == "" and "'opus'" in err
+              and "'codex'" in err and "read-only" in err,
+              "exit2 naming opus, codex host, read-only", f"rc={rc} out={out!r} err={err!r}")
+
+    # A group token (cursor) fails the registry gate -> exit 2, stderr-only,
+    # NO stdout JSON.
     with project_config('[build]\nexecutor = "cursor"\n'):
         rc, out, err = _run_be_fresh()
         check("executor=cursor (group token) -> exit 2, no stdout",
@@ -20193,10 +20254,21 @@ def test_build_executor_state_recovery():
     with project_config('[build]\nexecutor = "sol"\n') as repo:
         _write_build_state_for_dispatch(repo, "S", executor="opus")
         rc, out, err = _run_be(session_id="S")
+        payload = result_json(out)
+        check(
+            "stamped Claude seat resumes from state and re-emits its pin",
+            rc == 0 and payload.get("executor") == "opus"
+            and payload.get("source") == "state"
+            and payload.get("task_model") == "opus",
+            "exit 0/state/task_model=opus",
+            f"rc={rc} out={out!r} err={err!r}",
+        )
+        _write_build_state_for_dispatch(repo, "S", executor="bogus-seat")
+        rc, out, err = _run_be(session_id="S")
         check(
             "stamped invalid seat exits 2",
-            rc == 2 and out.strip() == "" and "opus" in err,
-            "exit 2 naming opus, no stdout",
+            rc == 2 and out.strip() == "" and "bogus-seat" in err,
+            "exit 2 naming bogus-seat, no stdout",
             f"rc={rc} out={out!r} err={err!r}",
         )
         _write_build_state_for_dispatch(repo, "S", executor="sol")
@@ -20496,7 +20568,9 @@ def test_build_executor_contract_freeze():
     from multiagent import channels, cli  # noqa: E402
     from multiagent.providers import known_seat_names  # noqa: E402
 
-    expected_keys = {"executor", "retries", "resume_executor", "source", "channel"}
+    expected_keys = {
+        "executor", "retries", "resume_executor", "source", "channel", "task_model",
+    }
 
     def run_fresh(executor_flag=None, session_id=None):
         saved_session_id = os.environ.pop("CLAUDE_SESSION_ID", None)
@@ -20517,8 +20591,10 @@ def test_build_executor_contract_freeze():
             and payload.get("source") == expected_source
             and payload.get("channel") == (
                 "claude" if payload.get("executor") == "crew:executor" else "codex"
-            ),
-            f"exit 0, keys={expected_keys}, source={expected_source!r}, channel",
+            )
+            and payload.get("task_model") is None,
+            f"exit 0, keys={expected_keys}, source={expected_source!r}, channel, "
+            "task_model null",
             f"rc={rc} payload={payload} stderr={err!r}",
         )
 
@@ -20554,7 +20630,7 @@ def test_build_executor_contract_freeze():
         _write_build_state_for_dispatch(repo, "freeze-state", executor="luna")
         assert_source("state source", "state", session_id="freeze-state")
 
-    for executor, label in (("opus", "Task seat"), ("cursor", "group token")):
+    for executor, label in (("bogus-seat", "unknown seat"), ("cursor", "group token")):
         with project_config(f'[build]\nexecutor = "{executor}"\n'):
             # The diagnostic's valid-seat list must come from the same isolated
             # project configuration as the resolver, never from the caller's
@@ -20562,10 +20638,9 @@ def test_build_executor_contract_freeze():
             known = ", ".join(known_seat_names())
             rc, out, err = run_fresh()
         expected = (
-            f"error: build executor {executor!r} is not an engine-runnable registered seat "
-            f"(a Task seat like opus/sonnet is orchestrator-owned and unrunnable "
-            f"by the engine; a group token like cursor names no single seat); "
-            f"registered seats: {known}\n"
+            f"error: build executor {executor!r} is not a registered seat (a "
+            f"group token like cursor names no single seat); registered seats: "
+            f"{known}\n"
         )
         check(
             f"{label} rejection keeps its exact diagnostic",
@@ -20575,19 +20650,38 @@ def test_build_executor_contract_freeze():
         )
 
     with project_config(
-        '[seats.declared-native]\nvia = ["claude"]\nmodel = "opus"\n'
+        '[seats.declared-native]\nvia = ["claude"]\nmodel = "haiku"\n'
         '[build]\nexecutor = "declared-native"\n'
     ):
-        known = ", ".join(known_seat_names())
         rc, out, err = run_fresh()
+    payload = json.loads(out) if out.strip() else {}
+    check(
+        "declared native seat resolves to the Task route at its pin",
+        rc == 0 and set(payload) == expected_keys
+        and payload.get("source") == "config"
+        and payload.get("channel") == "claude"
+        and payload.get("task_model") == "haiku",
+        "exit 0, config, channel claude, task_model haiku",
+        f"rc={rc} payload={payload} stderr={err!r}",
+    )
+
+    saved_host = os.environ.get("CREW_HOST")
+    try:
+        os.environ["CREW_HOST"] = "codex"
+        with project_config('[build]\nexecutor = "opus"\n'):
+            rc, out, err = run_fresh()
+    finally:
+        if saved_host is None:
+            os.environ.pop("CREW_HOST", None)
+        else:
+            os.environ["CREW_HOST"] = saved_host
     expected = (
-        "error: build executor 'declared-native' is not an engine-runnable registered seat "
-        "(a Task seat like opus/sonnet is orchestrator-owned and unrunnable by "
-        "the engine; a group token like cursor names no single seat); registered "
-        f"seats: {known}\n"
+        "error: build executor 'opus' is a Claude seat, but host 'codex' has no "
+        "native Claude channel; a Claude seat implements only through the native "
+        "Task route on a Claude host, because the claude CLI seat is read-only\n"
     )
     check(
-        "declared native seat keeps the shared not-subprocess diagnostic",
+        "off-host Claude seat rejection keeps its exact diagnostic",
         rc == 2 and out == "" and err == expected,
         repr(expected),
         f"rc={rc} stdout={out!r} stderr={err!r}",

@@ -286,7 +286,10 @@ seats use `[tuning].timeout`. Its precedence is
 > `[tuning].timeout` no longer affects dispatch.
 `/crew:build`'s implement step normally runs the `crew:executor` Task agent
 (Claude); `[build].executor` can instead route each round through a write-capable
-subprocess seat (e.g. `luna`), and `[build].executor_retries` (0..2, default
+subprocess seat (e.g. `luna`), or name a Claude seat such as `opus` to run the
+same `crew:executor` Task at that seat's model (on a Claude host only: the
+claude CLI seat other hosts use is read-only, so there it exits 2 naming the
+host), and `[build].executor_retries` (0..2, default
 0) caps how many times a FAILED external-executor round is retried. `[build].resume_executor`
 (bool, default `true`) lets a supporting external executor REUSE its provider
 conversation across rounds; set `false` to opt out and run each round fresh; only
@@ -323,7 +326,7 @@ seat = "luna"                     # default seat for /crew:dispatch (built-in de
 # approve_mcps = true   # pass --approve-mcps: auto-approve every configured MCP server
 
 [build]
-executor = "crew:executor"        # /crew:build implement-step executor; a write-capable seat (e.g. luna) routes each round through that model
+executor = "crew:executor"        # /crew:build implement-step executor; a write-capable seat (e.g. luna) routes each round through that model; a Claude seat (e.g. opus) runs crew:executor at that model on a Claude host
 executor_retries = 0              # retries for a FAILED external-executor round (0..2); retries STACK on partial edits, so the cap is low
 resume_executor = true             # default ON; codex/cursor reuse conversations, other executors always start fresh
 
