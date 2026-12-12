@@ -36,9 +36,12 @@ names via `--seats`. Census: `crew doctor` / the README panel table.
 Read `$ARGUMENTS` after removing panel flags. Choose a plan target when the
 request names a plan, a `.md` path, or is empty or `latest` (empty or `latest`
 resolves to the newest `.md` in `<project-root>/.crew/plans/`); choose a code
-target for code, diff, working-tree, branch, commit, or scope wording. Resolve
-the concrete `.md` path or engine scope. If intent is ambiguous, ask exactly
-one question and wait.
+target for code, diff, working-tree, branch, commit, or scope wording. Map
+"whole repo", "entire repo", "entire codebase", or "all files" to the `repo`
+target: the whole repository at HEAD, committed content only (uncommitted work
+is a separate `working-tree` review). Never copy the repo elsewhere to review
+it; `repo` reviews it in place. Resolve the concrete `.md` path or engine
+scope. If intent is ambiguous, ask exactly one question and wait.
 
 Before spawning any seat, print:
 

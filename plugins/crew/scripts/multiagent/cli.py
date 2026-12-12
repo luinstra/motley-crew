@@ -5499,7 +5499,8 @@ def build_parser() -> argparse.ArgumentParser:
         "target",
         nargs="?",
         default="auto",
-        help="plan .md path, working-tree, branch, commit:<sha>, a SHA, or auto",
+        help="plan .md path, working-tree, branch, repo (alias all: the whole "
+             "repository at HEAD), commit:<sha>, a SHA, or auto",
     )
     review.add_argument(
         "--seats", default=None,
@@ -5900,7 +5901,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rp.add_argument(
         "target", nargs="?", default="auto",
-        help="plan .md path, working-tree, branch, commit:<sha>, a SHA, or auto "
+        help="plan .md path, working-tree, branch, repo (alias all: the whole "
+             "repository at HEAD), commit:<sha>, a SHA, or auto "
              "(same target vocabulary as render/review)",
     )
     rp.add_argument("--base", dest="base", default=None,
@@ -6108,7 +6110,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rndr.add_argument(
         "target", nargs="?", default="auto",
-        help="target spec for review / discuss-over-target (default auto)",
+        help="target spec for review / discuss-over-target (default auto; same "
+             "vocabulary as review, incl. repo for the whole repository)",
     )
     rndr.add_argument(
         "-q", "--question", default=None,

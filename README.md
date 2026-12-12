@@ -192,6 +192,13 @@ one codex CLI, `gemini` runs on the agy CLI, while Claude
 voices use the native `crew:reviewer` Task path on Claude Code and the
 read-only `claude` CLI elsewhere. It dispatches plan-vs-code from natural
 language and reports `APPROVED`/`REVISE` with `[BLOCKING]`/`[MINOR]` findings.
+Code targets: `working-tree` (uncommitted changes plus untracked files),
+`branch` (diff vs the merge-base with `--base`, default `main`), an `A..B` or
+`A...B` range, `commit:<sha>` (that commit vs its first parent), `repo` (alias
+`all`: the whole repository at HEAD, committed content only, `.crew/`
+excluded; ask for "the whole repo" or "the entire codebase"), and `auto`
+(the working tree when dirty, else the branch diff, or the HEAD commit's own
+diff when no merge base with `--base` resolves).
 A `pi` channel runs any voice you route to the Pi CLI by config (no shipped seat
 uses it); see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
 A read-only pi seat runs with no extensions, MCP servers or shell.

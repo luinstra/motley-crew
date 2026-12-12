@@ -3771,6 +3771,216 @@ def test_commit_target():
                   "TargetError naming shallow", outcome[:200])
 
 
+def _diff_files(content):
+    return sorted(
+        line.split(" b/", 1)[1] for line in content.splitlines()
+        if line.startswith("diff --git ")
+    )
+
+
+def test_repo_target():
+    log_section("targets: whole-repo (repo / all)")
+    import contextlib
+    import io
+
+    def _replays(t, td):
+        replay = subprocess.run(t.diff_cmd, shell=True, cwd=td,
+                                capture_output=True, text=True)
+        return replay.returncode == 0 and replay.stdout == t.content
+
+    # The empty tree against HEAD: every committed file, a committed .crew/
+    # excluded, the spec pinned, the diff_cmd replaying the same bytes.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)                                   # commits a.txt
+        (Path(td) / "sub").mkdir()
+        (Path(td) / "sub" / "b.txt").write_text("bee\n")
+        (Path(td) / ".crew").mkdir()
+        (Path(td) / ".crew" / "state.json").write_text("{}\n")
+        _git(["add", "."], td)
+        _git(["add", "-f", ".crew/state.json"], td)
+        _git(["commit", "-q", "-m", "two"], td)
+        head = _git(["rev-parse", "HEAD"], td).stdout.strip()
+        tracked = _git(["ls-files", ".crew"], td).stdout.strip()
+        t = targets.resolve("repo", cwd=td)
+        check("repo target diffs every committed file, .crew/ excluded",
+              tracked == ".crew/state.json" and t.kind == "code"
+              and _diff_files(t.content) == ["a.txt", "sub/b.txt"],
+              "a.txt + sub/b.txt (with .crew tracked)",
+              f"tracked={tracked!r} files={_diff_files(t.content)}")
+        check("repo target pins HEAD's full SHA as repo:<sha>",
+              t.replay_spec == f"repo:{head}"
+              and "whole repository" in t.descriptor and head[:12] in t.descriptor,
+              f"repo:{head}", f"{t.replay_spec} {t.descriptor}")
+        check("repo target diff_cmd replays the exact content bytes",
+              _replays(t, td), "byte-identical", str(t.diff_cmd))
+        check("`all` is an alias for `repo`",
+              targets.resolve("all", cwd=td).content == t.content, "same", "differs")
+        check("the pinned repo:<sha> re-resolves the same bytes",
+              targets.resolve(t.replay_spec, cwd=td).content == t.content,
+              "same", "differs")
+        t_sub = targets.resolve("repo", cwd=str(Path(td) / "sub"))
+        check("repo target from a subdirectory covers the whole repository",
+              t_sub.content == t.content and _replays(t_sub, str(Path(td) / "sub")),
+              "a.txt + sub/b.txt", str(_diff_files(t_sub.content)))
+
+        # Uncommitted and untracked work stays out, and the notes say so.
+        check("clean repo target carries no uncommitted-work note",
+              not any("NOT included" in n for n in t.notes), "no note", str(t.notes))
+        (Path(td) / "a.txt").write_text("hello\nDIRTY_EDIT\n")
+        (Path(td) / "untracked.txt").write_text("UNTRACKED_BODY\n")
+        dirty = targets.resolve("repo", cwd=td)
+        check("dirty repo target keeps committed bytes only and names the rest",
+              dirty.content == t.content
+              and any("NOT included" in n for n in dirty.notes),
+              "same content + NOT included note", str(dirty.notes))
+        check("repo target always scopes the seat to the whole committed repository",
+              any("entire repository is in scope" in n for n in t.notes),
+              "whole-repo scope note", str(t.notes))
+
+        # The pin outlives HEAD: a new commit changes `repo`, never `repo:<sha>`.
+        (Path(td) / "c.txt").write_text("sea\n")
+        _git(["add", "c.txt"], td)
+        _git(["commit", "-q", "-m", "three"], td)
+        check("a pinned repo:<sha> keeps its bytes after HEAD moves",
+              targets.resolve(t.replay_spec, cwd=td).content == t.content
+              and targets.resolve("repo", cwd=td).content != t.content,
+              "old bytes from the pin, new bytes at HEAD", "pin drifted or HEAD unchanged")
+        try:
+            targets.resolve("repo:no-such-ref", cwd=td)
+            outcome = "no raise"
+        except targets.TargetError as exc:
+            outcome = str(exc)
+        check("repo:<unresolvable> refuses",
+              "could not resolve commit" in outcome, "TargetError", outcome)
+
+    # diff.relative=true must not narrow a subdirectory resolve, and untracked
+    # work outside that subdirectory still earns the not-included note.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        sub = Path(td) / "sub"
+        sub.mkdir()
+        (sub / "b.txt").write_text("bee\n")
+        _git(["add", "."], td)
+        _git(["commit", "-q", "-m", "two"], td)
+        _git(["config", "diff.relative", "true"], td)
+        root = targets.resolve("repo", cwd=td)
+        rel = targets.resolve("repo", cwd=str(sub))
+        check("diff.relative=true still diffs the whole repository from a subdirectory",
+              _diff_files(root.content) == ["a.txt", "sub/b.txt"]
+              and rel.content == root.content and _replays(rel, str(sub)),
+              "a.txt + sub/b.txt, replayable", str(_diff_files(rel.content)))
+        (Path(td) / "other").mkdir()
+        (Path(td) / "other" / "x.txt").write_text("x\n")
+        rel_dirty = targets.resolve("repo", cwd=str(sub))
+        check("untracked work outside the subdirectory still notes NOT included",
+              any("NOT included" in n for n in rel_dirty.notes),
+              "NOT included note", str(rel_dirty.notes))
+
+    # A committed non-UTF-8 file decodes with replacement instead of raising.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        (Path(td) / "latin.txt").write_bytes(b"caf\xe9\n")
+        _git(["add", "."], td)
+        _git(["commit", "-q", "-m", "latin"], td)
+        try:
+            files = _diff_files(targets.resolve("repo", cwd=td).content)
+        except Exception as exc:
+            files = f"{type(exc).__name__}: {exc}"
+        check("a committed non-UTF-8 file does not break a repo resolve",
+              files == ["a.txt", "latin.txt"], "a.txt + latin.txt", str(files))
+
+    # Only engine bookkeeping committed: nothing reviewable, and the note says so.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td, with_commit=False)
+        (Path(td) / ".crew").mkdir()
+        (Path(td) / ".crew" / "state.json").write_text("{}\n")
+        _git(["add", "-f", ".crew/state.json"], td)
+        _git(["commit", "-q", "-m", "crew only"], td)
+        only = targets.resolve("repo", cwd=td)
+        check("a repo whose only commit is under .crew/ has no reviewable content",
+              not only.content.strip()
+              and any("no reviewable committed content" in n for n in only.notes),
+              "empty content + note", f"{only.content[:80]!r} {only.notes}")
+
+    # Unborn HEAD: a clear TargetError, never an empty target.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td, with_commit=False)
+        (Path(td) / "a.txt").write_text("x\n")
+        try:
+            targets.resolve("repo", cwd=td)
+            outcome = "no raise"
+        except targets.TargetError as exc:
+            outcome = str(exc)
+        check("repo target in an unborn repo refuses",
+              "no commits yet" in outcome, "TargetError naming no commits", outcome)
+
+    # Large diff: one stderr warning per process, a note, nothing truncated.
+    saved_limit, saved_flag = targets.LARGE_DIFF_BYTES, targets._large_diff_warned
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            _init_repo(td)
+            (Path(td) / "big.txt").write_text("line\n" * 400)
+            _git(["add", "."], td)
+            _git(["commit", "-q", "-m", "big"], td)
+            targets.LARGE_DIFF_BYTES = 100
+            targets._large_diff_warned = False
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                t1 = targets.resolve("repo", cwd=td)
+                t2 = targets.resolve("repo", cwd=td)
+            warned = err.getvalue().count("whole-repo review is large")
+            check("large repo diff warns on stderr exactly once per process",
+                  warned == 1, "1 warning", f"{warned}: {err.getvalue()[:200]}")
+            check("large repo diff notes the size on every resolve",
+                  all(any("whole-repo review is large" in n for n in x.notes)
+                      for x in (t1, t2)),
+                  "note on both", f"{t1.notes} {t2.notes}")
+            check("large repo diff is never truncated",
+                  t1.content.count("+line") == 400, "400 lines",
+                  str(t1.content.count("+line")))
+    finally:
+        targets.LARGE_DIFF_BYTES, targets._large_diff_warned = saved_limit, saved_flag
+
+    # review-prep repo: the run records the pinned spec, and a subdirectory cwd
+    # (no CLAUDE_PROJECT_DIR, so crew_base is the subdirectory) freezes the
+    # same whole-repo bytes as the root.
+    sid = f"repo-target-{os.getpid()}"
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        (Path(td) / "sub").mkdir()
+        (Path(td) / "sub" / "b.txt").write_text("bee\n")
+        _git(["add", "."], td)
+        _git(["commit", "-q", "-m", "two"], td)
+        head = _git(["rev-parse", "HEAD"], td).stdout.strip()
+
+        def prep(cwd):
+            p = _run_dispatcher(["review-prep", "repo", "--seats", "sol",
+                                 "--session-id", sid], cwd=cwd, timeout=60)
+            return p, (json.loads(p.stdout) if p.returncode == 0 else {})
+
+        p_root, o_root = prep(td)
+        run_d = Path(td) / o_root.get("run_dir", "missing")
+        rec = json.loads((run_d / "run.json").read_text()) if run_d.is_dir() else {}
+        check("review-prep repo stamps target_spec as repo:<sha>",
+              p_root.returncode == 0 and rec.get("target_spec") == f"repo:{head}"
+              and rec.get("target_base") == "",
+              f"repo:{head}, base ''",
+              f"rc={p_root.returncode} {rec.get('target_spec')} "
+              f"{rec.get('target_base')!r} {p_root.stderr[:200]}")
+
+        sub = Path(td) / "sub"
+        p_sub, o_sub = prep(str(sub))
+        snap = sub / o_sub.get("run_dir", "missing") / "target.diff"
+        check("review-prep repo from a subdirectory freezes the same whole-repo content",
+              p_sub.returncode == 0
+              and o_sub.get("target_sha256") == o_root.get("target_sha256")
+              and snap.is_file()
+              and _diff_files(snap.read_text()) == ["a.txt", "sub/b.txt"],
+              "same target_sha256, a.txt + sub/b.txt",
+              f"rc={p_sub.returncode} sha={o_sub.get('target_sha256')} "
+              f"root={o_root.get('target_sha256')} {p_sub.stderr[:200]}")
+
+
 # =============================================================================
 # Read-only review seats run in crew_base(), not the process cwd
 # =============================================================================
@@ -20600,6 +20810,7 @@ def main():
     test_prompts()
     test_targets()
     test_commit_target()
+    test_repo_target()
     test_provider_readonly_cwd()
     test_recipe_metacharacter_root()
     test_production_invocation_and_fanout()

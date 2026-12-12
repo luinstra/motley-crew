@@ -11,6 +11,9 @@ Diff target kinds:
   * ``range``        — an ``A..B`` / ``A...B`` ref range (SHAs pinned).
   * ``commit``       : a single SHA diffed against its first parent (git's
     empty tree for a root commit), both ends pinned.
+  * ``repo``         : the whole repository at HEAD (alias ``all``), git's empty
+    tree diffed against HEAD's pinned SHA, committed content only, ``.crew/``
+    excluded. Replays as ``repo:<sha>``.
   * ``auto``         — working-tree if dirty, else last commit vs base.
 
 Untracked files are included read-only via ``git ls-files --others
@@ -23,7 +26,9 @@ return a clear message rather than a stack trace.
 
 from __future__ import annotations
 
+import shlex
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -52,10 +57,11 @@ class Target:
     ref_path: str | None = None
     # The BARE, replayable ``resolve()`` input that reproduces THIS resolution:
     # the plan path itself, ``working-tree``, ``branch``, ``commit:<full-sha>``,
-    # or ``<shaA>..<shaB>`` (endpoints pinned). Each resolver populates it with
-    # its pinned canonical form as it resolves, so ``auto``, short SHAs, and
-    # branch-name ranges are normalized BEFORE anything persists the spec
-    # (never a labeled/descriptor form, never ``auto``).
+    # ``repo:<full-sha>``, or ``<shaA>..<shaB>`` (endpoints pinned). Each
+    # resolver populates it with its pinned canonical form as it resolves, so
+    # ``auto``, short SHAs, and branch-name ranges are normalized BEFORE
+    # anything persists the spec (never a labeled/descriptor form, never
+    # ``auto``).
     replay_spec: str = ""
     # Set by review-prep ONLY (never by a resolver): the run dir's frozen
     # snapshot of ``content``. When set, the prompt builder makes the snapshot
@@ -73,11 +79,15 @@ def _git(
 ) -> subprocess.CompletedProcess:
     try:
         # --no-pager defends against a TTY pager hanging our captured calls.
+        # Replacement decoding: one committed non-UTF-8 file must not raise
+        # UnicodeDecodeError past callers that only catch TargetError.
         return subprocess.run(
             ["git", "--no-pager", *args],
             cwd=cwd,
             capture_output=True,
             text=text,
+            encoding="utf-8" if text else None,
+            errors="replace" if text else None,
         )
     except FileNotFoundError as exc:
         raise TargetError(
@@ -511,6 +521,91 @@ def _resolve_ref_range(spec: str, cwd: str | None) -> Target:
     )
 
 
+# Above this many UTF-8 bytes a whole-repo target warns (once per process) that
+# it is large. Nothing is truncated: the snapshot holds every byte.
+LARGE_DIFF_BYTES = 1_000_000
+_large_diff_warned = False
+
+# `.crew/` stays out of a whole-repo diff even when committed: it is engine
+# bookkeeping, not project code (a SHA-pinned diff cannot churn on it). `top`
+# anchors the exclusion at the repo root whatever the cwd, and the positive
+# `:(top)` pins the whole-tree scope from a subdirectory instead of leaning on
+# how git defaults an exclude-only pathspec.
+_REPO_PATHSPEC = [":(top)", ":(top,exclude).crew"]
+
+
+def _resolve_repo(ref: str, cwd: str | None) -> Target:
+    """The whole repository at a commit: git's empty tree diffed against it.
+
+    Committed content only. Uncommitted and untracked changes stay out (and are
+    named in the notes when present): the spec pins a SHA, so a replay or a
+    drift re-hash reproduces exactly these bytes, and the run identity holds
+    for one HEAD instead of churning on every scratch file.
+    """
+    global _large_diff_warned
+    if not _has_commits(cwd):
+        raise TargetError(
+            "no commits yet (unborn HEAD); cannot review the whole repository "
+            "at a commit, review the working tree instead"
+        )
+    verify = _git(["rev-parse", "--verify", f"{ref}^{{commit}}"], cwd=cwd)
+    if verify.returncode != 0:
+        raise TargetError(f"could not resolve commit {ref!r}: {verify.stderr.strip()}")
+    sha = verify.stdout.strip()
+    # Computed, never hardcoded: the empty-tree id differs between sha1 and
+    # sha256 repositories.
+    empty = _git(["hash-object", "-t", "tree", "/dev/null"], cwd=cwd)
+    if empty.returncode != 0:
+        raise TargetError(f"could not compute git's empty tree: {empty.stderr.strip()}")
+    tree = empty.stdout.strip()
+    # --no-relative: a user's `diff.relative=true` would otherwise narrow the
+    # diff to the cwd's subtree despite the `:(top)` pathspec.
+    cp = _git(["diff", "--no-relative", tree, sha, "--", *_REPO_PATHSPEC], cwd=cwd)
+    if cp.returncode != 0:
+        raise TargetError(f"git diff {tree} {sha} failed: {cp.stderr.strip()}")
+    content = cp.stdout
+    # The seat prompt's diff wording (blast radius, read noted untracked files)
+    # assumes a change; this note re-scopes it for a whole-repo target.
+    notes: list[str] = [
+        "whole-repository target: the diff adds every committed file from "
+        "git's empty tree, so the entire repository is in scope (review all of "
+        "it, not one change's blast radius); uncommitted and untracked files "
+        "are out of scope, do not read them"
+    ]
+    if not content.strip():
+        notes.append("repository has no reviewable committed content")
+    # From the top: `ls-files --others` only lists the cwd's subtree.
+    top = _git(["rev-parse", "--show-toplevel"], cwd=cwd).stdout.strip() or cwd
+    if _is_dirty(top):
+        notes.append(
+            "uncommitted and untracked changes are NOT included (committed "
+            "content only); review the working tree for those"
+        )
+    size = len(content.encode("utf-8"))
+    if size > LARGE_DIFF_BYTES:
+        msg = (
+            f"whole-repo review is large ({size} bytes of diff); nothing is "
+            "truncated, but a seat may only cover part of a diff this size"
+        )
+        notes.append(msg)
+        if not _large_diff_warned:
+            _large_diff_warned = True
+            print(f"crew: warning: {msg}", file=sys.stderr)
+    short = sha[:12]
+    return Target(
+        kind="code",
+        scope=f"repo at {short}",
+        content=content,
+        descriptor=f"code: whole repository at {short} (committed content only)",
+        notes=notes,
+        diff_cmd=(
+            f"git --no-pager diff --no-relative {tree} {sha} -- "
+            f"{shlex.join(_REPO_PATHSPEC)}"
+        ),
+        replay_spec=f"repo:{sha}",
+    )
+
+
 def _resolve_auto(base: str, cwd: str | None) -> Target:
     if _is_dirty(cwd):
         wt = _resolve_working_tree(cwd)
@@ -558,8 +653,11 @@ def resolve(
     """Resolve a target spec to a ``Target``.
 
     ``spec`` is one of: a path to a ``.md`` plan, ``working-tree``, ``branch``,
-    an ``A..B`` / ``A...B`` ref range, ``commit:<sha>`` (or a bare SHA), or
-    ``auto``.
+    ``repo`` / ``all`` (or the pinned ``repo:<sha>``), an ``A..B`` / ``A...B``
+    ref range, ``commit:<sha>`` (or a bare SHA), or ``auto``.
+
+    The bare keywords shadow a same-named ref, as ``branch`` always has: a
+    branch literally named ``repo`` is still reachable as ``commit:repo``.
     """
     # Anchor git target resolution to the project root (crew_base: CLAUDE_PROJECT_DIR,
     # else cwd, except a terminal `.crew` fallback cwd re-anchors to its parent with
@@ -588,6 +686,10 @@ def resolve(
         return _resolve_working_tree(cwd)
     if spec == "branch":
         return _resolve_branch(base, cwd)
+    if spec in ("repo", "all"):
+        return _resolve_repo("HEAD", cwd)
+    if spec.startswith("repo:"):
+        return _resolve_repo(spec.split(":", 1)[1], cwd)
     # A ref range (``A..B`` / ``A...B``) — checked before the commit fallback
     # since none of the named kinds above contain "..".
     if ".." in spec:
