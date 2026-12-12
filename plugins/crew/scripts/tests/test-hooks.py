@@ -219,13 +219,16 @@ def main():
         )
 
     import host_detect as _host_detect
-    from host_detect import (
-        _CLAUDE_HOST_MARKERS,
-        _CODEX_HOST_MARKERS,
-        _CURSOR_HOST_MARKERS,
-        _detect_host,
-    )
+    import host_policy as _host_policy
     from multiagent import channels as _channels
+
+    from unittest import mock as _mock
+
+    def _both_hosts(env):
+        # Hook-side detect_host() and engine-side current_host() read os.environ.
+        with _mock.patch.dict(os.environ, env, clear=True):
+            return _host_detect.detect_host(), _channels.current_host()
+
     _host_matrix = (
         ({"CREW_HOST": "CuRsOr"}, "cursor"),
         ({"CREW_HOST": "CoDeX"}, "codex"),
@@ -235,44 +238,43 @@ def main():
         ({"CLAUDECODE": "1"}, "claude"),
         ({}, "unknown"),
     )
-    if all(_detect_host(env) == _channels._detect_host(env) == expected
-           for env, expected in _host_matrix):
-        log_pass("host_detect agrees with channels across the precedence matrix")
+    _matrix_results = [_both_hosts(env) for env, _ in _host_matrix]
+    if all(got == (expected, expected)
+           for got, (_env, expected) in zip(_matrix_results, _host_matrix)):
+        log_pass("hook detect_host and engine current_host agree across the precedence matrix")
     else:
-        log_fail("host_detect agrees with channels across the precedence matrix",
-                 "matching host names", repr([(_detect_host(env), _channels._detect_host(env))
-                                                for env, _ in _host_matrix]))
-    if (_CODEX_HOST_MARKERS == _channels._CODEX_HOST_MARKERS
-            and _CURSOR_HOST_MARKERS == _channels._CURSOR_HOST_MARKERS
-            and _CLAUDE_HOST_MARKERS == _channels._CLAUDE_HOST_MARKERS
-            and "import multiagent" not in (SCRIPT_DIR / "host_detect.py").read_text()
-            and "from multiagent" not in (SCRIPT_DIR / "host_detect.py").read_text()):
-        log_pass("host_detect marker tuples are literal-equal and engine-free")
-    else:
-        log_fail("host_detect marker tuples are literal-equal and engine-free",
-                 "matching marker tuples and no multiagent import",
-                 repr((_CODEX_HOST_MARKERS, _channels._CODEX_HOST_MARKERS,
-                       _CURSOR_HOST_MARKERS, _channels._CURSOR_HOST_MARKERS,
-                       _CLAUDE_HOST_MARKERS, _channels._CLAUDE_HOST_MARKERS)))
+        log_fail("hook detect_host and engine current_host agree across the precedence matrix",
+                 "matching host names", repr(_matrix_results))
 
-    _saved_host_cursor_markers = _host_detect._CURSOR_HOST_MARKERS
-    _saved_channels_cursor_markers = _channels._CURSOR_HOST_MARKERS
+    _marker_owners = [
+        (module.__name__, name)
+        for module in (_host_detect, _channels)
+        for name in vars(module)
+        if name.endswith("HOST_MARKERS")
+    ]
+    _engine_free = all(
+        "import multiagent" not in (SCRIPT_DIR / name).read_text()
+        and "from multiagent" not in (SCRIPT_DIR / name).read_text()
+        for name in ("host_detect.py", "host_policy.py")
+    )
+    if not _marker_owners and _engine_free:
+        log_pass("host_policy owns the only marker tables, and the hook side is engine-free")
+    else:
+        log_fail("host_policy owns the only marker tables, and the hook side is engine-free",
+                 "no marker table outside host_policy; no multiagent import",
+                 repr((_marker_owners, _engine_free)))
+
+    _saved_cursor_markers = _host_policy.CURSOR_HOST_MARKERS
     try:
-        _host_detect._CURSOR_HOST_MARKERS = ("CURSOR_SESSION_MARKER",)
-        _channels._CURSOR_HOST_MARKERS = ("CURSOR_SESSION_MARKER",)
-        _cursor_marker_env = {"CURSOR_SESSION_MARKER": "1"}
-        _cursor_marker_ok = (
-            _host_detect._detect_host(_cursor_marker_env) == "cursor"
-            and _channels._detect_host(_cursor_marker_env) == "cursor"
-        )
+        _host_policy.CURSOR_HOST_MARKERS = ("CURSOR_SESSION_MARKER",)
+        _cursor_marker_hosts = _both_hosts({"CURSOR_SESSION_MARKER": "1"})
     finally:
-        _host_detect._CURSOR_HOST_MARKERS = _saved_host_cursor_markers
-        _channels._CURSOR_HOST_MARKERS = _saved_channels_cursor_markers
-    if _cursor_marker_ok:
+        _host_policy.CURSOR_HOST_MARKERS = _saved_cursor_markers
+    if _cursor_marker_hosts == ("cursor", "cursor"):
         log_pass("host detectors agree when cursor markers are populated")
     else:
         log_fail("host detectors agree when cursor markers are populated",
-                 "both detectors return cursor", repr(_cursor_marker_env))
+                 "both detectors return cursor", repr(_cursor_marker_hosts))
 
     _session_start_script = SCRIPT_DIR / "session-start.py"
     _persistent_script = SCRIPT_DIR / "persistent-mode.py"

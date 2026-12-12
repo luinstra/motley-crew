@@ -32,6 +32,7 @@ import shutil
 import time
 from dataclasses import dataclass
 
+from multiagent.child_env import clean_child_env
 from multiagent.continuation_ids import valid_conversation_id
 from state_discovery import crew_base  # the ONE `.crew`/project-root resolver
 
@@ -193,7 +194,7 @@ class CursorProvider(Provider):
         if shutil.which("agent") is None:
             return False, "agent not found on PATH"
         try:
-            probe = run_reaped(["agent", "--version"], timeout=10)
+            probe = run_reaped(["agent", "--version"], timeout=10, env=clean_child_env())
         except OSError:
             return False, "agent binary found but does not appear to be Cursor Agent"
         if probe is TIMEOUT:
@@ -219,7 +220,7 @@ class CursorProvider(Provider):
     @staticmethod
     def _probe_continuation(path: str) -> bool:
         try:
-            probe = run_reaped([path, "--help"], timeout=PROBE_TIMEOUT)
+            probe = run_reaped([path, "--help"], timeout=PROBE_TIMEOUT, env=clean_child_env())
             if probe is TIMEOUT:
                 return False
             returncode, stdout, stderr = probe
@@ -449,7 +450,7 @@ class CursorProvider(Provider):
         # teardown on timeout so a hung cursor agent can't orphan billable
         # grandchildren. OSError (launch failure) preserved as before.
         try:
-            result = run_reaped(cmd, timeout=timeout, cwd=cwd)
+            result = run_reaped(cmd, timeout=timeout, cwd=cwd, env=clean_child_env())
         except OSError as exc:
             return make_continuation_result(
                 ok=False, output="", error=f"Failed to launch agent: {exc}", failure="error"

@@ -21,7 +21,8 @@ scripts/
 ├── models.py            # Dataclasses for all JSON structures
 ├── persistent-mode.py   # Stop hook: enforces continuation
 ├── session-start.py     # SessionStart hook: restores state
-├── host_detect.py       # Stdlib host detector for the hook entry points
+├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Codex > Cursor > Claude (stdlib, shared by hooks and engine)
+├── host_detect.py       # Hook-side host detector, a thin wrapper over host_policy (never imports the engine)
 ├── artifact_prune.py    # ENUMERATE-only stale-artifact finder (single source shared by `crew swab` + the session-start reporter); never deletes
 ├── tests/               # Unit tests (test-hooks.py, test-multiagent.py, fixtures/)
 └── multiagent/          # Multi-model review/council engine (see below)
@@ -40,10 +41,15 @@ the engine returns. A missing external CLI produces a named skipped result.
 Host selection is explicit when needed: `CREW_HOST=claude` selects the native
 Claude Task channel, `CREW_HOST=codex` selects the Codex-host external fallback,
 and `CREW_HOST=cursor` selects the Cursor-host external route. With no override,
-detection uses the shipped exact marker table and Claude compatibility markers;
-an unknown host has no native channel and keeps Claude seats external. The
-override is process-local and is scrubbed before an external Claude child is
-launched so nested crew calls re-detect their host.
+detection applies `host_policy.py`'s marker tables in Codex > Cursor > Claude
+order; the hooks (`host_detect.py`) and the engine (`channels.py`) both delegate
+to it, so there is one table. An unknown host has no native channel and keeps
+Claude seats external. The override is process-local: it and every other host or
+session identity name (`child_env.IDENTITY_ENV_NAMES`) are scrubbed before EVERY
+external provider child, version and capability probes included, so nested crew
+calls re-detect their host. The project-dir names go too, so a nested crew in a
+write-mode seat roots at the cwd the provider pinned. Billing, auth and PATH are
+never scrubbed.
 
 ```
 multiagent/
@@ -54,6 +60,7 @@ multiagent/
 ├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
 ├── continuations.py     # exact provider conversation chain records: safe paths, binding validation, atomic 0600 writes, sibling locks, invalidation, and ordered classification. NO provider/CLI imports.
 ├── channels.py          # Per-host channel table, capability seam, and seat execution resolver
+├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
 ├── seats.py             # The seat CATALOG loader: reads shipped `seats.toml`, merges the user's config layers per-seat-per-key, exposes merged_catalog()/merged_panels()/seat_spec()/task_seats()/group_tokens()/premium_off_seats() + PROVIDER_KINDS + the SeatSpec dataclass
 ├── seats.toml           # DATA — the shipped seat + panel catalog (`[seats.<name>]` rows, `[panels]` rosters); merged with per-repo/global config. The one place a built-in model seat is declared
 ├── config.py            # TWO memoized loaders (per-repo `.crew/config.toml` + global `~/.crew-config.toml`) + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); per-repo>global>builtin; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)

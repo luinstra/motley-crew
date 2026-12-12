@@ -7,6 +7,7 @@ import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from host_policy import detect_host as _policy_detect_host
 from multiagent import seats
 
 
@@ -42,34 +43,7 @@ class ResolvedExecution:
 
 _capabilities_override: Mapping[str, ChannelCapability] | None = None
 
-# Two independent Codex-host captures agreed on these exact names (see
-# docs/codex-host.md); neither appears in a genuine Claude host env.
-# CODEX_COMPANION_* names are deliberately not included: genuine Claude hosts
-# carry those companion vars. CODEX_CI was observed too but not adopted (a
-# CI-flavored name is the likeliest future collision).
-_CODEX_HOST_MARKERS: tuple[str, ...] = (
-    "CODEX_THREAD_ID",
-    "CODEX_SANDBOX_NETWORK_DISABLED",
-)
-
-_CURSOR_HOST_MARKERS: tuple[str, ...] = ()
-
-_CLAUDE_HOST_MARKERS: tuple[str, ...] = (
-    "CLAUDECODE",
-    "CLAUDE_CODE_ENTRYPOINT",
-)
-
 _warned: set[str] = set()
-
-
-def codex_host_markers() -> tuple[str, ...]:
-    """Return the configured exact Codex-host marker names."""
-    return _CODEX_HOST_MARKERS
-
-
-def cursor_host_markers() -> tuple[str, ...]:
-    """Return the configured exact Cursor-host marker names."""
-    return _CURSOR_HOST_MARKERS
 
 
 def _warn_once(key: str, message: str) -> None:
@@ -81,33 +55,8 @@ def _warn_once(key: str, message: str) -> None:
 
 
 def _detect_host(env: Mapping[str, str]) -> str:
-    """Detect the current harness from an environment mapping.
-
-    ``CREW_HOST`` is the explicit operator override. Exact Codex markers, when
-    the marker table is populated, outrank the cursor and Claude compatibility
-    marker tiers.
-    Empty-valued markers are treated as absent.
-    """
-    known_hosts = ("claude", "codex", "cursor")
-    override = env.get("CREW_HOST", "")
-    if override:
-        normalized = override.casefold()
-        if normalized in known_hosts:
-            return normalized
-        _warn_once(
-            "invalid-crew-host",
-            f"crew: CREW_HOST={override!r} is not a known host (claude, codex, cursor); "
-            "treating the host as unknown (no native channel)",
-        )
-        return "unknown"
-
-    if any(env.get(marker) for marker in _CODEX_HOST_MARKERS):
-        return "codex"
-    if any(env.get(marker) for marker in _CURSOR_HOST_MARKERS):
-        return "cursor"
-    if any(env.get(marker) for marker in _CLAUDE_HOST_MARKERS):
-        return "claude"
-    return "unknown"
+    """Detect the current harness through the shared host policy."""
+    return _policy_detect_host(env, _warn_once)
 
 
 def current_host() -> str:

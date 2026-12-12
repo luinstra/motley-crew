@@ -315,7 +315,7 @@ def test_codex():
 
 def test_claude():
     log_section("ClaudeProvider")
-    from multiagent import channels, providers
+    from multiagent import providers
     from multiagent.providers import claude as claude_module
     from multiagent.providers._proc import TIMEOUT
 
@@ -422,91 +422,6 @@ def test_claude():
           and launch_error.error == "claude launch failed: binary disappeared",
           "claude launch failed: binary disappeared", repr(launch_error))
 
-    saved_scrubbed = {name: os.environ.get(name) for name in claude_module._SCRUBBED_ENV_NAMES}
-    saved_sentinel = os.environ.get("CREW_TEST_SENTINEL")
-    saved_plugin_root = os.environ.get("CLAUDE_PLUGIN_ROOT")
-    for name in claude_module._SCRUBBED_ENV_NAMES:
-        os.environ[name] = "outer-marker"
-    os.environ["CREW_TEST_SENTINEL"] = "kept"
-    os.environ["CLAUDE_PLUGIN_ROOT"] = "/plugin/root"
-    env_capture: dict = {}
-
-    def capture_env(argv, **kwargs):
-        env_capture.update(kwargs)
-        return 0, "review", ""
-
-    claude_module.run_reaped = capture_env
-    try:
-        provider.run("P")
-    finally:
-        claude_module.run_reaped = original_run_reaped
-        for name, value in saved_scrubbed.items():
-            if value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = value
-        if saved_sentinel is None:
-            os.environ.pop("CREW_TEST_SENTINEL", None)
-        else:
-            os.environ["CREW_TEST_SENTINEL"] = saved_sentinel
-        if saved_plugin_root is None:
-            os.environ.pop("CLAUDE_PLUGIN_ROOT", None)
-        else:
-            os.environ["CLAUDE_PLUGIN_ROOT"] = saved_plugin_root
-    child_env = env_capture.get("env", {})
-    check("claude child env scrubs every captured harness marker",
-          all(name not in child_env for name in claude_module._SCRUBBED_ENV_NAMES)
-          and "CREW_HOST" not in child_env
-          and child_env.get("CREW_TEST_SENTINEL") == "kept"
-          and child_env.get("CLAUDE_PLUGIN_ROOT") == "/plugin/root",
-          "scrubbed markers absent; sentinel and plugin root retained",
-          repr({name: child_env.get(name) for name in claude_module._SCRUBBED_ENV_NAMES})
-          + f" sentinel={child_env.get('CREW_TEST_SENTINEL')!r}")
-
-    marker_name = "FAKE_CODEX_HOST_MARKER"
-    original_marker_accessor = channels.codex_host_markers
-    saved_marker_value = os.environ.get(marker_name)
-    channels.codex_host_markers = lambda: (marker_name,)
-    os.environ[marker_name] = "codex-marker"
-    marker_env: dict = {}
-    claude_module.run_reaped = lambda argv, **kwargs: (
-        marker_env.update(kwargs) or (0, "review", "")
-    )
-    try:
-        provider.run("P")
-    finally:
-        claude_module.run_reaped = original_run_reaped
-        channels.codex_host_markers = original_marker_accessor
-        if saved_marker_value is None:
-            os.environ.pop(marker_name, None)
-        else:
-            os.environ[marker_name] = saved_marker_value
-    check("claude child env also scrubs populated Codex markers",
-          marker_name not in marker_env.get("env", {}),
-          f"{marker_name} absent", repr(marker_env.get("env", {})))
-
-    cursor_marker_name = "FAKE_CURSOR_HOST_MARKER"
-    original_cursor_marker_accessor = channels.cursor_host_markers
-    saved_cursor_marker_value = os.environ.get(cursor_marker_name)
-    channels.cursor_host_markers = lambda: (cursor_marker_name,)
-    os.environ[cursor_marker_name] = "cursor-marker"
-    cursor_marker_env: dict = {}
-    claude_module.run_reaped = lambda argv, **kwargs: (
-        cursor_marker_env.update(kwargs) or (0, "review", "")
-    )
-    try:
-        provider.run("P")
-    finally:
-        claude_module.run_reaped = original_run_reaped
-        channels.cursor_host_markers = original_cursor_marker_accessor
-        if saved_cursor_marker_value is None:
-            os.environ.pop(cursor_marker_name, None)
-        else:
-            os.environ[cursor_marker_name] = saved_cursor_marker_value
-    check("claude child env also scrubs populated Cursor markers",
-          cursor_marker_name not in cursor_marker_env.get("env", {}),
-          f"{cursor_marker_name} absent", repr(cursor_marker_env.get("env", {})))
-
     workspace_write = provider.run("P", sandbox="workspace-write")
     check("claude workspace-write is refused explicitly",
           workspace_write.ok is False
@@ -526,6 +441,81 @@ def test_claude():
     check("claude is_available returns the tuple contract",
           absent == (False, "claude not found on PATH") and present == (True, ""),
           "(False, diagnostic) and (True, '')", repr((absent, present)))
+
+
+def test_child_env_scrub():
+    """Every provider child (main runs and probes) loses host identity and keeps
+    PATH plus billing/auth vars."""
+    log_section("provider child env: identity scrubbed, billing kept")
+    import unittest.mock as mock
+    import host_policy
+    from multiagent.child_env import IDENTITY_ENV_NAMES
+    from multiagent.providers import agy as agy_module
+    from multiagent.providers import claude as claude_module
+    from multiagent.providers import codex as codex_module
+    from multiagent.providers import cursor as cursor_module
+
+    check("IDENTITY_ENV_NAMES covers every host marker table",
+          set(host_policy.CODEX_HOST_MARKERS + host_policy.CURSOR_HOST_MARKERS
+              + host_policy.CLAUDE_HOST_MARKERS) <= IDENTITY_ENV_NAMES,
+          "marker tables subset", repr(sorted(IDENTITY_ENV_NAMES)))
+
+    # Pinned independently of IDENTITY_ENV_NAMES, so dropping one from the set fails.
+    scrubbed = ("CLAUDECODE", "CODEX_THREAD_ID", "CREW_HOST", "CLAUDE_SESSION_ID",
+                "CODEX_SESSION_ID", "CLAUDE_PROJECT_DIR", "CLAUDE_WORKING_DIRECTORY",
+                "CURSOR_AGENT", "CURSOR_CONVERSATION_ID")
+    kept = ("PATH", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_PLUGIN_ROOT")
+    outer = {name: "outer-marker" for name in IDENTITY_ENV_NAMES | set(scrubbed)}
+    outer.update({"OPENAI_API_KEY": "sk-test-openai", "ANTHROPIC_API_KEY": "sk-test-anthropic",
+                  "CLAUDE_PLUGIN_ROOT": "/plugin/root"})
+
+    def capture_env(module, call):
+        envs = []
+
+        def fake_run_reaped(argv, **kwargs):
+            envs.append(kwargs.get("env"))
+            # Help text that satisfies every probe, so codex's second probe runs.
+            return 0, "--json --resume --output-format stream-json", ""
+
+        with mock.patch.dict(os.environ, outer), \
+                mock.patch.object(module, "run_reaped", fake_run_reaped), \
+                mock.patch("shutil.which", lambda name: "/bin/" + name):
+            call()
+        return envs
+
+    cases = (
+        ("claude run", claude_module, 1,
+         lambda: claude_module.ClaudeProvider("opus", "opus").run("P", timeout=5)),
+        ("codex run", codex_module, 1,
+         lambda: codex_module.CodexProvider("sol", "gpt-test").run("P", timeout=5)),
+        ("agy run", agy_module, 1,
+         lambda: agy_module.AgyProvider("gemini", "Gemini Test").run("P", timeout=5)),
+        ("cursor run", cursor_module, 1,
+         lambda: cursor_module.CursorProvider("cursor-test", "some-model").run("P", timeout=5)),
+        # Called directly so _CONTINUATION_PROBE_CACHE cannot hide the launch.
+        ("codex continuation probe", codex_module, 2,
+         lambda: codex_module.CodexProvider._probe_continuation("/bin/codex")),
+        ("cursor continuation probe", cursor_module, 1,
+         lambda: cursor_module.CursorProvider._probe_continuation("/bin/agent")),
+        ("cursor is_available probe", cursor_module, 1,
+         lambda: cursor_module.CursorProvider("cursor-test", "some-model").is_available()),
+    )
+    for label, module, expected_calls, call in cases:
+        envs = capture_env(module, call)
+        presence = [
+            {name: name in (env or {}) for name in scrubbed + kept} for env in envs
+        ]
+        check(f"{label}: identity scrubbed, PATH and billing vars kept",
+              len(envs) == expected_calls
+              and all(env is not None for env in envs)
+              and all(not IDENTITY_ENV_NAMES & env.keys() for env in envs)
+              and all(name not in env for env in envs for name in scrubbed)
+              and all(env.get("OPENAI_API_KEY") == "sk-test-openai"
+                      and env.get("ANTHROPIC_API_KEY") == "sk-test-anthropic"
+                      and env.get("CLAUDE_PLUGIN_ROOT") == "/plugin/root"
+                      and env.get("PATH") == os.environ["PATH"] for env in envs),
+              f"{expected_calls} call(s): {scrubbed} absent, {kept} present",
+              repr(presence))
 
 
 # =============================================================================
@@ -1638,35 +1628,35 @@ def test_host_detection():
                   "CLAUDECODE": "1",
               })))
 
-        markers = channels._CODEX_HOST_MARKERS
-        if not markers:
-            print("codex marker table empty (Phase 0 pending or contingency); "
-                  "markers-win case skipped")
-        else:
-            marker = markers[0]
-            check("Codex markers win over Claude markers",
-                  channels._detect_host({marker: "1", "CLAUDECODE": "1"}) == "codex",
-                  "codex", repr(channels._detect_host({marker: "1", "CLAUDECODE": "1"})))
-            check("empty-valued Codex marker counts as absent",
-                  channels._detect_host({marker: "", "CLAUDECODE": "1"}) == "claude",
-                  "claude", repr(channels._detect_host({marker: "", "CLAUDECODE": "1"})))
+        import host_policy
+        marker = host_policy.CODEX_HOST_MARKERS[0]
+        check("Codex markers win over Claude markers",
+              channels._detect_host({marker: "1", "CLAUDECODE": "1"}) == "codex",
+              "codex", repr(channels._detect_host({marker: "1", "CLAUDECODE": "1"})))
+        check("empty-valued Codex marker counts as absent",
+              channels._detect_host({marker: "", "CLAUDECODE": "1"}) == "claude",
+              "claude", repr(channels._detect_host({marker: "", "CLAUDECODE": "1"})))
 
-        cursor_markers = channels._CURSOR_HOST_MARKERS
-        if not cursor_markers:
-            print("cursor marker table empty; marker-win case skipped")
-        else:
-            cursor_marker = cursor_markers[0]
-            check("Cursor markers win over Claude markers",
-                  channels._detect_host({cursor_marker: "1", "CLAUDECODE": "1"}) == "cursor",
-                  "cursor", repr(channels._detect_host({cursor_marker: "1", "CLAUDECODE": "1"})))
-            check("empty-valued Cursor marker counts as absent",
-                  channels._detect_host({cursor_marker: "", "CLAUDECODE": "1"}) == "claude",
-                  "claude", repr(channels._detect_host({cursor_marker: "", "CLAUDECODE": "1"})))
+        # The shipped Cursor table is empty; a stand-in marker pins its place in
+        # the Codex > Cursor > Claude order.
+        saved_cursor_markers = host_policy.CURSOR_HOST_MARKERS
+        host_policy.CURSOR_HOST_MARKERS = ("FAKE_CURSOR_HOST_MARKER",)
+        try:
+            order = (
+                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "1", "CLAUDECODE": "1"}),
+                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "1", marker: "1"}),
+                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "", "CLAUDECODE": "1"}),
+            )
+        finally:
+            host_policy.CURSOR_HOST_MARKERS = saved_cursor_markers
+        check("Cursor markers rank between Codex and Claude; empty counts as absent",
+              order == ("cursor", "codex", "claude"),
+              "('cursor', 'codex', 'claude')", repr(order))
 
-        check("Codex and Cursor marker tables are disjoint when populated",
-              not set(channels._CODEX_HOST_MARKERS) & set(channels._CURSOR_HOST_MARKERS),
+        check("Codex and Cursor marker tables are disjoint",
+              not set(host_policy.CODEX_HOST_MARKERS) & set(host_policy.CURSOR_HOST_MARKERS),
               "disjoint marker names",
-              repr((channels._CODEX_HOST_MARKERS, channels._CURSOR_HOST_MARKERS)))
+              repr((host_policy.CODEX_HOST_MARKERS, host_policy.CURSOR_HOST_MARKERS)))
 
         check("native_channel maps Claude only",
               channels.native_channel("claude") == "claude"
@@ -20168,6 +20158,7 @@ def main():
     test_render_subcommand()
     test_cursor()
     test_claude()
+    test_child_env_scrub()
     test_from_dict_and_escaping()
     test_collect()
     test_findings_parser()

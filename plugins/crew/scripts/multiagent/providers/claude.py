@@ -7,37 +7,16 @@ default text output is normalized into the shared ProviderResult contract.
 
 from __future__ import annotations
 
-import os
 import re
 import shutil
 import time
 
-from multiagent import channels
+from multiagent.child_env import clean_child_env
 from state_discovery import crew_base
 
 from . import Provider, ProviderContinuation, ProviderResult
 from ._proc import TIMEOUT, run_reaped
 
-
-# Scrub harness and session identity names, plus the crew override, while
-# preserving authentication and PATH inputs. Exclude CLAUDE_PLUGIN_ROOT and
-# CODEX_COMPANION_* names because they are not identity markers for this child.
-# Re-derive this list when the host-owned marker contract changes; the exact
-# non-Claude marker tables are unioned at call time below.
-_SCRUBBED_ENV_NAMES = (
-    "AI_AGENT",
-    "CLAUDECODE",
-    "CLAUDE_CODE_CHILD_SESSION",
-    "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_EXECPATH",
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
-    "CLAUDE_CODE_MESSAGING_SOCKET",
-    "CLAUDE_CODE_SESSION_ID",
-    "CLAUDE_EFFORT",
-    "CLAUDE_PID",
-    "CLAUDE_PLUGIN_DATA",
-    "CREW_HOST",
-)
 
 _ALLOWED_TOOLS = (
     "Read,Grep,Glob,Bash(git diff:*),Bash(git --no-pager diff:*),"
@@ -50,19 +29,6 @@ _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[mGKHF]")
 def strip_ansi(text: str) -> str:
     """Remove terminal color/control sequences from CLI text."""
     return _ANSI_RE.sub("", text)
-
-
-def _child_env() -> dict[str, str]:
-    """Build a child environment without inherited harness identity markers."""
-    env = dict(os.environ)
-    scrubbed = (
-        set(_SCRUBBED_ENV_NAMES)
-        | set(channels.codex_host_markers())
-        | set(channels.cursor_host_markers())
-    )
-    for name in scrubbed:
-        env.pop(name, None)
-    return env
 
 
 class ClaudeProvider(Provider):
@@ -127,7 +93,7 @@ class ClaudeProvider(Provider):
                 input_text=prompt,
                 timeout=timeout,
                 cwd=str(crew_base()),
-                env=_child_env(),
+                env=clean_child_env(),
             )
         except OSError as exc:
             return ProviderResult(

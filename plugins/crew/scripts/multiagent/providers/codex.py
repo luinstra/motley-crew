@@ -31,6 +31,7 @@ import shutil
 import tempfile
 import time
 
+from multiagent.child_env import clean_child_env
 from multiagent.continuation_ids import valid_conversation_id
 from state_discovery import crew_base  # the ONE `.crew`/project-root resolver
 
@@ -131,7 +132,9 @@ class CodexProvider(Provider):
         try:
             # `codex exec --help` must advertise --json (the JSONL event stream we
             # parse for the exact thread id).
-            help_res = run_reaped([path, "exec", "--help"], timeout=PROBE_TIMEOUT)
+            help_res = run_reaped(
+                [path, "exec", "--help"], timeout=PROBE_TIMEOUT, env=clean_child_env()
+            )
             if help_res is TIMEOUT:
                 return False
             rc, out, err = help_res
@@ -140,7 +143,8 @@ class CodexProvider(Provider):
             # `codex exec resume --help` must exit 0: the exact-ID resume subcommand
             # this adapter drives has to exist. `--last` is deliberately NOT used.
             resume_res = run_reaped(
-                [path, "exec", "resume", "--help"], timeout=PROBE_TIMEOUT
+                [path, "exec", "resume", "--help"], timeout=PROBE_TIMEOUT,
+                env=clean_child_env(),
             )
             if resume_res is TIMEOUT:
                 return False
@@ -322,7 +326,10 @@ class CodexProvider(Provider):
             # Shared reaped runner: start_new_session + SIGTERM→SIGKILL
             # killpg teardown on timeout so a hung codex can't orphan billable
             # grandchildren. Prompt via stdin (input_text), cwd preserved.
-            result = run_reaped(argv, input_text=prompt, timeout=timeout, cwd=run_cwd)
+            result = run_reaped(
+                argv, input_text=prompt, timeout=timeout, cwd=run_cwd,
+                env=clean_child_env(),
+            )
             if result is TIMEOUT:
                 return make_result(
                     ok=False,

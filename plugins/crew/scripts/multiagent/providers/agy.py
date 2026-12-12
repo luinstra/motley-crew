@@ -46,6 +46,7 @@ import re
 import shutil
 import time
 
+from multiagent.child_env import clean_child_env
 from state_discovery import crew_base  # the ONE `.crew`/project-root resolver
 
 from . import Provider, ProviderContinuation, ProviderResult
@@ -294,7 +295,9 @@ class AgyProvider(Provider):
         # Shared reaped runner: start_new_session + SIGTERM→SIGKILL killpg
         # teardown on timeout. stdin is DEVNULL (input_text=None) — byte-identical
         # to agy's prior Popen(stdin=DEVNULL) invocation.
-        result = run_reaped(argv, timeout=wall_clock, cwd=run_cwd)
+        result = run_reaped(
+            argv, timeout=wall_clock, cwd=run_cwd, env=clean_child_env()
+        )
         if result is TIMEOUT:
             return ProviderResult(
                 name=self.name,
