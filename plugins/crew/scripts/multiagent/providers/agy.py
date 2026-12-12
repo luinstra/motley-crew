@@ -1,11 +1,13 @@
 """AgyProvider — drives the Antigravity ``agy`` CLI as a subprocess seat.
 
-Verified against agy 1.0.10 ``--help``. Invocation:
+Verified against agy 1.0.10 ``--help`` and re-checked on agy 1.5.30. Invocation:
 
     ["agy", "-p", "<prompt-as-its-own-positional-element>",
-     "--model", "Gemini 3.1 Pro (High)",
+     "--model", "Gemini 4 Hydrogen (High)",
      "--print-timeout", "8m",
      "--sandbox"]
+
+The ``--model`` value is a display name as listed by ``agy models``.
 
 Key facts (do NOT regress these):
   * ``-p``/``--print`` is the BOOLEAN print-mode flag. It does NOT take the
@@ -59,7 +61,7 @@ AGY_PROMPT_MAX_BYTES = 256 * 1024  # 256 KB
 
 # Fallbacks for a seat whose catalog row pins neither. --model must always be SET
 # (see the module docstring: unset routes to the wrong quota group).
-DEFAULT_MODEL = "Gemini 3.1 Pro (High)"
+DEFAULT_MODEL = "Gemini 4 Hydrogen (High)"
 DEFAULT_PRINT_TIMEOUT = "8m"
 
 # Grace margin (seconds) added on top of --print-timeout for teardown so the

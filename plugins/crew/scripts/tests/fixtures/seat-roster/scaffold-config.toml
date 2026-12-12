@@ -72,7 +72,7 @@ seat = "luna"
 # reasoning_effort = "xhigh"     # codex-seat knob (read per seat: [seats.luna] here)
 
 [seats.gemini]
-# model = "Gemini 3.1 Pro (High)"
+# model = "Gemini 4 Hydrogen (High)"
 # print_timeout = "8m"           # agy-only knob (read only from [seats.gemini])
 
 [seats.cursor-auto]

@@ -1509,9 +1509,12 @@ def test_agy_run():
           and all('"' not in a and "'" not in a for a in args),
           "standalone unquoted positional", str(args))
     check("agy: no --prompt-file", "--prompt-file" not in args, "absent", str(args))
-    check("agy: --model defaults to Gemini 3.1 Pro (High)",
-          "--model" in args and "Gemini 3.1 Pro (High)" in args,
-          "--model 'Gemini 3.1 Pro (High)'", str(args))
+    check("agy: --model defaults to Gemini 4 Hydrogen (High)",
+          "--model" in args and "Gemini 4 Hydrogen (High)" in args,
+          "--model 'Gemini 4 Hydrogen (High)'", str(args))
+    check("agy: a bare provider's fallback matches the shipped pin",
+          AgyProvider()._resolved_model(None) == "Gemini 4 Hydrogen (High)",
+          "Gemini 4 Hydrogen (High)", AgyProvider()._resolved_model(None))
     check("agy: --print-timeout present", "--print-timeout" in args, "present", str(args))
     check("agy: --sandbox present (confined, not a system-wide bypass)",
           "--sandbox" in args, "present", str(args))
@@ -15494,7 +15497,7 @@ def test_seat_roster_drift_guard():
         ("sol",             "CodexProvider",  "gpt-6-sol",             False),
         ("luna",            "CodexProvider",  "gpt-6-luna",            False),
         ("terra",           "CodexProvider",  "gpt-5.6-terra",         True),
-        ("gemini",          "AgyProvider",    "Gemini 3.1 Pro (High)", False),
+        ("gemini",          "AgyProvider",    "Gemini 4 Hydrogen (High)", False),
         ("cursor-gpt",      "CursorProvider", "gpt-5.5-extra-high",    True),
         ("cursor-gemini",   "CursorProvider", "gemini-3.1-pro",        True),
         ("cursor-glm",      "CursorProvider", "glm-5.2-max",           True),
