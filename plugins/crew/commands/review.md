@@ -55,7 +55,7 @@ prints the JSON contract. The verbatim field inventory is
 run_id, target_sha256, session_segment, task_prompt_paths,
 pending_subprocess_seats, pending_task_seats, host, seat_channels}`.
 
-Parse stdout directly. `pending_subprocess_seats` drives the visible run
+Parse stdout directly. `pending_subprocess_seats` drives the background run
 shells, `run_id` rides every engine call, and the full subprocess and Task
 rosters feed the final collect. Use the printed `run_dir` only in Write and
 Task `Read` references; Bash reconstructs `.crew/reviews/<session_segment>/`
@@ -66,15 +66,36 @@ Quote `"<TARGET>"`/`"<BASE>"` when a path contains spaces.
 "${CLAUDE_PLUGIN_ROOT}/crew" review-prep "<TARGET>" --base "<BASE>" --session-id <session-id>
 ```
 
-## Step 3: run the subprocess seats
+## Step 3: launch the subprocess seats in the background
 
-For every pending subprocess seat, start one visible, parallel Bash shell.
-Results are run-scoped, and a landed valid result is preserved on retry. Do
-not collect yet.
+For every pending subprocess seat, make its own Bash tool call with
+`run_in_background=true` and tool `timeout` 7200000 (the background maximum,
+two hours). Crew's own provider timeout (the resolved `[tuning].timeout`,
+built-in 600 seconds) is what bounds a seat. In an unattended session (a `-p`
+run, an Agent SDK app, CI, a cloud session) the tool timeout is the background
+shell's time limit, so it must stay above crew's provider timeout (two hours
+or more, agy's print-timeout floor included, cannot fit); an
+interactive local session puts no limit on background shells. A seat stopped
+from outside crew writes no `<seat>.json`, so the barrier names it missing.
+
+`run_in_background=true` is a Bash tool input field, not shell `&`. Never use
+shell `&` or a compound command (`&&`, `;`, `|`): one seat, one plain command,
+one tool call.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" run <seat> --session-id <session-id> --run-id <run_id from the prep JSON> --json
 ```
+
+Keep every returned background task id. Do not wait on these shells: go
+straight to Step 4 so the external seats overlap the Task seats. The run-dir
+`<seat>.json` is the result authority. A background completion notification is
+only a wake-up, so never parse a seat shell's stdout for its result. Results
+are run-scoped, and a landed valid result is preserved on retry. Do not collect
+yet.
+
+On a host without a background Bash tool, make the same calls as separate
+parallel foreground tool calls; the tool's own timeout can then stop a seat
+before crew's provider timeout does, leaving it without a result.
 
 ## Step 4: spawn native Task seats
 
@@ -84,7 +105,8 @@ not collect yet.
 > seats with host-native subagents. A missing external CLI becomes a named
 > skipped result and the other seats continue.
 
-Spawn one reviewer in parallel for each `pending_task_seats` entry. The
+Immediately after launching Step 3's background shells, without waiting for
+them, spawn one reviewer in parallel for each `pending_task_seats` entry. The
 staged prompt is the authority. The reviewer reads it by reference, and the
 model comes from `task_seat_models`.
 
@@ -171,13 +193,33 @@ persist directly, with no scribe and no `--verify`.
 
 ## Step 6: wait, repair, and collect
 
-**Wait-for-BOTH barrier.** Every subprocess shell must exit and every Task
-seat must return and be persisted before collection. The timeout fits the
-Bash tool budget; `wait` refuses Task seats.
+**Wait-for-BOTH barrier.** Every Task seat must return and be persisted, and
+every subprocess seat's result file must land, before collection. For a
+Task-only roster (empty `subprocess_seats`), skip `wait` and go to collect.
+Otherwise, once the Task seats are persisted, run `wait` as its own Bash tool
+call with `run_in_background=true` and tool timeout 600000. `wait` refuses
+Task seats. Its `--timeout 550` is a polling window, not a seat deadline: a
+seat may run longer.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" wait --session-id <session-id> --run-id <run_id from the prep JSON> --timeout 550
 ```
+
+Do not poll result files and do not sleep. The `wait` shell's completion
+notification is only a wake-up; read its exit status once on that
+notification. Exit 0 (every subprocess seat landed), or the exhausted-relaunch
+shortfall below, releases the barrier. Exit 2 is a usage or scope error:
+surface its stderr and stop. Exit 1 means "not landed yet" and names the
+seats still missing: while any seat shell is still running, launch another
+background `wait`. If every seat shell has exited and a seat's result is
+still missing, relaunch that seat once (never a second time) with the same
+`--run-id` (Step 3). Its shell is a running seat shell, so keep launching
+background `wait` windows while it runs. Only once every seat shell, the
+relaunch included, has exited with a result still missing, stop waiting and
+let collect's quorum header surface the shortfall (Step 7).
+
+On a host without a background Bash tool, run the same `wait` (and any
+relaunch) in the foreground and act on its exit status the same way.
 
 `<ran_seats>` is the comma-joined full `subprocess_seats` list followed by
 the full `task_seats` list. For a Task-only roster it is just `task_seats`.
@@ -219,8 +261,8 @@ SINGLETON` finding is weighed on its merits, never dismissed for being lone.
 The `PANEL:` quorum header gates certification. `APPROVED`, or `REVISE` with
 only minor findings, requires a MET header or a flat digest without a quorum
 header. If it is NOT MET, report the usable count and threshold, name pending
-or failed seats, and relaunch pending seats with the same run id or surface
-the shortfall.
+or failed seats, and relaunch pending seats with the same run id (Step 6's one
+bounded relaunch, never a second) or surface the shortfall.
 
 Emit: **plan target** = `APPROVED` / `REVISE` (with `[BLOCKING]`/`[MINOR]` items); **code target** = findings tagged `[BLOCKING]`/`[MINOR]` + a summary verdict.
 

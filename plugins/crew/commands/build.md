@@ -159,18 +159,24 @@ dispatch` (a subprocess seat has no `TodoWrite`).
    ```
 
    > **Long dispatches:** Run a long external-executor dispatch as a
-   > BACKGROUNDED, killable shell and poll it across turns. A provider's own
-   > print-timeout floor raises the effective timeout only when the resolved
-   > `[dispatch].timeout` is below the floor; agy's floor is its print timeout
-   > plus grace, about 8 minutes by default, so the 1800-second default is not
-   > floored.
+   > BACKGROUNDED, killable shell (`run_in_background=true` and tool `timeout`
+   > 7200000 on the Bash tool call, never shell `&`) and await its completion
+   > notification across turns. In an unattended session the tool timeout is
+   > the background shell's time limit, so it must stay above the resolved
+   > `[dispatch].timeout`; 7200000 (two hours, the background maximum) covers
+   > the 1800-second default, but a `[dispatch].timeout` of 7200 or more cannot
+   > fit and can lose the envelope. A provider's own print-timeout floor raises the
+   > effective timeout only when the resolved `[dispatch].timeout` is below the
+   > floor; agy's floor is its print timeout plus grace, about 8 minutes by
+   > default, so the 1800-second default is not floored.
    > A blocking foreground Bash call may be killed before its timeout, losing the
-   > JSON envelope and post-run git guards.
+   > JSON envelope and post-run git guards. On a host without a background Bash
+   > tool, run the dispatch as a foreground call anyway and accept that risk.
 
-   If this dispatch is BACKGROUNDED, POLL it to completion and capture its exit
-   status plus printed stdout, including the envelope path, before applying the
-   exit-status guard below. Do not inspect a still-running process or read a
-   prior round's envelope.
+   If this dispatch is BACKGROUNDED, await its completion notification, then
+   capture its exit status plus printed stdout, including the envelope path,
+   before applying the exit-status guard below. Do not inspect a still-running
+   process or read a prior round's envelope.
 
    This is the canonical resume-on form. When `resume_executor` is false, omit
    the trailing `--chain build-executor` so the round runs fresh.
@@ -179,7 +185,9 @@ dispatch` (a subprocess seat has no `TodoWrite`).
    envelope path persists across rounds; nonzero exit = NO fresh envelope this
    round). Branch in THIS order:
 
-   - **Nonzero exit:** the executor did not run. Surface stderr, do step 3,
+   - **Nonzero exit:** the executor did not run, or its shell was stopped from
+     outside (a tool timeout) after it may have edited. Surface stderr and a
+     read-only `git status`, do step 3,
      **STOP this round**: do NOT read the envelope (a prior round's), do NOT
      retry, do NOT run the panel. The loop stays ACTIVE; the human resolves it.
    - **Exit 0:** Read the envelope JSON at the path `dispatch` printed as its
@@ -244,7 +252,7 @@ field inventory is `{prompt_path, subprocess_seats, task_seats, task_seat_models
 run_id, target_sha256, session_segment, task_prompt_paths,
 pending_subprocess_seats, pending_task_seats, host, seat_channels}`.
 
-Parse stdout directly. `pending_subprocess_seats` drives the visible run
+Parse stdout directly. `pending_subprocess_seats` drives the background run
 shells, `run_id` rides every engine call, and the full rosters feed collect.
 Use the printed `run_dir` only in Write and Task `Read` references; Bash
 reconstructs `.crew/reviews/<session_segment>/` from the JSON. If
@@ -265,15 +273,34 @@ Keep the tree quiet until the verdict is recorded. Drift raises exit 3 at
 `record-verdict`; the clean fix is a fresh `review-prep`, `begin-review`, and
 panel.
 
-For every pending subprocess seat, start one visible parallel shell. Do NOT
-collect yet.
+For every pending subprocess seat, make its own Bash tool call with
+`run_in_background=true` and tool `timeout` 7200000 (the background maximum,
+two hours). Crew's own provider timeout (the resolved `[tuning].timeout`,
+built-in 600 seconds) is what bounds a seat. In an unattended session (a `-p`
+run, an Agent SDK app, CI, a cloud session) the tool timeout is the background
+shell's time limit, so it must stay above crew's provider timeout (two hours
+or more, agy's print-timeout floor included, cannot fit); an
+interactive local session puts no limit on background shells. A seat stopped
+from outside crew writes no `<seat>.json`, so the barrier names it missing.
+
+`run_in_background=true` is a Bash tool input field, not shell `&`. Never use
+shell `&` or a compound command (`&&`, `;`, `|`): one seat, one plain command,
+one tool call.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" run <seat> --session-id <session-id> --run-id <run_id from the prep JSON> --json
 ```
 
+Keep every returned background task id. Do not wait on these shells: go
+straight to Step 2b so the external seats overlap the Task seats. The run-dir
+`<seat>.json` is the result authority. A background completion notification is
+only a wake-up, so never parse a seat shell's stdout for its result.
 `run --json` exits 0 for every result it writes; a failed/skipped seat lands
-`ok=false` with a diagnostic.
+`ok=false` with a diagnostic. Do NOT collect yet.
+
+On a host without a background Bash tool, make the same calls as separate
+parallel foreground tool calls; the tool's own timeout can then stop a seat
+before crew's provider timeout does, leaving it without a result.
 
 ### Step 2b: spawn native Task seats
 
@@ -284,7 +311,8 @@ collect yet.
 > a named skipped result and continues with the other seats.
 
 First write the executor summary to `<run_dir>/executor-summary.md` with Write,
-using a path rather than inline content. Spawn one reviewer in parallel for
+using a path rather than inline content. Immediately after launching Step 2a's
+background shells, without waiting for them, spawn one reviewer in parallel for
 each `pending_task_seats` entry, using the staged prompt by reference and its
 resolved model:
 
@@ -371,14 +399,33 @@ persist directly, with no scribe and no `--verify`.
 
 ### Step 2c.5: wait, repair, and collect
 
-**Wait-for-BOTH barrier.** Every subprocess shell must exit and every Task
-seat must return and be persisted before collection. `wait` refuses Task seats.
+**Wait-for-BOTH barrier.** Every Task seat must return and be persisted, and
+every subprocess seat's result file must land, before collection. For a
+Task-only roster (empty `subprocess_seats`), skip `wait` and go to collect.
+Otherwise, once the Task seats are persisted, run `wait` as its own Bash tool
+call with `run_in_background=true` and tool timeout 600000. `wait` refuses
+Task seats. Its `--timeout 550` is a polling window, not a seat deadline: a
+seat may run longer.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" wait --session-id <session-id> --run-id <run_id from the prep JSON> --timeout 550
 ```
 
-`--timeout 550` fits the Bash tool budget.
+Do not poll result files and do not sleep. The `wait` shell's completion
+notification is only a wake-up; read its exit status once on that
+notification. Exit 0 (every subprocess seat landed), or the exhausted-relaunch
+shortfall below, releases the barrier. Exit 2 is a usage or scope error:
+surface its stderr and stop. Exit 1 means "not landed yet" and names the
+seats still missing: while any seat shell is still running, launch another
+background `wait`. If every seat shell has exited and a seat's result is
+still missing, relaunch that seat once (never a second time) with the same
+`--run-id` (Step 2a). Its shell is a running seat shell, so keep launching
+background `wait` windows while it runs. Only once every seat shell, the
+relaunch included, has exited with a result still missing, stop waiting and
+let collect's quorum header surface the shortfall at synthesis.
+
+On a host without a background Bash tool, run the same `wait` (and any
+relaunch) in the foreground and act on its exit status the same way.
 
 `<ran_seats>` is a COMMA-JOINED list: the full `subprocess_seats` list followed
 by the full
@@ -426,7 +473,8 @@ The quorum header is advisory. A completing verdict expects MET or absent. On
 NOT MET, `record-verdict` exits 3 rather than certify: report
 `could not verify quorum without the user's explicit --force:
 <usable>/<N> usable (threshold from the header)`, name pending or failed
-seats, and relaunch pending seats with the same run id or surface the shortfall.
+seats, and relaunch pending seats with the same run id (Step 2c.5's one bounded
+relaunch, never a second) or surface the shortfall.
 Use `--force` ONLY on the user's explicit say-so.
 
 **Never choke — synthesize from whatever succeeded.** A failed or skipped seat
@@ -441,7 +489,7 @@ seats produce usable output, skip the verdict and report:
 | **APPROVED** (quorum MET)           | `record-verdict bl APPROVED`, then complete the loop (Step 4)                |
 | **REVISE with only [MINOR]** (quorum MET) | `record-verdict bl REVISE --minor-only`, then complete the loop (Step 4) |
 | **REVISE with any [BLOCKING]**      | `record-verdict bl REVISE`, then re-delegate to executor with the issues (below), then return to Step 2 |
-| **Quorum NOT MET**, or any completion advisory (target drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats (same `--run-id`), or complete with `--force` ONLY on the user's say-so |
+| **Quorum NOT MET**, or any completion advisory (target drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats only as Step 2c.5's single relaunch (same `--run-id`, never a second), or complete with `--force` ONLY on the user's say-so |
 | **Zero usable seats** (all-failed synthesis in Step 2c.5) | `record-verdict bl FAILED`, then report the per-seat diagnostics |
 
 **Record the verdict through the engine before acting on it** (an unrecorded

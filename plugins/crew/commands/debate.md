@@ -125,16 +125,41 @@ seat from the single builder (for a review-mode debate, render
 ```
 
 **A2.2 — run EACH seat in its own parallel shell.** One SEPARATE `crew run
-<seat>` Bash call per seat, all concurrently:
+<seat>` Bash tool call per seat, each with `run_in_background=true` and tool
+`timeout` 7200000 (the background maximum, two hours). Crew's own provider
+timeout (the resolved `[tuning].timeout`, built-in 600 seconds) is what bounds
+a seat. In an unattended session (a `-p` run, an Agent SDK app, CI, a cloud
+session) the tool timeout is the background shell's time limit, so it must
+stay above crew's provider timeout (two hours or more, agy's print-timeout
+floor included, cannot fit); an interactive local session puts no limit
+on background shells.
+
+`run_in_background=true` is a Bash tool input field, not shell `&`. Never use
+shell `&` or a compound command (`&&`, `;`, `|`): one seat, one plain command,
+one tool call.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" run <seat> -f ".crew/debates/<dir-name>/.prompt-<seat>.txt" --json -o ".crew/debates/<dir-name>/<seat>.json"
 ```
 
-`run --json` ALWAYS exits 0 and writes the six-field core plus optional
-`channel` provenance; a failed/skipped seat lands as `ok=False` with a
-diagnostic. WAIT for every shell (a seat whose `-o` file hasn't appeared is
-still running, not failed), then read each `<seat>.json` into A4.
+Keep every returned background task id and go straight to A3 without waiting,
+so the external seats overlap the Task seats. `run --json` writes the six-field
+core plus optional `channel` provenance to its `-o` file; a failed/skipped seat
+lands as `ok=False` with a diagnostic. That `<seat>.json` file is the result
+authority: a background completion notification is only a wake-up, so never
+parse a seat shell's stdout. Debate has no `wait` barrier (its seats write to
+the debate dir, not a review run), so after the Task seats return, await each
+seat shell's completion notification without polling or sleeping, then read
+each `<seat>.json` once into A4. A shell that completed with no `-o` file is a
+failed seat (something outside crew stopped it before it wrote a result); one
+that has not completed is still running, not failed.
+
+When the seats run as foreground calls (the fallback below), each seat call's
+return is its completion: read its `-o` file once it returns.
+
+On a host without a background Bash tool, make the same calls as separate
+parallel foreground tool calls; the tool's own timeout can then stop a seat
+before crew's provider timeout does, leaving it without a result.
 
 ## A3 — Fan out task seats (parallel)
 
@@ -174,7 +199,8 @@ instead. Most debates are discuss.)
 > **The Task RESULT is the only completion signal.** Each `Task(...)` RETURNS the
 > seat's final message; that returned text IS the seat's take. **NEVER judge a
 > seat by a proxy** (output-file byte size, transcript length, notification, or
-> elapsed time).
+> elapsed time). A subprocess seat shell's notification marks only that the
+> shell exited, not a result: its `-o` file is the result.
 > A seat that has not returned is still running, not failed. A Task error, timeout,
 > or unusable block is a failed seat, never a reason to abort the debate.
 
@@ -221,7 +247,10 @@ prior). Render EVERY seat in the panel, subprocess AND task; omit `--base-dir`:
 
 Then run the round's seats (in parallel where possible):
 
-- **Subprocess seats**:
+- **Subprocess seats**: launched exactly as A2.2 (one background Bash tool
+  call per seat, `run_in_background=true`, no shell `&`), then the Task seats,
+  then each seat shell's completion notification (or, with foreground calls,
+  each call's return) before reading its file:
   ```bash
   "${CLAUDE_PLUGIN_ROOT}/crew" run <seat> -f ".crew/debates/<run-id>/.prompt-<seat>-r<n>.txt" --json -o ".crew/debates/<run-id>/<seat>-r<n>.json"
   ```
@@ -264,9 +293,11 @@ disagreements / Recommendation**. Tell the user the run-dir path.
 A failed/skipped seat, subprocess OR task, in any round, NEVER aborts the debate
 and is NEVER silently dropped:
 
-- Subprocess seats run one-per-seat via `run --json` (always exit 0, six-field
-  core plus optional channel provenance); a failed seat lands as `ok=False`,
-  the others are unaffected. Read whichever `<seat>.json` files appear.
+- Subprocess seats run one-per-seat via `run --json` (exit 0 for every result
+  it writes, six-field core plus optional channel provenance; a usage error
+  exits 2 before writing anything); a failed seat lands as `ok=False`, the
+  others are unaffected. A seat whose shell exited without writing its
+  `<seat>.json` renders as failed, with that shell's stderr as its diagnostic.
 - A `crew:panelist`/`crew:reviewer` Task that errors, times out, or returns no
   usable block is normalized to `ok=False` and rendered with its diagnostic;
   the other seats proceed.

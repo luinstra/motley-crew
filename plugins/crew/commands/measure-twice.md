@@ -184,14 +184,35 @@ Parse stdout directly. `pending_subprocess_seats` drives the per-seat loop;
 It freezes the run id, plan hash, and roster. **Leave the plan file untouched
 until the verdict is recorded**: `record-verdict` re-hashes it, and drifted
 bytes raise a completion advisory that only the user's `--force` overrides.
-For every pending subprocess seat, start one visible parallel shell. Do NOT
-collect yet.
+For every pending subprocess seat, make its own Bash tool call with
+`run_in_background=true` and tool `timeout` 7200000 (the background maximum,
+two hours). Crew's own provider timeout (the resolved `[tuning].timeout`,
+built-in 600 seconds) is what bounds a seat. In an unattended session (a `-p`
+run, an Agent SDK app, CI, a cloud session) the tool timeout is the background
+shell's time limit, so it must stay above crew's provider timeout (two hours
+or more, agy's print-timeout floor included, cannot fit); an
+interactive local session puts no limit on background shells. A seat stopped
+from outside crew writes no `<seat>.json`, so the barrier names it missing.
+
+`run_in_background=true` is a Bash tool input field, not shell `&`. Never use
+shell `&` or a compound command (`&&`, `;`, `|`): one seat, one plain command,
+one tool call.
+
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" run <seat> --session-id <session-id> --run-id <run_id from the prep JSON> --json
 ```
 
+Keep every returned background task id. Do not wait on these shells: go
+straight to 3b so the external seats overlap the Task seats. The run-dir
+`<seat>.json` is the result authority. A background completion notification is
+only a wake-up, so never parse a seat shell's stdout for its result.
+
 A failed or skipped seat lands as `ok=False` with a diagnostic.
 **3a.3: do NOT collect yet.**
+
+On a host without a background Bash tool, make the same calls as separate
+parallel foreground tool calls; the tool's own timeout can then stop a seat
+before crew's provider timeout does, leaving it without a result.
 
 #### 3b — Fan out Task seats (parallel)
 
@@ -201,7 +222,8 @@ A failed or skipped seat lands as `ok=False` with a diagnostic.
 > seats with host-native subagents. If that CLI is missing, the engine records
 > a named skipped result and continues with the other seats.
 
-Spawn a reviewer in parallel for each `pending_task_seats` entry using its
+Immediately after launching 3a's background shells, without waiting for them,
+spawn a reviewer in parallel for each `pending_task_seats` entry using its
 staged prompt by reference and its resolved model:
 
 ```
@@ -287,14 +309,33 @@ persist directly, with no scribe and no `--verify`.
 
 #### 3c.5 — Wait-for-both, repair non-compliant seats, then collect ONCE
 
-**Wait-for-BOTH barrier.** Every subprocess shell must exit and every Task
-seat must return and be persisted before collection. `wait` refuses Task seats.
+**Wait-for-BOTH barrier.** Every Task seat must return and be persisted, and
+every subprocess seat's result file must land, before collection. For a
+Task-only roster (empty `subprocess_seats`), skip `wait` and go to collect.
+Otherwise, once the Task seats are persisted, run `wait` as its own Bash tool
+call with `run_in_background=true` and tool timeout 600000. `wait` refuses
+Task seats. Its `--timeout 550` is a polling window, not a seat deadline: a
+seat may run longer.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" wait --session-id <session-id> --run-id <run_id from the prep JSON> --timeout 550
 ```
 
-`--timeout 550` fits the Bash tool budget.
+Do not poll result files and do not sleep. The `wait` shell's completion
+notification is only a wake-up; read its exit status once on that
+notification. Exit 0 (every subprocess seat landed), or the exhausted-relaunch
+shortfall below, releases the barrier. Exit 2 is a usage or scope error:
+surface its stderr and stop. Exit 1 means "not landed yet" and names the
+seats still missing: while any seat shell is still running, launch another
+background `wait`. If every seat shell has exited and a seat's result is
+still missing, relaunch that seat once (never a second time) with the same
+`--run-id` (3a). Its shell is a running seat shell, so keep launching
+background `wait` windows while it runs. Only once every seat shell, the
+relaunch included, has exited with a result still missing, stop waiting and
+let collect's quorum header surface the shortfall at synthesis.
+
+On a host without a background Bash tool, run the same `wait` (and any
+relaunch) in the foreground and act on its exit status the same way.
 
 `<ran_seats>` is a comma-joined list: the full `subprocess_seats` list followed
 by the full `task_seats` list, or just `task_seats` for a Task-only roster.
@@ -352,7 +393,8 @@ completing verdict expects MET or absent (a flat/legacy digest carries no
 quorum gate). On NOT MET a completing `record-verdict` exits 3 rather than
 certify: report `could not verify quorum without the user's explicit --force:
 <usable>/<N> usable (threshold from the header)`, name the pending/failed
-seats, and relaunch pending seats (same `--run-id`), surface the shortfall, or
+seats, and relaunch pending seats (same `--run-id`; 3c.5's one bounded
+relaunch, never a second), surface the shortfall, or
 complete with `--force` ONLY on the user's explicit say-so. Never-choke is
 unchanged; zero usable seats is the all-failed branch below.
 
@@ -370,7 +412,7 @@ failed: <per-seat diagnostics>`.
 | **REVISE with any [BLOCKING]** | `record-verdict mt REVISE`, then update the plan to address blocking issues, then re-review |
 | **REVISE with only [MINOR]** (quorum MET) | `record-verdict mt REVISE --minor-only`, then complete the loop |
 | **REJECT** | `record-verdict mt REJECT`, then fundamentally rethink approach, create new plan, re-review |
-| **Quorum NOT MET**, or any completion advisory (plan drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats (same `--run-id`), or complete with `--force` ONLY on the user's say-so |
+| **Quorum NOT MET**, or any completion advisory (plan drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats only as 3c.5's single relaunch (same `--run-id`, never a second), or complete with `--force` ONLY on the user's say-so |
 | **Zero usable seats** (all-failed branch of 3d) | `record-verdict mt FAILED`, then report the per-seat diagnostics |
 
 **Record the verdict through the engine before acting on it** (an unrecorded

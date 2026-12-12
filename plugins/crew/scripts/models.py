@@ -328,8 +328,9 @@ MAX_DEADLINE_MINUTES = 1440
 NO_DEADLINE = 0
 
 # Consecutive parked Stops (see StopInput.is_parked) allowed before the hook
-# nudges anyway. Generous on purpose: a genuine seat wait costs one or two parked
-# fires per round, so honest waiting stays effectively free. Its job is the case
+# nudges anyway. Generous on purpose: each turn that ends while a seat shell or a
+# backgrounded `crew wait` is in flight is one parked fire (per turn, not per
+# shell), so honest waiting stays effectively free. Its job is the case
 # the park signal cannot distinguish: an unrelated background shell that never
 # exits would otherwise park every Stop and silently disable the loop.
 DEFAULT_MAX_PARKED_FIRES = 20

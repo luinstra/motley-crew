@@ -393,6 +393,11 @@ Key contracts (do NOT regress):
 - **Per-seat fan-out (visibility).** The review-bearing commands (`review`/`build`/`measure-twice`) fan
   subprocess seats out ONE `crew run <seat>` call PER seat — each a separate, visible, killable shell —
   rather than one opaque `crew review --seats <all>` call that hides them in the `_fan_out` thread pool.
+  Each launch is its own Bash tool call with `run_in_background=true` (a tool field, never shell `&`),
+  so the external seats overlap the Task seats; the backgrounded `crew wait` is the barrier (debate's
+  seats write outside a review run, so it awaits each seat shell instead), and the run-dir
+  `<seat>.json` (never the shell's stdout) is the result. A running seat shell parks the Stop hook
+  (`background_tasks`), which the loop contract already allows; `max_parked_fires` still bounds it.
 - The orchestrator then iterates `pending_subprocess_seats`, running each via `run <seat> --session-id
   <id> --run-id <run_id> --json` — `run` DERIVES `-f` (`prompt-seat.txt`) and `-o` (`<seat>.json`) from
   the run dir (explicit `--run-id` > the session pointer > the flat session dir; resolved ONCE at
@@ -503,7 +508,9 @@ Key contracts (do NOT regress):
   `run` repeats the subprocess clear at launch as the backstop for a re-prep-free relaunch; one derived
   file per seat, no globs). `collect` gains `--run-id` (fallback: the session pointer; with
   neither, the flat dir, byte-identical no-flag behavior). The orchestrator WAITS
-  for BOTH every subprocess run shell AND every Task-seat persist before collecting. The `review`
+  for BOTH every subprocess seat's result file (landed, per the backgrounded `crew wait`; a seat still
+  missing once every seat shell has exited gets ONE relaunch with the same `--run-id`, then collect's
+  quorum header surfaces any shortfall) AND every Task-seat persist before collecting. The `review`
   subcommand still exists for ad-hoc one-shot fan-out; the commands just don't use it. (`/crew:debate`
   fans out per-seat in BOTH paths now — its multi-round path always did, and the single-round path
   scaffolds via `debate --seats none` then runs each subprocess seat with `run <seat>`, same as the
@@ -1131,8 +1138,11 @@ rules are load-bearing; each one is a bug that already happened.
    of parks, never a blocked stop on EVERY later turn-end (in a session whose
    every turn-end is parked, the nothing-in-flight reset is unreachable, so a
    kept counter once let legitimate panel waits exhaust the cap cumulatively).
-   20 is generous on
-   purpose: an honest seat wait costs one or two parked fires per round.
+   20 is a bound, not a budget: with background seats, every turn that ends
+   while a seat shell or a backgrounded `crew wait` is still in flight counts
+   one parked fire (per turn, not per shell), and a loop that never ends a turn
+   with nothing in flight carries the count across rounds. Reaching the cap
+   costs one nudge (a `stop_fire`) and resets the run.
 
 5. **Termination beats parking.** The bounds are evaluated BEFORE the parked
    check, so a background task that never finishes cannot hide behind "I'm

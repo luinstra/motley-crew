@@ -7898,6 +7898,97 @@ def test_debate_md_mode_sentinels():
     )
 
 
+def test_background_seat_launch_doc_sync():
+    log_section("seat recipes: external seats launch in the background, overlapping Task seats")
+    # Each external seat is its own background Bash TOOL call (never shell `&`),
+    # so Task seats start without waiting on the slowest external seat. The
+    # foreground fallback must close the launch step, BEFORE the Task-seat
+    # heading: that section is Claude Code host ONLY, so a host that skips it
+    # must still reach the fallback.
+    fallback = ("On a host without a background Bash tool, make the same calls "
+                "as separate parallel foreground tool calls; the tool's own "
+                "timeout can then stop a seat before crew's provider timeout "
+                "does, leaving it without a result.")
+    barrier_fallback = ("On a host without a background Bash tool, run the same "
+                        "`wait` (and any relaunch) in the foreground and act on "
+                        "its exit status the same way.")
+    # doc -> (launch-step heading, Task-seat heading, the launch instruction).
+    # The instruction itself is pinned inside the launch step, not the bare
+    # token anywhere: the "is a Bash tool input field" sentence (and build.md's
+    # dispatch note) keep the token present after a launch reverts to foreground.
+    per_seat = "make its own Bash tool call with `run_in_background=true`"
+    launch = {
+        "review.md": ("## Step 3:", "## Step 4:", per_seat),
+        "build.md": ("### Step 2a:", "### Step 2b:", per_seat),
+        "measure-twice.md": ("#### 3a ", "#### 3b ", per_seat),
+        "debate.md": ("**A2.2 ", "## A3 ",
+                      "Bash tool call per seat, each with `run_in_background=true`"),
+    }
+    # The review-run flows barrier on a backgrounded `crew wait`; debate has no
+    # review run and awaits its seat shells instead.
+    barrier = {
+        "review.md": ("## Step 6:", "## Step 7:"),
+        "build.md": ("### Step 2c.5:", "## Step 3:"),
+        "measure-twice.md": ("#### 3c.5 ", "#### 3d "),
+    }
+
+    def _norm(text):
+        lines = [l[1:].lstrip(" ") if l.startswith(">") else l
+                 for l in text.splitlines()]
+        return " ".join("\n".join(lines).split())
+
+    def _section(name, raw, start, end):
+        s = [m.start() for m in re.finditer(rf"^{re.escape(start)}", raw, re.M)]
+        e = [m.start() for m in re.finditer(rf"^{re.escape(end)}", raw, re.M)]
+        ok = len(s) == 1 and len(e) == 1 and s[0] < e[0]
+        check(f"{name}: section {start!r}..{end!r} found once, in order (non-vacuous)",
+              ok, "one ordered pair", f"starts={s} ends={e}")
+        return _norm(raw[s[0]:e[0]]) if ok else ""
+
+    for name, (start, end, instruction) in launch.items():
+        raw = (SCRIPT_DIR.parent / "commands" / name).read_text(encoding="utf-8")
+        amp = [l for l in _fence_lines(name) if "&" in l]
+        check(f"{name}: no shell `&` in any bash fence line",
+              not amp, "no &", str(amp))
+        sec = _section(name, raw, start, end)
+        check(f"{name}: the launch step launches each seat in the background",
+              instruction in sec, "present in the launch step", "MISSING")
+        # Unattended hosts enforce the tool timeout on a background shell, so a
+        # seat launch passes the background maximum, never the foreground one.
+        check(f"{name}: each seat launch passes the background tool timeout",
+              "`timeout` 7200000" in sec and "600000" not in sec,
+              "7200000 only", "MISSING or old value")
+        check(f"{name}: foreground fallback closes the launch step, before {end!r}",
+              sec.endswith(fallback), "last sentence of the launch step", "MISSING")
+
+    for name, (start, end) in barrier.items():
+        raw = (SCRIPT_DIR.parent / "commands" / name).read_text(encoding="utf-8")
+        sec = _section(name, raw, start, end)
+        check(f"{name}: the wait barrier is itself a background tool call",
+              "run `wait` as its own Bash tool call with `run_in_background=true`" in sec,
+              "present in the barrier step", "MISSING")
+        check(f"{name}: the wait barrier carries its foreground clause",
+              barrier_fallback in sec, "present in the barrier step", "MISSING")
+        # The relaunch is bounded, and its shell keeps the barrier waiting.
+        for clause in ("relaunch that seat once (never a second time)",
+                       "keep launching background `wait` windows while it runs"):
+            check(f"{name}: the barrier carries {clause!r}",
+                  clause in sec, "present in the barrier step", "MISSING")
+
+    # The "Long dispatches" notes: background launch, background timeout, and
+    # the foreground fallback.
+    for name in ("build.md", "dispatch.md"):
+        raw = (SCRIPT_DIR.parent / "commands" / name).read_text(encoding="utf-8")
+        s = raw.find("**Long dispatches:**")
+        # build.md's note is an indented blockquote, so strip "   > " per line.
+        chunk = raw[s:raw.find("\n\n", s)] if s >= 0 else ""
+        note = " ".join(" ".join(l.strip().lstrip(">") for l in chunk.splitlines()).split())
+        for clause in ("`run_in_background=true` and tool `timeout` 7200000",
+                       "run the dispatch as a foreground call anyway"):
+            check(f"{name}: the Long dispatches note carries {clause!r}",
+                  clause in note, "present in the note", "MISSING")
+
+
 def test_persist_seat_doc_sync():
     log_section("persist-seat: the three review-bearing docs use the engine call")
     # DOC-SYNC guard: the review/build/measure-twice command markdown must route
@@ -20112,6 +20203,7 @@ def main():
     test_build_md_executor_fork_sentinels()
     test_measure_twice_md_loop_sentinels()
     test_debate_md_mode_sentinels()
+    test_background_seat_launch_doc_sync()
     test_persist_seat_doc_sync()
     test_roster_doc_sync()
     test_doctor()

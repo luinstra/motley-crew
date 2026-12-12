@@ -84,21 +84,27 @@ Substitute your actual session id (the `[Session ID: …]` value) for
 (When the user named a seat, add `--seat <seat>` to the command.)
 
 > **Long dispatches:** Run a long-running dispatch as a BACKGROUNDED, killable
-> shell and poll it across turns; its wall-clock follows the configured
-> `[dispatch].timeout` (1800s by default, or higher when configured or overridden
-> by `--timeout`). A blocking foreground Bash call may be killed before its
-> timeout, losing the JSON envelope and post-run `head_moved`, `staged`, and
-> `branch` guards.
+> shell (`run_in_background=true` and tool `timeout` 7200000 on the Bash tool
+> call, never shell `&`) and await its completion notification across turns,
+> without polling; its wall-clock follows the configured `[dispatch].timeout`
+> (1800s by default, or higher when configured or overridden by `--timeout`).
+> In an unattended session the tool timeout is the background shell's time
+> limit, so it must stay above that resolved timeout; 7200000 (two hours, the
+> background maximum) covers the 1800s default, but a resolved timeout of 7200s
+> or more cannot fit and can lose the envelope. A blocking foreground Bash call
+> may be killed before its timeout, losing the JSON envelope and post-run
+> `head_moved`, `staged`, and `branch` guards. On a host without a background
+> Bash tool, run the dispatch as a foreground call anyway and accept that risk.
 
 **Sweep the task spill according to invocation mode.** For a short foreground
 dispatch, run the command below immediately after the blocking invocation
 returns and BEFORE checking exit status, so EVERY exit path sweeps it (including
 the exit-2 STOP below). For a backgrounded dispatch, do NOT run it while the
-process is running: poll until it exits, capture its exit status and printed
-stdout, including the envelope path on exit 0, then run the command once to
-remove the spill. Only after that sweep, branch on exit status. A shell `rm`
-gets no engine anchoring, so it takes the double-quoted
-ABSOLUTE literal (the `${…}` ban is on expansions, not literals):
+process is running: await its completion notification, capture its exit
+status and printed stdout, including the envelope path on exit 0, then run the
+command once to remove the spill. Only after that sweep, branch on exit status.
+A shell `rm` gets no engine anchoring, so it takes the double-quoted ABSOLUTE
+literal (the `${…}` ban is on expansions, not literals):
 
 ```bash
 rm -f "<project-root>/.crew/dispatch/<session-id>-task.txt"
@@ -109,7 +115,9 @@ rm -f "<project-root>/.crew/dispatch/<session-id>-task.txt"
 **After the mode-specific sweep above, branch on the dispatcher's exit
 status.** On a NONZERO exit (a pre-run failure: unknown / Task / non-writable
 seat, or an unsubstituted session-id placeholder; exit `2`) the engine wrote NO
-envelope and printed NO path: surface stderr and STOP. Do NOT Read any JSON
+envelope and printed NO path: surface stderr and STOP. A shell stopped from
+outside (a tool timeout) also exits nonzero with no envelope, after the seat may
+have edited: then also run the read-only step 6. Do NOT Read any JSON
 path.
 
 On exit `0`, the engine printed the resolved envelope path as the **last
