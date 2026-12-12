@@ -3703,8 +3703,9 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     #    seat-KIND (e.g. both task seats in `full`) drops it for real instead of
     #    re-adding it because the other kind still has seats. A name classifies as
     #    exactly one of: a host-resolved external seat (-> subprocess_seats), a
-    #    catalog Task seat (-> task_seats), or NEITHER (DROPPED, never an error;
-    #    an explicit --seats entry gets a one-line stderr warning). A NAMED
+    #    catalog Task seat (-> task_seats), or NEITHER (DROPPED; an explicit
+    #    --seats entry gets a one-line stderr warning, and prep refuses only when
+    #    every requested name drops and the panel resolves empty). A NAMED
     #    --panel's members are EXPLICIT (an unavailable one is skipped WITH a
     #    note); a default_panel's are silent drops (refinement 3).
     seats_given = args.seats is not None
@@ -3808,6 +3809,23 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
         sub_kept, task_kept = sub_raw, task_raw
     subprocess_seats = _dedup(sub_kept)
     task_seats = explicit_task_seats if override_task else _dedup(task_kept)
+
+    # Seats were requested but none resolved (a typo'd name, or a group token
+    # whose channel carries no seat): minting an empty run would bill nothing
+    # yet look like a review. An explicit `--seats ""` asks for none and stays
+    # a legitimate empty panel.
+    if (
+        (source_names or (preset_names and not seats_given))
+        and not subprocess_seats
+        and not task_seats
+    ):
+        print(
+            "error: the requested panel resolved to no seats (a group token with "
+            "no seat on its channel, or names this host cannot run). Nothing was "
+            "written.",
+            file=sys.stderr,
+        )
+        return 2
 
     # 2c. task_seat_models: the per-seat model pin for each Task seat. The CATALOG
     #     is the SINGLE source (a seat's `model` is a Task-tool alias). The
@@ -3959,13 +3977,31 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     try:
         run_d.mkdir(parents=True, exist_ok=True)
         review_runs.write_run_json_once(run_d, record)
-        heal_note = review_runs.ensure_snapshot(
+        healing = review_runs.ensure_snapshot(
             run_d, snapshot, target.content, target_sha
         )
+        moved: list[str] = []
+        if healing:
+            # Set aside BEFORE the rewrite: if a move fails, the snapshot stays
+            # wrong, so the next prep finds the mismatch again instead of
+            # reusing results that may have reviewed the tampered bytes.
+            moved = review_runs.set_aside_results(run_d, roster_all)
+            review_runs.write_text_atomic(run_d / snapshot, target.content)
     except (review_runs.ReviewRunError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-    if heal_note:
+    if healing:
+        heal_note = (
+            f"snapshot {run_d / snapshot} did not match the run's "
+            "target_sha256; rewrote the correct bytes"
+        )
+        if moved:
+            heal_note += (
+                f"; set aside {len(moved)} result(s) that may have reviewed the "
+                f"pre-heal bytes ({', '.join(moved)}, kept as <seat>.json"
+                f"{review_runs.HEAL_SET_ASIDE_SUFFIX}), so those seats are "
+                "pending again"
+            )
         print(f"review-prep: {heal_note}", file=sys.stderr)
 
     # 5. Stage EVERY prompt into the run dir: the shared subprocess prompt
@@ -5620,7 +5656,8 @@ def build_parser() -> argparse.ArgumentParser:
              "explicit '' => no subprocess seats (Claude-only lite/solo: "
              "subprocess_seats=[], no subprocess prompt staged); non-empty => "
              "split into subprocess_seats (registry-resolved) + task_seats "
-             "(catalog Task seats), unknown names dropped. Both --seats "
+             "(catalog Task seats), unknown names dropped (exit 2 when every "
+             "requested name drops). Both --seats "
              "and --panel omitted => the per-repo config's default_panel "
              "(.crew/config.toml), falling back to the built-in `full`.",
     )

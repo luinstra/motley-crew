@@ -3248,6 +3248,125 @@ def test_targets():
                 os.environ["CLAUDE_PROJECT_DIR"] = saved_env
 
 
+def test_commit_target():
+    log_section("commit:<sha> target: explicit first-parent / empty-tree diff")
+
+    def _files(content):
+        return sorted(
+            line.split(" b/", 1)[1] for line in content.splitlines()
+            if line.startswith("diff --git ")
+        )
+
+    def _replays(t, td):
+        replay = subprocess.run(t.diff_cmd, shell=True, cwd=td,
+                                capture_output=True, text=True)
+        return replay.returncode == 0 and replay.stdout == t.content
+
+    # Ordinary commit: exactly its own change vs its parent, both ids pinned.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        parent = _git(["rev-parse", "HEAD"], td).stdout.strip()
+        (Path(td) / "a.txt").write_text("hello\nsecond\n")
+        _git(["commit", "-aqm", "second"], td)
+        sha = _git(["rev-parse", "HEAD"], td).stdout.strip()
+        t = targets.resolve(f"commit:{sha}", cwd=td)
+        check("ordinary commit diff equals `git diff <parent> <sha>`",
+              t.content == _git(["diff", parent, sha], td).stdout
+              and "+second" in t.content,
+              "parent..sha diff", t.content[:160])
+        check("ordinary commit diff_cmd pins both full ids",
+              t.diff_cmd == f"git --no-pager diff {parent} {sha}",
+              f"git --no-pager diff {parent} {sha}", str(t.diff_cmd))
+        check("ordinary commit diff_cmd reproduces the content",
+              _replays(t, td), "identical replay", str(t.diff_cmd))
+
+    # Conflict-free merge: the first-parent diff carries the merged-in change
+    # (a `^!` combined diff drops cleanly merged hunks entirely).
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td)
+        _git(["checkout", "-q", "-b", "side"], td)
+        (Path(td) / "side.txt").write_text("from side\n")
+        _git(["add", "."], td)
+        _git(["commit", "-qm", "side"], td)
+        _git(["checkout", "-q", "main"], td)
+        (Path(td) / "main.txt").write_text("from main\n")
+        _git(["add", "."], td)
+        _git(["commit", "-qm", "main"], td)
+        _git(["merge", "--no-ff", "-q", "-m", "merge side", "side"], td)
+        merge = _git(["rev-parse", "HEAD"], td).stdout.strip()
+        first = _git(["rev-parse", "HEAD^1"], td).stdout.strip()
+        t = targets.resolve(f"commit:{merge}", cwd=td)
+        check("merge commit diffs against its FIRST parent",
+              _files(t.content) == ["side.txt"] and "+from side" in t.content
+              and t.diff_cmd == f"git --no-pager diff {first} {merge}",
+              "side.txt added vs first parent",
+              f"files={_files(t.content)} cmd={t.diff_cmd}")
+        check("merge commit diff_cmd reproduces the content",
+              _replays(t, td), "identical replay", str(t.diff_cmd))
+
+    # Root commit followed by a dirty working tree: the content is the root
+    # commit's files against the empty tree, never the working tree.
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td, with_commit=False)
+        (Path(td) / "a.txt").write_text("hello\n")
+        (Path(td) / "b.txt").write_text("bee\n")
+        _git(["add", "."], td)
+        _git(["commit", "-qm", "root"], td)
+        root = _git(["rev-parse", "HEAD"], td).stdout.strip()
+        (Path(td) / "a.txt").write_text("hello\ndirty\n")
+        t = targets.resolve(f"commit:{root}", cwd=td)
+        empty = _git(["hash-object", "-t", "tree", "/dev/null"], td).stdout.strip()
+        check("root commit content is its own files vs the empty tree, not the working tree",
+              _files(t.content) == ["a.txt", "b.txt"]
+              and "+hello" in t.content and "+bee" in t.content
+              and "dirty" not in t.content,
+              "a.txt + b.txt as new files", repr(t.content[:200]))
+        check("root commit diff_cmd pins the empty tree and the commit",
+              t.diff_cmd == f"git --no-pager diff {empty} {root}",
+              f"git --no-pager diff {empty} {root}", str(t.diff_cmd))
+        check("root commit diff_cmd reproduces the content",
+              _replays(t, td), "identical replay", str(t.diff_cmd))
+
+    # A root commit whose message is not UTF-8 still resolves (the parent check
+    # reads the raw commit object as bytes).
+    with tempfile.TemporaryDirectory() as td:
+        _init_repo(td, with_commit=False)
+        (Path(td) / "a.txt").write_text("hello\n")
+        (Path(td) / "msg.txt").write_bytes(b"caf\xe9\n")
+        _git(["add", "a.txt"], td)
+        _git(["-c", "i18n.commitEncoding=latin1", "commit", "-qF", "msg.txt"], td)
+        try:
+            t = targets.resolve("commit:HEAD", cwd=td)
+            ok, got = _files(t.content) == ["a.txt"], repr(t.content[:120])
+        except Exception as exc:  # noqa: BLE001
+            ok, got = False, repr(exc)
+        check("root commit with a non-UTF-8 message resolves", ok, "a.txt", got)
+
+    # Shallow boundary: HEAD records a parent that is absent locally. It must
+    # refuse, never diff the empty tree (the whole repo) as if it were a root.
+    # The source needs two commits: a one-commit source makes HEAD a real root.
+    with tempfile.TemporaryDirectory() as src, tempfile.TemporaryDirectory() as outer:
+        _init_repo(src)
+        (Path(src) / "b.txt").write_text("bee\n")
+        _git(["add", "."], src)
+        _git(["commit", "-qm", "second"], src)
+        clone = str(Path(outer) / "c")
+        _git(["clone", "-q", "--depth", "1", f"file://{src}", clone], outer)
+        check("shallow fixture: the clone is shallow",
+              _git(["rev-parse", "--is-shallow-repository"], clone).stdout.strip() == "true",
+              "true", "not shallow")
+        for spec, kwargs in (("commit:HEAD", {}),
+                             ("auto", {"base": "does-not-exist"})):
+            try:
+                t = targets.resolve(spec, cwd=clone, **kwargs)
+                outcome = f"resolved: files={_files(t.content)}"
+            except targets.TargetError as exc:
+                outcome = f"TargetError: {exc}"
+            check(f"shallow boundary: {spec} raises naming the shallow clone",
+                  outcome.startswith("TargetError") and "shallow" in outcome,
+                  "TargetError naming shallow", outcome[:200])
+
+
 # =============================================================================
 # Read-only review seats run in crew_base(), not the process cwd
 # =============================================================================
@@ -6279,6 +6398,36 @@ def test_review_prep():
         check("seats: known seats, a native seat, and a group token draw no unknown-seat warning",
               proc.returncode == 0 and "--seats entry" not in proc.stderr,
               "no --seats entry warning", f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+
+    # 1a'. When EVERY requested name drops, prep refuses before minting anything
+    #      (an empty run would bill nothing yet look like a review); an explicit
+    #      `--seats ""` is a deliberate empty panel and still preps.
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        _write_plan(tdp)
+        proc = _run_dispatcher(
+            ["review-prep", "plan.md", "--seats", "nosuchseat",
+             "--session-id", "empty1"], cwd=td, timeout=30)
+        check("review-prep --seats nosuchseat exits 2 and writes no run dir",
+              proc.returncode == 2 and proc.stdout.strip() == ""
+              and "resolved to no seats" in proc.stderr
+              and "Traceback" not in proc.stderr
+              and not (tdp / ".crew" / "reviews").exists(),
+              "rc 2, nothing written",
+              f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+        proc = _run_dispatcher(
+            ["review-prep", "plan.md", "--seats", "", "--session-id", "empty2"],
+            cwd=td, timeout=30)
+        check("review-prep --seats '' still exits 0",
+              proc.returncode == 0, "rc 0",
+              f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+        # The empty override wins over a named panel with no Task seat too.
+        proc = _run_dispatcher(
+            ["review-prep", "plan.md", "--panel", "codex", "--seats", "",
+             "--session-id", "empty3"], cwd=td, timeout=30)
+        check("review-prep --panel codex --seats '' still exits 0",
+              proc.returncode == 0, "rc 0",
+              f"rc={proc.returncode} err={proc.stderr[:200]!r}")
 
     # 1b. session_segment is the SANITIZED session dir segment the run dir was
     #     built from — the value the recipes reconstruct shell paths with, never
@@ -16155,21 +16304,45 @@ def test_review_runs():
         except review_runs.ReviewRunError:
             check("corrupt run.json refuses", True)
 
-    # --- snapshot create / verify / self-heal --------------------------------
+    # --- snapshot create / verify (the heal itself is prep's) -----------------
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
-        note = review_runs.ensure_snapshot(d, "target.md", "content", TSHA)
-        check("ensure_snapshot creates the snapshot with no note",
-              note is None and (d / "target.md").read_text() == "content",
-              "created silently", str(note))
-        check("ensure_snapshot resume with matching bytes is a silent no-op",
-              review_runs.ensure_snapshot(d, "target.md", "content", TSHA) is None,
-              "None", "note")
+        mismatch = review_runs.ensure_snapshot(d, "target.md", "content", TSHA)
+        check("ensure_snapshot creates an absent snapshot (no mismatch)",
+              mismatch is False and (d / "target.md").read_text() == "content",
+              "created, False", str(mismatch))
+        check("ensure_snapshot resume with matching bytes reports no mismatch",
+              review_runs.ensure_snapshot(d, "target.md", "content", TSHA) is False,
+              "False", "True")
         (d / "target.md").write_text("TAMPERED", encoding="utf-8")
-        note = review_runs.ensure_snapshot(d, "target.md", "content", TSHA)
-        check("ensure_snapshot rewrites a corrupted snapshot with a note",
-              note is not None and (d / "target.md").read_text() == "content",
-              "healed + note", f"note={note} body={(d / 'target.md').read_text()!r}")
+        mismatch = review_runs.ensure_snapshot(d, "target.md", "content", TSHA)
+        check("ensure_snapshot reports a tampered snapshot and does NOT rewrite it",
+              mismatch is True and (d / "target.md").read_text() == "TAMPERED",
+              "True, bytes untouched",
+              f"mismatch={mismatch} body={(d / 'target.md').read_text()!r}")
+
+    # --- set_aside_results ------------------------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        (d / "sol.json").write_text("{}", encoding="utf-8")
+        moved = review_runs.set_aside_results(d, ["sol", "opus"])
+        check("set_aside_results moves only existing seat files, never deletes",
+              moved == ["sol"] and not (d / "sol.json").exists()
+              and (d / "sol.json.pre-heal").read_text() == "{}"
+              and not (d / "opus.json.pre-heal").exists(),
+              "sol moved to sol.json.pre-heal", f"moved={moved}")
+        (d / "sol.json").write_text("{}", encoding="utf-8")
+        (d / "sol.json.pre-heal").unlink()
+        (d / "sol.json.pre-heal").mkdir()
+        try:
+            review_runs.set_aside_results(d, ["sol"])
+            raised = None
+        except Exception as exc:
+            raised = exc
+        check("set_aside_results: a failed move raises ReviewRunError, file kept",
+              isinstance(raised, review_runs.ReviewRunError)
+              and (d / "sol.json").is_file(),
+              "ReviewRunError + sol.json in place", repr(raised))
 
     # --- landed-and-valid predicate -------------------------------------------
     with tempfile.TemporaryDirectory() as td:
@@ -16289,6 +16462,63 @@ def test_review_runs():
         check("preserve-valid concurrent: the landed success survives every racing failure",
               not errors and final["ok"] is True and final["output"] == "SURVIVES",
               "ok=true SURVIVES", f"errors={errors} final={final}")
+
+    # --- seat write lock: acquire/release failures are typed ------------------
+    # A flock that fails surfaces as ReviewRunError (the CLI's exit-2 path), never
+    # a raw OSError; a failed unlock must not mask the body's own exception.
+    # review_runs imports fcntl inside the lock, so patching the module attribute
+    # reaches it.
+    try:
+        import fcntl as _fcntl
+    except ImportError:  # pragma: no cover - non-POSIX
+        _fcntl = None
+    if _fcntl is not None:
+        _real_flock = _fcntl.flock
+
+        def _flock_failing(op_to_fail):
+            def _flock(fd, op):
+                if op & op_to_fail:
+                    raise OSError(5, "simulated flock failure")
+                return _real_flock(fd, op)
+            return _flock
+
+        for label, op_to_fail in (("acquire", _fcntl.LOCK_EX),
+                                  ("release", _fcntl.LOCK_UN)):
+            with tempfile.TemporaryDirectory() as td:
+                p = Path(td) / "sol.json"
+                _fcntl.flock = _flock_failing(op_to_fail)
+                try:
+                    try:
+                        review_runs.preserve_valid_write(
+                            p, _payload(True, "X"), incoming_ok=True,
+                            run_id=a, target_sha256=TSHA, name="sol")
+                        raised = None
+                    except Exception as exc:
+                        raised = exc
+                finally:
+                    _fcntl.flock = _real_flock
+                check(f"seat write lock: a {label} failure raises ReviewRunError",
+                      isinstance(raised, review_runs.ReviewRunError)
+                      and f"could not {label} the seat write lock" in str(raised),
+                      "ReviewRunError naming the lock", repr(raised))
+                if label == "acquire":
+                    check("seat write lock: an acquire failure writes nothing",
+                          not p.exists(), "no seat file", "seat file written")
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "sol.json"
+            _fcntl.flock = _flock_failing(_fcntl.LOCK_UN)
+            try:
+                try:
+                    with review_runs._seat_write_lock(p):
+                        raise ValueError("body failure")
+                except Exception as exc:
+                    raised = exc
+            finally:
+                _fcntl.flock = _real_flock
+            check("seat write lock: a failed unlock does not mask the body's ValueError",
+                  type(raised) is ValueError and str(raised) == "body failure",
+                  "ValueError('body failure')", repr(raised))
 
     # --- pointer read/write ----------------------------------------------------
     with tempfile.TemporaryDirectory() as td:
@@ -17229,6 +17459,75 @@ def test_run_scoped_reviews():
               and snap.read_bytes() == (tdp / "plan.md").read_bytes()
               and "rewrote" in p2.stderr,
               "healed + note", f"rc={p2.returncode} err={p2.stderr[:150]!r}")
+
+    # 10b/10c. A heal sets aside results that landed before it (they may have
+    #     reviewed the tampered bytes), and it sets them aside BEFORE repairing
+    #     the snapshot: a failed set-aside leaves the mismatch for the next prep.
+    #     A commit target keeps the content fixed whatever lands in the tree.
+    HEAL_ARGS = ["commit:HEAD", "--seats", "sol", "--task-seats", "opus",
+                 "--session-id", "S"]
+
+    def _land_sol(run_d, o):
+        (run_d / "sol.json").write_text(json.dumps({
+            "name": "sol", "model": "m", "ok": True, "output": "APPROVED",
+            "error": "", "elapsed": 1.0, "run_id": o["run_id"],
+            "target_sha256": o["target_sha256"]}), encoding="utf-8")
+
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        _init_repo(td)
+        _, o1 = _prep_json(HEAL_ARGS, td)
+        run_d = tdp / o1["run_dir"]
+        _land_sol(run_d, o1)
+        _, o_resume = _prep_json(HEAL_ARGS, td)
+        check("heal control: a landed valid seat is not pending on a clean resume",
+              o_resume is not None and o_resume["run_dir"] == o1["run_dir"]
+              and "sol" not in o_resume["pending_subprocess_seats"],
+              "sol not pending", str(o_resume and o_resume["pending_subprocess_seats"]))
+        landed = (run_d / "sol.json").read_bytes()
+        original = (run_d / "target.diff").read_bytes()
+        (run_d / "target.diff").write_text("TAMPERED", encoding="utf-8")
+        p2, o2 = _prep_json(HEAL_ARGS, td)
+        check("after a snapshot heal, the landed seat file moves to <seat>.json.pre-heal",
+              p2.returncode == 0 and not (run_d / "sol.json").exists()
+              and (run_d / "sol.json.pre-heal").read_bytes() == landed,
+              "sol.json -> sol.json.pre-heal",
+              f"rc={p2.returncode} err={p2.stderr[:200]!r}")
+        check("after a snapshot heal, the seat is pending again and the snapshot is repaired",
+              o2 is not None and "sol" in o2["pending_subprocess_seats"]
+              and (run_d / "target.diff").read_bytes() == original,
+              "sol pending + repaired bytes",
+              str(o2 and o2["pending_subprocess_seats"]))
+        check("the heal note names the set-aside seat",
+              "set aside 1 result" in p2.stderr and "sol" in p2.stderr
+              and "rewrote" in p2.stderr,
+              "note names sol", p2.stderr[:300])
+
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        _init_repo(td)
+        _, o1 = _prep_json(HEAL_ARGS, td)
+        run_d = tdp / o1["run_dir"]
+        _land_sol(run_d, o1)
+        original = (run_d / "target.diff").read_bytes()
+        (run_d / "target.diff").write_text("TAMPERED", encoding="utf-8")
+        (run_d / "sol.json.pre-heal").mkdir()
+        p2, _ = _prep_json(HEAL_ARGS, td)
+        check("a failed set-aside exits 2 and leaves the snapshot unrepaired and the seat in place",
+              p2.returncode == 2
+              and (run_d / "target.diff").read_bytes() == b"TAMPERED"
+              and (run_d / "sol.json").is_file(),
+              "exit 2, TAMPERED kept, sol.json kept",
+              f"rc={p2.returncode} err={p2.stderr[:200]!r}")
+        (run_d / "sol.json.pre-heal").rmdir()
+        p3, o3 = _prep_json(HEAL_ARGS, td)
+        check("the retry after a failed set-aside moves the seat aside, repairs, and re-pends it",
+              p3.returncode == 0 and not (run_d / "sol.json").exists()
+              and (run_d / "sol.json.pre-heal").is_file()
+              and (run_d / "target.diff").read_bytes() == original
+              and o3 is not None and "sol" in o3["pending_subprocess_seats"],
+              "moved + repaired + pending",
+              f"rc={p3.returncode} err={p3.stderr[:200]!r}")
 
     # 11. `auto` never persists: a dirty-tree auto prep records the concrete
     #     resolved spec, and the string "auto" appears nowhere in run.json
@@ -19563,6 +19862,7 @@ def main():
     test_render()
     test_prompts()
     test_targets()
+    test_commit_target()
     test_provider_readonly_cwd()
     test_recipe_metacharacter_root()
     test_production_invocation_and_fanout()

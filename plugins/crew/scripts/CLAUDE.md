@@ -49,9 +49,9 @@ launched so nested crew calls re-detect their host.
 multiagent/
 ├── cli.py               # argparse entry (reached via the bare `../crew` dispatcher); subcommands: review | council | debate | run | dispatch | build-executor | render (incl. --stage-all) | seats (incl. --debate) | collect (incl. --group/--full/--report-unparsed) | repair-seat | review-prep | persist-seat | wait (incl. --signal) | signal | doctor | probe | scaffold-config | swab
 ├── prompts.py           # THE single prompt builder: build_prompt(target,*,seat_role,mode,prior_round,inline) — review + discuss; council()
-├── targets.py           # resolve a plan .md or git diff target (working-tree/branch/range A..B/commit/auto; untracked files as new-file diffs)
+├── targets.py           # resolve a plan .md or git diff target (working-tree/branch/range A..B/commit/auto; `commit` diffs its first parent, git's empty tree for a root commit, and refuses a shallow boundary; untracked files as new-file diffs)
 ├── rounds.py            # debate run lifecycle: run-id (+traversal guard), run-dir, question.md, round-NN.md read/write, prior-rounds concat. NO model calls.
-├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write/self-heal, the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
+├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
 ├── continuations.py     # exact provider conversation chain records: safe paths, binding validation, atomic 0600 writes, sibling locks, invalidation, and ordered classification. NO provider/CLI imports.
 ├── channels.py          # Per-host channel table, capability seam, and seat execution resolver
 ├── seats.py             # The seat CATALOG loader: reads shipped `seats.toml`, merges the user's config layers per-seat-per-key, exposes merged_catalog()/merged_panels()/seat_spec()/task_seats()/group_tokens()/premium_off_seats() + PROVIDER_KINDS + the SeatSpec dataclass
@@ -299,7 +299,8 @@ Key contracts (do NOT regress):
   `[panels]` + availability behave identically everywhere.
 - An explicit `--seats` name that resolves to no seat on this host is dropped with a one-line
   warning (`_warn_unknown_explicit_seats`, the one helper both `_resolve_seats` and `review-prep`
-  call); it is never refused.
+  call). The ad-hoc `_resolve_seats` path never refuses on it; `review-prep` refuses (exit 2,
+  nothing written) only when EVERY requested name drops and the panel resolves empty.
 
 ### Group tokens & staging
 
@@ -359,7 +360,8 @@ Key contracts (do NOT regress):
 - The orchestrator preps the fan-out with ONE `crew review-prep <target> --panel <preset>` (or `--seats
   <spec>`) `--session-id <id>` call, which resolves the target, splits `--panel`/`--seats` into the
   subprocess seat list AND the Task-seat split (rejecting, exit 2 with nothing written: `--mode
-  discuss`, a duplicate name across the two kinds, a non-filename-safe task-seat name, and any seat
+  discuss`, a requested `--seats`/panel that resolves to no seats at all (an explicit `--seats ""`
+  stays a legal empty panel), a duplicate name across the two kinds, a non-filename-safe task-seat name, and any seat
   named after a reserved run-dir filename stem (`run`/`current-run`/`seat`)), mints the run-scoped review dir
   `.crew/reviews/<id>/<run_id>/` (identity = content hash + replayable target spec + base + a per-seat
   EXECUTION SIGNATURE for every seat: kind + resolved provider + model for subprocess seats, kind +
@@ -373,6 +375,14 @@ Key contracts (do NOT regress):
   pending_subprocess_seats, pending_task_seats, host, seat_channels}` as JSON — it runs NOTHING. A re-prep of an identical spec RESUMES the same dir
   (`run.json` byte-untouched, landed-valid seats excluded from the pending lists); changed content or
   review inputs mint a DIFFERENT dir, so stale results are unreachable rather than merely inadvisable.
+  On resume, a snapshot whose bytes no longer hash to the run's `target_sha256` (something outside
+  prep edited it) is HEALED in a fixed order: prep first sets aside every roster seat's existing
+  `<seat>.json` to `<seat>.json.pre-heal` (those results may have reviewed the tampered bytes; moved
+  aside, and a repeat heal replaces the earlier set-aside), and only after every move succeeds
+  rewrites the snapshot. A failed move exits 2
+  with the snapshot left unrepaired, so the next prep detects the mismatch again rather than reusing
+  results for the wrong bytes. The pending lists are computed after the set-aside, so moved seats
+  are pending again, and a stderr note names them.
   Before printing, prep CLEARS each pending SUBPROCESS seat's stale non-valid `<seat>.json` (a prior
   launch's failure): this is the clear that keeps `wait`'s existence barrier honest. Task-seat files
   remain in place because `wait` refuses Task seats; the next `persist-seat` overwrites a stale file.

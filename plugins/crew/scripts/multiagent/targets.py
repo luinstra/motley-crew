@@ -9,7 +9,8 @@ Diff target kinds:
     brand-new files are reviewed too.
   * ``branch``       — diff vs the merge-base with ``--base`` (default ``main``).
   * ``range``        — an ``A..B`` / ``A...B`` ref range (SHAs pinned).
-  * ``commit``       — a single SHA (``<sha>^..<sha>``).
+  * ``commit``       : a single SHA diffed against its first parent (git's
+    empty tree for a root commit), both ends pinned.
   * ``auto``         — working-tree if dirty, else last commit vs base.
 
 Untracked files are included read-only via ``git ls-files --others
@@ -67,14 +68,16 @@ class Target:
 # git helpers
 # =============================================================================
 
-def _git(args: list[str], cwd: str | None = None) -> subprocess.CompletedProcess:
+def _git(
+    args: list[str], cwd: str | None = None, text: bool = True
+) -> subprocess.CompletedProcess:
     try:
         # --no-pager defends against a TTY pager hanging our captured calls.
         return subprocess.run(
             ["git", "--no-pager", *args],
             cwd=cwd,
             capture_output=True,
-            text=True,
+            text=text,
         )
     except FileNotFoundError as exc:
         raise TargetError(
@@ -407,31 +410,66 @@ def _resolve_branch(base: str, cwd: str | None) -> Target:
     )
 
 
+def _records_parent(sha: str, cwd: str | None) -> bool:
+    """True when the commit object itself names a parent (a shallow clone keeps
+    the header even though the parent object is absent)."""
+    # Bytes: the header is ASCII, but the message may be in any encoding.
+    cp = _git(["cat-file", "commit", sha], cwd=cwd, text=False)
+    if cp.returncode != 0:
+        # Unreadable is not parentless: guessing root would review the whole
+        # repository as this commit.
+        raise TargetError(
+            f"could not read commit {sha[:12]}: "
+            f"{cp.stderr.decode(errors='replace').strip()}"
+        )
+    for line in cp.stdout.splitlines():
+        if not line:
+            break  # end of the header block
+        if line.startswith(b"parent "):
+            return True
+    return False
+
+
 def _resolve_commit(sha: str, cwd: str | None) -> Target:
     verify = _git(["rev-parse", "--verify", f"{sha}^{{commit}}"], cwd=cwd)
     if verify.returncode != 0:
         raise TargetError(f"could not resolve commit {sha!r}: {verify.stderr.strip()}")
     resolved = verify.stdout.strip()
-    # Diff the commit against its first parent; falls back to empty-tree for the
-    # root commit.
-    diff_cmd = f"git --no-pager diff {resolved}^!"
-    cp = _git(["diff", f"{resolved}^!"], cwd=cwd)
-    if cp.returncode != 0:
-        # Root commit (no parent): diff against the empty tree.
+    # Diff explicitly against the FIRST parent, never `<sha>^!`: for a merge
+    # that is a combined diff (cleanly merged hunks vanish), and for a root
+    # commit it degenerates to `git diff <sha>`, which compares the WORKING
+    # TREE. A root commit diffs against git's empty tree instead.
+    parent = _git(
+        ["rev-parse", "--verify", "--quiet", f"{resolved}^1^{{commit}}"], cwd=cwd
+    )
+    if parent.returncode == 0 and parent.stdout.strip():
+        base = parent.stdout.strip()
+    elif _records_parent(resolved, cwd):
+        # A shallow boundary: the commit HAS a parent that is not present
+        # locally. Diffing the empty tree would pass off the whole repository
+        # as this commit's change.
+        raise TargetError(
+            f"the parent of commit {resolved[:12]} is not available (shallow "
+            f"clone?); fetch deeper history (e.g. `git fetch --deepen=1`) or "
+            f"review the working tree"
+        )
+    else:
         empty = _git(["hash-object", "-t", "tree", "/dev/null"], cwd=cwd)
-        if empty.returncode == 0:
-            tree = empty.stdout.strip()
-            cp = _git(["diff", tree, resolved], cwd=cwd)
-            diff_cmd = f"git --no-pager diff {tree} {resolved}"
-        if cp.returncode != 0:
-            raise TargetError(f"git diff for commit {sha!r} failed: {cp.stderr.strip()}")
+        if empty.returncode != 0:
+            raise TargetError(
+                f"could not compute git's empty tree: {empty.stderr.strip()}"
+            )
+        base = empty.stdout.strip()
+    cp = _git(["diff", base, resolved], cwd=cwd)
+    if cp.returncode != 0:
+        raise TargetError(f"git diff for commit {sha!r} failed: {cp.stderr.strip()}")
     return Target(
         kind="code",
         scope=f"commit {resolved[:12]}",
         content=cp.stdout,
         descriptor=f"code: commit {resolved[:12]}",
-        # Full SHA so the seat reproduces exactly this commit's diff.
-        diff_cmd=diff_cmd,
+        # Both endpoints pinned to full ids so the seat reproduces these bytes.
+        diff_cmd=f"git --no-pager diff {base} {resolved}",
         replay_spec=f"commit:{resolved}",
     )
 
@@ -490,7 +528,9 @@ def _resolve_auto(base: str, cwd: str | None) -> Target:
     mb = _merge_base(base, cwd)
     if mb is None:
         # No resolvable base (e.g. detached HEAD with no base, shallow clone):
-        # fall back to last commit vs its parent.
+        # fall back to last commit vs its parent. When that parent is missing
+        # too (a depth-1 clone) this raises a clear TargetError rather than
+        # reviewing the whole repository as one commit.
         target = _resolve_commit("HEAD", cwd)
     else:
         target = _resolve_branch(base, cwd)

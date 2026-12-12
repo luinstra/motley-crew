@@ -22,7 +22,8 @@ only a directory name: everything that COUNTS a result validates the full
 Like ``rounds.py`` this module never spawns a model or builds a prompt. It owns
 the identity math, the on-disk layout, the reviews-subdir session sanitization
 (one mechanism for writers and gate alike), and the write rules (write-once
-``run.json``, self-healing snapshot, preserve-valid seat writes), so the digest
+``run.json``, the snapshot mismatch check and heal set-aside, preserve-valid
+seat writes), so the digest
 and the gate can never disagree on what a valid landed seat is.
 """
 
@@ -219,9 +220,9 @@ def _atomic_write_text(path: Path, text: str) -> None:
 
 
 def write_text_atomic(path: Path, text: str) -> None:
-    """Public atomic text write for run-dir artifacts (prompt staging): a
-    mid-flight re-prep re-staging an unchanged prompt must never tear a seat's
-    concurrent read of that file."""
+    """Public atomic text write for run-dir artifacts (prompt staging, the
+    snapshot heal): a mid-flight re-prep re-staging an unchanged prompt must
+    never tear a seat's concurrent read of that file."""
     _atomic_write_text(path, text)
 
 
@@ -345,34 +346,25 @@ def snapshot_name(kind: str) -> str:
     return "target.md" if kind == "plan" else "target.diff"
 
 
-def ensure_snapshot(d: Path, name: str, content: str, target_sha256: str) -> str | None:
-    """Create the snapshot with the run record; self-heal it on resume.
+def ensure_snapshot(d: Path, name: str, content: str, target_sha256: str) -> bool:
+    """Create the snapshot when absent; never rewrite a present one.
 
-    Returns a caller-printable note when a present-but-wrong snapshot was
-    rewritten (safe: the content is recomputable from the resolved target, and
-    seats must never trust tampered or torn bytes), else None.
+    Returns True when a present snapshot does not hash to the run's
+    ``target_sha256`` (or cannot be read). Snapshot writes are atomic, so a
+    mismatch means something OUTSIDE prep mutated the file, and results already
+    landed may have reviewed those bytes. The caller heals in order: set those
+    results aside (``set_aside_results``), and only then rewrite the snapshot,
+    so a failed set-aside leaves the mismatch for the next prep to find again.
     """
     p = d / name
-    if p.is_file():
-        try:
-            on_disk = p.read_bytes()
-        except OSError:
-            on_disk = None
-        if on_disk is not None and hashlib.sha256(on_disk).hexdigest() == target_sha256:
-            return None
-        # Snapshot writes are atomic, so a mismatch here means something
-        # OUTSIDE prep mutated the file. The repo's posture is
-        # visible-unsanctioned, not un-gameable: the heal restores the frozen
-        # bytes and the note tells the orchestrator which results predate it.
+    if not p.is_file():
         _atomic_write_text(p, content)
-        return (
-            f"snapshot {p} did not match the run's target_sha256; rewrote the "
-            "correct bytes. Seat results landed BEFORE this heal reviewed the "
-            "pre-heal bytes: relaunch each LANDED seat with the same --run-id; "
-            "pending seats are unaffected"
-        )
-    _atomic_write_text(p, content)
-    return None
+        return False
+    try:
+        on_disk = p.read_bytes()
+    except OSError:
+        return True
+    return hashlib.sha256(on_disk).hexdigest() != target_sha256
 
 
 # ---------------------------------------------------------------------------
@@ -432,7 +424,9 @@ def _seat_write_lock(path: Path):
     """Exclusive lock on a sibling ``.<seat>.json.lock`` across the whole
     read-check-write, so two concurrent duplicate launches of one seat cannot
     race the preserve-valid check. Without ``fcntl`` (non-POSIX) the write
-    proceeds unlocked: last-writer-wins beats wedging every seat write."""
+    proceeds unlocked: last-writer-wins beats wedging every seat write.
+    Failing to open, acquire, or release the lock raises ``ReviewRunError`` so
+    the CLI reports it on its exit-2 path instead of a raw ``OSError``."""
     try:
         import fcntl
     except ImportError:
@@ -449,11 +443,28 @@ def _seat_write_lock(path: Path):
             f"could not take the seat write lock {lock_path}: {exc}"
         ) from exc
     with lf:
-        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            raise ReviewRunError(
+                f"could not acquire the seat write lock {lock_path}: {exc}"
+            ) from exc
         try:
             yield
-        finally:
+        except BaseException:
+            # The body's own error is the one to surface; a failed unlock here
+            # must not replace it (closing the file drops the lock anyway).
+            try:
+                fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            raise
+        try:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+        except OSError as exc:
+            raise ReviewRunError(
+                f"could not release the seat write lock {lock_path}: {exc}"
+            ) from exc
 
 
 def clear_stale_result(d: Path, seat: str, run_id: str, target_sha256: str) -> None:
@@ -483,6 +494,38 @@ def clear_stale_result(d: Path, seat: str, run_id: str, target_sha256: str) -> N
                 raise ReviewRunError(
                     f"could not clear the stale seat result {p}: {exc}"
                 ) from exc
+
+
+HEAL_SET_ASIDE_SUFFIX = ".pre-heal"
+
+
+def set_aside_results(d: Path, seats: list[str]) -> list[str]:
+    """Move every existing ``<seat>.json`` aside to ``<seat>.json.pre-heal``.
+
+    Used before a snapshot heal: a result stamped with this run's identity may
+    have reviewed the tampered bytes, and the stamps cannot tell. Setting the
+    files aside makes every such seat pending again. Each move holds that
+    seat's write lock. Returns the seats moved; a failed move raises
+    ``ReviewRunError`` and the caller must not heal the snapshot.
+    """
+    # shortcut: a repeat heal replaces the earlier <seat>.json.pre-heal, a seat
+    # already in flight when the heal runs can still land a result for the old
+    # bytes, and a DELETED snapshot is recreated without a set-aside; fence
+    # writers with a snapshot generation if heals ever recur in practice.
+    moved: list[str] = []
+    for seat in seats:
+        p = d / f"{seat}.json"
+        with _seat_write_lock(p):
+            if not p.is_file():
+                continue
+            try:
+                os.replace(p, p.with_name(p.name + HEAL_SET_ASIDE_SUFFIX))
+            except OSError as exc:
+                raise ReviewRunError(
+                    f"could not set aside pre-heal seat result {p}: {exc}"
+                ) from exc
+            moved.append(seat)
+    return moved
 
 
 def preserve_valid_write(
