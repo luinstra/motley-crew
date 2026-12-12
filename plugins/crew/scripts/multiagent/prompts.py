@@ -1,7 +1,7 @@
 """Prompt templates for the review panel — the single source of prompt text.
 
 ``prompts.py`` is the ONE place every seat's prompt is built — subprocess seats
-(codex/agy, rendered + executed by the engine) AND Claude Task seats
+(codex/cursor/agy/pi, rendered + executed by the engine) AND Claude Task seats
 (opus/sonnet, rendered by the engine and dispatched by the orchestrator). One
 builder, every seat, so the two paths can never drift (see the debate synthesis
 at docs: "engine executes only subprocess seats, but prompts.py builds for all").
@@ -81,7 +81,7 @@ only issues in the change itself."""
 def _rubric_footer() -> str:
     """The shared structured-output ask appended to EVERY review prompt.
 
-    One footer, one builder, so subprocess seats (codex/cursor/agy) AND the
+    One footer, one builder, so subprocess seats (codex/cursor/agy/pi) AND the
     Claude Task seats (opus/sonnet/fable) are ALL asked for the SAME structured
     markdown. ``findings.py`` parses exactly these four section headers (``##
     VERDICT`` / ``## CRITERIA`` / ``## FINDINGS`` / ``## CONFIDENCE``) so the panel

@@ -233,8 +233,8 @@ class Provider(ABC):
     # cmd_dispatch fails fast (exit 2) when a resolved seat's provider leaves this
     # ``False``. A fail-OPEN default (silently treating a brand-new provider as
     # write-capable) is exactly the kind of silent behavior that bites later, so
-    # the safe default is the conservative one. The three shipping providers
-    # (codex/cursor/agy) each set it ``= True`` EXPLICITLY (decision visible per
+    # the safe default is the conservative one. The write-capable providers
+    # (codex/cursor/agy/pi) each set it ``= True`` EXPLICITLY (decision visible per
     # class). The flag itself adds nothing to ``run()``: the read-only vs
     # workspace-write split is the existing ``sandbox`` arg, and per-provider
     # write-mode tuning arrives via ``run()``'s keyword-only ``dispatch_options``.
@@ -313,6 +313,7 @@ def _provider_classes() -> dict:
     from .claude import ClaudeProvider
     from .codex import CodexProvider
     from .cursor import CursorProvider
+    from .pi import PiProvider
 
     # The ctor shapes differ (each takes the tunes its CLI actually has), so
     # each kind also says which of the spec's tunes to bind.
@@ -321,6 +322,7 @@ def _provider_classes() -> dict:
         "cursor": (CursorProvider, lambda spec: {}),
         "agy": (AgyProvider, lambda spec: {"print_timeout": spec.print_timeout}),
         "claude-code": (ClaudeProvider, lambda spec: {}),
+        "pi": (PiProvider, lambda spec: {"reasoning_effort": spec.reasoning_effort}),
     }
 
 

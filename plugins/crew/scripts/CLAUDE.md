@@ -33,7 +33,7 @@ scripts/
 The engine that powers `/crew:review`, `/crew:debate`, and the review steps of
 `/crew:build` and `/crew:measure-twice`. It resolves each catalog seat against
 the current host: Claude seats are native Task seats on a Claude host and
-external `claude` CLI seats elsewhere; codex, agy, and cursor rows remain
+external `claude` CLI seats elsewhere; codex, agy, cursor, and pi rows remain
 external provider seats. `review-prep` is the source of truth for that split,
 and the orchestrator normalizes native Task results into the same six-field core
 the engine returns. A missing external CLI produces a named skipped result.
@@ -72,6 +72,7 @@ multiagent/
     ├── codex.py         # CodexProvider — the live codex model-seats (`codex exec - --sandbox read-only -o <tmp>`, prompt via stdin); each seat's name/model/reasoning_effort arrives from its SeatSpec, so a `[seats.<name>]` codex row in config is a first-class seat
     ├── cursor.py        # CursorProvider — the live cursor model-seats; each seat is driven by its SeatSpec, so a `[seats.<name>]` cursor row in config is a first-class seat
     ├── agy.py           # AgyProvider (default panel) - `agy -p <prompt> --model … --sandbox` (NOT --dangerously-skip-permissions)
+    ├── pi.py            # PiProvider - `pi -p --no-session` with the prompt on stdin; read-only adds `--no-approve --no-mcp --no-extensions --tools read,grep,find,ls` (no extensions, MCP or bash, so it reads review-prep's frozen snapshot; ad-hoc review/debate need `--inline-diff`); write mode drops them and is NOT OS-sandboxed; no shipped seat, config-routed only (docs/pi-seats.md)
     └── claude.py        # ClaudeProvider - read-only `claude -p` external seat; used when a Claude seat does not resolve native, with no continuation or write mode
 ```
 
@@ -264,7 +265,7 @@ Key contracts (do NOT regress):
 
 ### Presets & config precedence
 
-- **Panel selection**: the commands accept `--panel full|lite|solo|cursor|codex|agy|quick` / `--seats <subset>`
+- **Panel selection**: the commands accept `--panel full|lite|solo|cursor|codex|agy|pi|quick` / `--seats <subset>`
   and pass them STRAIGHT to `crew review-prep`, which OWNS the resolution (`seats.merged_panels()`
   for the roster + the host-aware channel resolver for each seat's resolved execution): it splits the preset/`--seats` into `subprocess_seats` (the
   external-CLI entries), `task_seats` (seats resolved native for this run), `task_seat_models` (each Task
@@ -313,7 +314,7 @@ Key contracts (do NOT regress):
 ### Group tokens & staging
 
 - Seats are named for the model voice, never the channel, so every external
-  channel name (`codex`, `agy`, `cursor`) is a GROUP TOKEN (in `--seats` and
+  channel name (`codex`, `agy`, `cursor`, `pi`) is a GROUP TOKEN (in `--seats` and
   `[panels]` rosters) that `_expand_seat_groups` expands to every registered seat
   on that channel, sorted, so it grows with the catalog (`seats.group_tokens()`
   supplies the members). A token whose channel carries no seat expands to nothing
@@ -543,7 +544,7 @@ Key contracts (do NOT regress):
   leave changes UNCOMMITTED + UNSTAGED + on the same branch. `cmd_dispatch`
   captures a HEAD/staged/branch guard BEFORE and AFTER the run, PINNED to one
   `repo_dir = CLAUDE_WORKING_DIRECTORY or getcwd()` (the SAME tree the seat edits:
-  codex/agy pin their subprocess `cwd` to `repo_dir` in workspace-write mode,
+  codex/agy/pi pin their subprocess `cwd` to `repo_dir` in workspace-write mode,
   cursor already pins its own). `_git_head` is TRI-STATE (sha / `"<unborn>"` /
   `None`) so an unborn-repo FIRST commit is caught; all three guards are NULL-SAFE
   typed booleans (`head_moved`/`staged_changed`/`branch_changed`, never `null`).

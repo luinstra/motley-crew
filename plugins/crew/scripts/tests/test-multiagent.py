@@ -1586,6 +1586,277 @@ def test_agy_is_available():
             os.environ["PATH"] = old_path
 
 
+# =============================================================================
+# PiProvider (fake `pi` first on PATH; the real CLI must never run here)
+# =============================================================================
+
+_PI_CAPTURE = """
+import json, os, sys
+stdin = sys.stdin.read()
+with open(CAPTURE, "w") as f:
+    json.dump({"args": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(),
+               "crew_host": os.environ.get("CREW_HOST")}, f)
+"""
+
+_PI_PIN = "provider/model-id"
+_PI_RO_HEAD = ["-p", "--no-session", "--no-approve", "--no-mcp", "--no-extensions"]
+_PI_RO_TAIL = ["--tools", "read,grep,find,ls"]
+
+
+def _run_pi_fake(prov, body, *, prompt="PROMPT", sandbox="read-only", timeout=10):
+    """Run ``prov`` against a fake ``pi`` that records its argv/stdin/cwd/env
+    into a capture file, then runs ``body``. Returns ``(result, capture|None)``."""
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        capture = d / "capture.json"
+        make_fake_bin(d, "pi", f"CAPTURE = {str(capture)!r}\n"
+                      + textwrap.dedent(_PI_CAPTURE) + textwrap.dedent(body))
+        saved = os.environ["PATH"]
+        os.environ["PATH"] = str(d) + os.pathsep + saved
+        try:
+            res = prov.run(prompt, sandbox=sandbox, timeout=timeout)
+        finally:
+            os.environ["PATH"] = saved
+        cap = json.loads(capture.read_text()) if capture.exists() else None
+        return res, cap
+
+
+def test_pi_provider():
+    log_section("PiProvider (fake pi)")
+    from multiagent.providers.pi import PiProvider, strip_ansi as pi_strip
+    from state_discovery import crew_base
+
+    prov = PiProvider("p1", _PI_PIN)
+
+    with tempfile.TemporaryDirectory() as td:
+        saved = os.environ["PATH"]
+        os.environ["PATH"] = td
+        try:
+            absent = prov.is_available()
+            make_fake_bin(Path(td), "pi", "import sys\n")
+            present = prov.is_available()
+        finally:
+            os.environ["PATH"] = saved
+    check("pi is_available: absent -> (False, diag), present -> (True, '')",
+          absent[0] is False and "pi" in absent[1] and present == (True, ""),
+          "(False, diag) then (True, '')", f"{absent} {present}")
+
+    res, cap = _run_pi_fake(prov, 'sys.stdout.write("REVIEW OK\\n")\n')
+    check("pi read-only argv is exact, prompt rides on stdin",
+          cap is not None
+          and cap["args"] == [*_PI_RO_HEAD, "--model", _PI_PIN, *_PI_RO_TAIL]
+          and cap["stdin"] == "PROMPT",
+          "exact read-only argv + stdin PROMPT", str(cap))
+    check("pi read-only success -> ok=True with the stripped output and seat pin",
+          res.ok is True and res.output == "REVIEW OK" and res.name == "p1"
+          and res.model == _PI_PIN and res.error is None,
+          "ok=True 'REVIEW OK'", f"ok={res.ok} out={res.output!r} err={res.error!r}")
+    check("pi read-only cwd is crew_base(); the child env carries no CREW_HOST",
+          cap is not None
+          and os.path.realpath(cap["cwd"]) == os.path.realpath(str(crew_base()))
+          and cap["crew_host"] is None,
+          "cwd=crew_base, CREW_HOST absent", str(cap and (cap["cwd"], cap["crew_host"])))
+
+    res, cap = _run_pi_fake(prov, 'print("DONE")\n', sandbox="workspace-write")
+    check("pi workspace-write argv drops --no-approve, --no-mcp, --no-extensions and --tools",
+          cap is not None
+          and cap["args"] == ["-p", "--no-session", "--model", _PI_PIN]
+          and res.ok is True,
+          "['-p', '--no-session', '--model', M]", str(cap and cap["args"]))
+
+    res, cap = _run_pi_fake(PiProvider("p1", _PI_PIN, reasoning_effort="high"),
+                            'print("OK")\n')
+    check("pi --thinking comes from reasoning_effort, before the tool allowlist",
+          cap is not None
+          and cap["args"] == [*_PI_RO_HEAD, "--model", _PI_PIN,
+                              "--thinking", "high", *_PI_RO_TAIL],
+          "--thinking high", str(cap and cap["args"]))
+
+    noisy = ("\\x1b[?25l\\x1b]0;pi title\\x07\\x1b[32mVERDICT\\x1b[0m "
+             "\\x1b]8;;https://example.invalid\\x1b\\\\link\\x1b]8;;\\x1b\\\\")
+    res, _ = _run_pi_fake(prov, f'sys.stdout.write("{noisy}")\n')
+    check("pi strips CSI (incl. private ?25l) and OSC (BEL and ESC-backslash ends)",
+          res.ok is True and res.output == "VERDICT link",
+          "'VERDICT link'", repr(res.output))
+    check("pi strip_ansi leaves plain text alone",
+          pi_strip("plain [x] text") == "plain [x] text", "unchanged",
+          pi_strip("plain [x] text"))
+
+    res, _ = _run_pi_fake(prov, 'sys.stdout.write("partial")\n'
+                          'sys.stderr.write("\\x1b[31mauth failed\\x1b[0m")\nsys.exit(3)\n')
+    check("pi nonzero exit -> ok=False carrying the stripped stderr",
+          res.ok is False and res.error == "auth failed" and res.output == "",
+          "ok=False error='auth failed'", f"ok={res.ok} err={res.error!r}")
+
+    res, _ = _run_pi_fake(prov, "sys.exit(0)\n")
+    check("pi empty output -> ok=False",
+          res.ok is False and res.error == "pi returned no output",
+          "ok=False 'pi returned no output'", f"ok={res.ok} err={res.error!r}")
+
+    t0 = time.monotonic()
+    res, _ = _run_pi_fake(prov, "import time\ntime.sleep(30)\n", timeout=1)
+    took = time.monotonic() - t0
+    check("pi timeout -> ok=False naming the wall clock, reaped promptly",
+          res.ok is False and "timed out after 1s" in (res.error or "") and took < 15,
+          "ok=False timed out, < 15s", f"ok={res.ok} err={res.error!r} took={took:.1f}s")
+
+
+_PI_SEAT = f'[seats.p1]\nvia = ["pi"]\nmodel = "{_PI_PIN}"\n'
+
+
+def test_pi_seat():
+    """A config-declared pi seat reaches every seat surface: the catalog, host
+    resolution, the `pi` group token, doctor, review-prep's frozen snapshot,
+    run + collect, dispatch, and build-executor."""
+    log_section("pi seat declared from config (review, dispatch, executor)")
+    import io  # noqa: E402
+    import types  # noqa: E402
+    from contextlib import redirect_stderr, redirect_stdout  # noqa: E402
+    from multiagent import channels, cli, seats  # noqa: E402
+    from multiagent.providers import get_provider, known_seat_names  # noqa: E402
+    from multiagent.providers.pi import PiProvider  # noqa: E402
+
+    with crew_config(glob=_PI_SEAT + 'reasoning_effort = "high"\n'):
+        spec = seats.merged_catalog().get("p1")
+        check("[seats.p1] via=['pi'] registers as a declared pi seat",
+              spec is not None and spec.declared and spec.provider == "pi"
+              and spec.model == _PI_PIN and "p1" in known_seat_names(),
+              "declared pi seat", str(spec))
+        resolved = channels.resolve_seat(spec, host="claude") if spec else None
+        check("p1 resolves external on the pi channel on a Claude host",
+              resolved is not None and resolved.channel == "pi"
+              and resolved.native is False and resolved.supports_workspace_write,
+              "channel=pi native=False write=True", repr(resolved))
+        prov = get_provider("p1")
+        check("p1 builds a PiProvider binding the seat's reasoning_effort",
+              isinstance(prov, PiProvider) and prov._reasoning_effort == "high",
+              "PiProvider effort=high", repr(prov))
+        check("--seats pi expands to the declared seat",
+              cli._expand_seat_groups(["pi"]) == ["p1"],
+              "['p1']", str(cli._expand_seat_groups(["pi"])))
+        # An empty PATH keeps doctor from spawning any real provider CLI
+        # (cursor's `agent --version` included); absent seats still list.
+        with tempfile.TemporaryDirectory() as od:
+            buf = io.StringIO()
+            saved_path = os.environ["PATH"]
+            os.environ["PATH"] = od
+            try:
+                with redirect_stdout(buf):
+                    cli.cmd_doctor(types.SimpleNamespace(
+                        out=str(Path(od) / "doctor.json"), session_id=None))
+            finally:
+                os.environ["PATH"] = saved_path
+            payload = json.loads(buf.getvalue())
+        check("doctor lists p1 in the subprocess map",
+              "p1" in payload.get("subprocess", {}),
+              "p1 present", str(sorted(payload.get("subprocess", {}))))
+
+    with crew_config():
+        cli._warned.discard("empty-group:pi")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            expanded = cli._expand_seat_groups(["pi"])
+        check("--seats pi with no pi seat expands to nothing with the empty-group note",
+              expanded == [] and "matches no seat" in err.getvalue(),
+              "[] + note", f"{expanded} err={err.getvalue()!r}")
+    with tempfile.TemporaryDirectory() as td:
+        _write_plan(Path(td))
+        proc = _run_dispatcher(["review-prep", "plan.md", "--seats", "pi",
+                                "--session-id", "nopi"], cwd=td, timeout=30)
+        check("review-prep --seats pi with no pi seat exits 2, nothing minted",
+              proc.returncode == 2 and "matches no seat" in proc.stderr
+              and not (Path(td) / ".crew" / "reviews").exists(),
+              "rc 2 + note", f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+
+    # Run-scoped flow: prep stages a prompt naming the frozen snapshot, the
+    # fake pi (no bash, like the real read-only seat) can only follow that
+    # path, and collect folds its verdict.
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        repo = tdp / "repo"
+        repo.mkdir()
+        _init_repo(str(repo))
+        (repo / "a.txt").write_text("hello\nchanged\n")
+        (repo / ".crew").mkdir()
+        (repo / ".crew" / "config.toml").write_text(_PI_SEAT)
+        bins = tdp / "bin"
+        bins.mkdir()
+        capture = tdp / "pi.json"
+        review = json.dumps(_SCHEMA_REVIEW)
+        make_fake_bin(bins, "pi", f"CAPTURE = {str(capture)!r}\n"
+                      + textwrap.dedent(_PI_CAPTURE)
+                      + f"sys.stdout.write({review})\n")
+        env = path_with(bins)
+
+        prep = _run_dispatcher(["review-prep", "working-tree", "--seats", "p1",
+                                "--session-id", "S"], cwd=str(repo), env=env, timeout=30)
+        obj = json.loads(prep.stdout) if prep.returncode == 0 else {}
+        run_dir = obj.get("run_dir", "?")
+        prompt_f = repo / obj.get("prompt_path", "missing")
+        text = prompt_f.read_text(encoding="utf-8") if prompt_f.is_file() else ""
+        check("review-prep --seats p1 routes p1 external on the pi channel",
+              prep.returncode == 0 and obj.get("subprocess_seats") == ["p1"]
+              and obj.get("seat_channels", {}).get("p1") == "pi",
+              "subprocess [p1], channel pi",
+              f"rc={prep.returncode} obj={obj} err={prep.stderr[:200]!r}")
+        check("the staged pi prompt names a readable target.diff snapshot",
+              f"read:  {run_dir}/target.diff" in text
+              and (repo / run_dir / "target.diff").is_file(),
+              "read: <run_dir>/target.diff, file exists", text[:300])
+
+        run = _run_dispatcher(["run", "p1", "--session-id", "S",
+                               "--run-id", obj.get("run_id", "?"), "--json"],
+                              cwd=str(repo), env=env, timeout=30)
+        seat_f = repo / run_dir / "p1.json"
+        landed = json.loads(seat_f.read_text()) if seat_f.is_file() else {}
+        cap = json.loads(capture.read_text()) if capture.is_file() else {}
+        check("run p1 drives the fake pi read-only with the staged prompt on stdin",
+              run.returncode == 0 and cap.get("args", [])[-2:] == _PI_RO_TAIL
+              and f"{run_dir}/target.diff" in cap.get("stdin", ""),
+              "read-only argv + snapshot prompt", f"rc={run.returncode} cap={str(cap)[:300]}")
+        check("run p1 lands an ok, stamped p1.json",
+              landed.get("ok") is True and landed.get("run_id") == obj.get("run_id")
+              and landed.get("channel") == "pi",
+              "ok=True run-stamped channel=pi", str(landed)[:300])
+
+        col = _run_dispatcher(["collect", "--session-id", "S", "--run-id",
+                               obj.get("run_id", "?"), "--seats", "p1", "--group"],
+                              cwd=str(repo), env=env, timeout=30)
+        check("collect --group folds p1's parsed APPROVED verdict with quorum met",
+              col.returncode == 0 and "quorum 1: MET" in col.stdout
+              and re.search(r"^- p1\s+APPROVED", col.stdout, re.M) is not None
+              and "(1 ran, 1 findings-parsed)" in col.stdout,
+              "p1 APPROVED, parsed, quorum MET", col.stdout[:500])
+
+        be = _run_dispatcher(["build-executor", "--executor", "p1"],
+                             cwd=str(repo), env=env, timeout=30)
+        bobj = json.loads(be.stdout) if be.returncode == 0 else {}
+        check("build-executor accepts p1 as a write-capable executor on the pi channel",
+              bobj.get("executor") == "p1" and bobj.get("channel") == "pi",
+              "executor p1, channel pi", f"rc={be.returncode} out={be.stdout[:200]!r}")
+
+        # Dispatch: the fake pi writes into its cwd; the file must land in the
+        # dispatch work tree (CLAUDE_WORKING_DIRECTORY).
+        make_fake_bin(bins, "pi", f"CAPTURE = {str(capture)!r}\n"
+                      + textwrap.dedent(_PI_CAPTURE)
+                      + 'open("pi-made.txt", "w").write("x")\nprint("made it")\n')
+        work = tdp / "work"
+        work.mkdir()
+        _init_repo(str(work))
+        dproc, envelope = _run_dispatch(work, bins, ["make a file", "--seat", "p1"],
+                                        project_dir=repo)
+        cap = json.loads(capture.read_text()) if capture.is_file() else {}
+        check("dispatch --seat p1 is accepted and returns ok=true",
+              dproc.returncode == 0 and envelope is not None
+              and envelope.get("ok") is True and envelope.get("seat") == "p1",
+              "rc 0, ok=true", f"rc={dproc.returncode} env={envelope} err={dproc.stderr[:200]!r}")
+        check("dispatch --seat p1 runs pi in write mode inside the work tree",
+              (work / "pi-made.txt").is_file()
+              and cap.get("args") == ["-p", "--no-session", "--model", _PI_PIN],
+              "pi-made.txt in work tree + write argv",
+              f"file={(work / 'pi-made.txt').is_file()} args={cap.get('args')}")
+
+
 def test_host_detection():
     log_section("host detection and native-channel contract")
     from multiagent import channels
@@ -11806,13 +12077,14 @@ def test_dispatch_options():
         check("--options exits 0", proc.returncode == 0, "0",
               f"{proc.returncode}: {proc.stderr[:200]}")
         outp = proc.stdout
-        ia, iclaude, ic, iu = (
+        ia, iclaude, ic, iu, ip = (
             outp.find("[dispatch.agy]"), outp.find("[dispatch.claude-code]"),
             outp.find("[dispatch.codex]"), outp.find("[dispatch.cursor]"),
+            outp.find("[dispatch.pi]"),
         )
-        check("--options lists every kind in sorted order (agy < claude-code < codex < cursor)",
-              0 <= ia < iclaude < ic < iu,
-              "agy, claude-code, codex, cursor in order", outp[:500])
+        check("--options lists every kind in sorted order (agy < claude-code < codex < cursor < pi)",
+              0 <= ia < iclaude < ic < iu < ip,
+              "agy, claude-code, codex, cursor, pi in order", outp[:500])
         check("--options: agy shows the no-options line; codex/cursor keys all present",
               "(no dispatch options yet)" in outp[ia:iclaude]
               and "profile" in outp and "force" in outp and "approve_mcps" in outp,
@@ -15171,19 +15443,19 @@ def test_seat_roster_drift_guard():
 
 def test_channel_group_tokens():
     """Every external channel name is a group token: no seat is named after a
-    channel, so `codex`, `agy` and `cursor` each expand to that channel's seats,
-    work as a panel name, and are refused as a seat table name."""
-    log_section("channel group tokens (codex / agy / cursor)")
+    channel, so `codex`, `agy`, `cursor` and `pi` each expand to that channel's
+    seats, work as a panel name, and are refused as a seat table name."""
+    log_section("channel group tokens (codex / agy / cursor / pi)")
     import io  # noqa: E402
     from contextlib import redirect_stderr  # noqa: E402
     from multiagent import cli, config, seats  # noqa: E402
 
     with crew_config():
         groups = seats.group_tokens()
-        check("group tokens == the three external channels",
-              set(groups) == {"codex", "agy", "cursor"}
-              and seats.group_token_names() == {"codex", "agy", "cursor"},
-              "{codex, agy, cursor}", str(sorted(groups)))
+        check("group tokens == the four external channels",
+              set(groups) == {"codex", "agy", "cursor", "pi"}
+              and seats.group_token_names() == {"codex", "agy", "cursor", "pi"},
+              "{codex, agy, cursor, pi}", str(sorted(groups)))
         check("--seats codex expands to every codex seat, sorted (opt-in terra included)",
               cli._expand_seat_groups(["codex"]) == ["astra", "luna", "sol", "terra"],
               "['astra', 'luna', 'sol', 'terra']", str(cli._expand_seat_groups(["codex"])))
@@ -15210,7 +15482,7 @@ def test_channel_group_tokens():
         check("default_panel accepts a channel group token",
               config.default_panel() == "codex", "codex", str(config.default_panel()))
 
-    for name in ("codex", "agy"):
+    for name in ("codex", "agy", "pi"):
         err = io.StringIO()
         with crew_config(glob=f'[seats.{name}]\nvia = ["{name}"]\nmodel = "m"\n'), \
                 redirect_stderr(err):
@@ -15901,7 +16173,7 @@ def test_via_migration():
     check("via stages 3 and 4 diagnose an unknown-only row",
           "unknown-channel" not in cat
           and "[seats.unknown-channel].via names unknown channel 'bogus' "
-              "(known: agy, claude, codex, cursor); dropping it" in warn
+              "(known: agy, claude, codex, cursor, pi); dropping it" in warn
           and "[seats.unknown-channel].via lists no usable channel; ignoring the seat" in warn,
           "unknown-channel and empty-usable diagnostics", warn)
 
@@ -16131,6 +16403,7 @@ def test_resolver():
         "cursor": True,
         "agy": True,
         "claude-code": False,
+        "pi": True,
     }
     check("provider capability facts cover executor kinds with pinned write support",
           set(facts) == expected_kinds == set(expected_workspace_write)
@@ -20318,6 +20591,8 @@ def main():
     test_agy_oversized()
     test_agy_run()
     test_agy_is_available()
+    test_pi_provider()
+    test_pi_seat()
     test_process_group_reaping()
     test_proc_supervisor()
     test_render()

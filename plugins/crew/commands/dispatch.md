@@ -17,7 +17,7 @@ $ARGUMENTS
 
 > **`allowed-tools` scopes THIS orchestrator only.** The resolved seat's write access
 > is governed by the engine's `workspace-write` sandbox flag, not this
-> frontmatter. `Write` is listed because step 3 ALWAYS spills the task to a
+> frontmatter (a pi seat has no sandbox at all: see `docs/pi-seats.md`). `Write` is listed because step 3 ALWAYS spills the task to a
 > file for the engine's `-f`.
 
 The dispatch envelope keeps its existing fields; the separate `build-executor`

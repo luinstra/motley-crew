@@ -87,6 +87,7 @@ PROVIDER_KINDS: dict[str, ProviderKind] = {
     "cursor":      ProviderKind("cursor", has_executor=True, model_rule="free"),
     "agy":         ProviderKind("agy", has_executor=True, model_rule="free"),
     "claude-code": ProviderKind("claude-code", has_executor=True, model_rule="alias"),
+    "pi":          ProviderKind("pi", has_executor=True, model_rule="free"),
 }
 
 # The public schema is channel-first. Keep the legacy provider spelling at this
@@ -97,6 +98,7 @@ LEGACY_PROVIDER_TO_CHANNEL: dict[str, str] = {
     "cursor": "cursor",
     "agy": "agy",
     "claude-code": "claude",
+    "pi": "pi",
 }
 CHANNEL_TO_LEGACY_KIND: dict[str, str] = {
     channel: provider for provider, channel in LEGACY_PROVIDER_TO_CHANNEL.items()
@@ -222,7 +224,7 @@ def _shipped_group_tokens() -> set[str]:
 
     STRUCTURAL: a free-model executor kind mints a token named after it UNLESS a
     shipped seat already bears that name (no shipped seat is named ``codex``,
-    ``agy`` or ``cursor``, so each mints its channel's group).
+    ``agy``, ``cursor`` or ``pi``, so each mints its channel's group).
 
     Reads the shipped file only, deliberately: ``merged_catalog`` needs the
     reserved tokens to validate a name, and going through the merged panels here

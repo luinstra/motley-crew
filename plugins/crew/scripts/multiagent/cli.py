@@ -115,7 +115,7 @@ def _panel_seat_list(name: str) -> list[str]:
 
     Resolution: ``seats.merged_panels()`` (a configured ``[panels]`` entry over the
     shipped one, per name) → a channel group token (``codex`` / ``agy`` /
-    ``cursor``): that token alone, so ``--panel <channel>`` runs that channel's
+    ``cursor`` / ``pi``): that token alone, so ``--panel <channel>`` runs that channel's
     seats → unknown name: ``full`` (one-time warn), which is the configured
     ``full`` when there is one. Returns the raw list (group tokens left VERBATIM;
     callers expand via ``_expand_seat_groups``). NEVER raises ``KeyError``.
@@ -165,7 +165,7 @@ def _subprocess_seat_model(name: str) -> str:
 
 def _subprocess_seat_provider(name: str) -> str:
     """The config-resolved provider KIND executing a subprocess seat (codex /
-    cursor / agy): the executor half of the run identity's execution
+    cursor / agy / pi): the executor half of the run identity's execution
     signature, so a `[seats.<name>].via`/`provider` execution-key flip (same
     model, different executor) mints a new run instead of resuming the old
     executor's results."""
@@ -299,7 +299,7 @@ def _run_seat(name: str, prompt: str, timeout: int) -> ProviderResult:
 
 def _expand_seat_groups(names: list[str]) -> list[str]:
     """Expand group tokens to seat names. A channel token (``codex`` / ``agy`` /
-    ``cursor``) -> every catalog seat on that channel, SORTED, so the group grows
+    ``cursor`` / ``pi``) -> every catalog seat on that channel, SORTED, so the group grows
     with the catalog (a declared seat on the channel joins it) and the fan-out
     order is stable by name rather than by catalog position. A token whose
     channel carries no seat expands to nothing, with a one-time note. Non-group
@@ -1497,7 +1497,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     # (a) Resolve the seat: --seat > [dispatch].seat > built-in luna. Compute the
     # pinned guard tree ONCE — every _git_* helper runs with cwd=repo_dir, the
-    # SAME tree the codex/agy workspace-write cwd pin (and cursor's own pin) edit.
+    # SAME tree the codex/agy/pi workspace-write cwd pin (and cursor's own pin) edit.
     seat = args.seat or config.dispatch_seat() or "luna"
     repo_dir = os.environ.get("CLAUDE_WORKING_DIRECTORY") or os.getcwd()
 
@@ -4143,7 +4143,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
 # =============================================================================
 #
 # Both are registry-derived and NON-BILLABLE: doctor calls each provider's
-# is_available() (codex/agy = pure shutil.which; cursor = its single local
+# is_available() (codex/agy/pi = pure shutil.which; cursor = its single local
 # `agent --version` identity probe, run ONCE and fanned to every cursor-channel seat).
 # scaffold-config performs NO probe at all — it consumes doctor's JSON via
 # --detection. The stdout/stderr discipline is load-bearing: stdout carries ONLY
@@ -4179,7 +4179,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     kind share a binary and answer identically, so the first seat's result is
     reused for the rest. This matters for cursor, whose ``is_available`` SPAWNS
     ``agent --version`` — without the dedupe it would spawn once per cursor seat
-    (6x today, more as seats are declared). codex/agy use a cheap in-process
+    (6x today, more as seats are declared). codex/agy/pi use a cheap in-process
     ``shutil.which`` where the dedupe is a harmless micro-optimization.
 
     NON-BILLABLE: no metered/network call. stdout carries ONLY the JSON; every
@@ -5362,7 +5362,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--panel", default=None,
         help="named preset (only used with --debate): resolved via the configured "
              "[panels] roster then the shipped panels (e.g. full/lite/solo/cursor/quick "
-             "or a custom [panels] name) or a channel group token (codex/agy/cursor: "
+             "or a custom [panels] name) or a channel group token (codex/agy/cursor/pi: "
              "every seat on that channel) into the full debate seat list; an unknown "
              "name falls back to 'full'",
     )
@@ -5653,7 +5653,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--panel", dest="panel", default=None,
         help="named preset resolved via the configured [panels] roster then "
              "the shipped panels (e.g. full/lite/solo/cursor/quick or a custom [panels] "
-             "name; unknown → 'full') or a channel group token (codex/agy/cursor: "
+             "name; unknown → 'full') or a channel group token (codex/agy/cursor/pi: "
              "every seat on that channel) into BOTH subprocess and task seats. Default "
              "absent (None): with no --seats either, review-prep resolves the "
              "default_panel (project .crew/config.toml → the host's harness "
@@ -5927,7 +5927,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser(
         "doctor",
         help="Probe per-seat provider availability (registry-derived, NON-billable: "
-             "codex/agy = which; cursor = one local `agent --version`) and emit a JSON "
+             "codex/agy/pi = which; cursor = one local `agent --version`) and emit a JSON "
              "detection map to stdout. Always JSON; notes/errors go to stderr.",
     )
     doctor.add_argument(

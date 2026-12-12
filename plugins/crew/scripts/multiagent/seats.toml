@@ -8,25 +8,27 @@
 #
 # Seat keys:
 #   via               the execution channel, as a one-element list: codex / cursor
-#                     / agy run an external CLI; claude seats are native Task
+#                     / agy / pi run an external CLI; claude seats are native Task
 #                     voices on a Claude host and use the claude CLI elsewhere.
+#                     No shipped seat uses pi: a user config routes a voice there.
 #   provider          accepted as the legacy spelling of `via` for user config.
 #   model             the model string that the channel accepts (`codex exec
-#                     --model`, `agent --model`, `agy --model`); for a `claude`
+#                     --model`, `agent --model`, `agy --model`, `pi --model`); for a `claude`
 #                     channel it must be a Task-tool alias (TASK_MODEL_ALIASES).
 #   opt_in            true keeps the seat OUT of every built-in panel: it is
 #                     registered but only runs when named (--seats <name>), or
 #                     through its channel's group token (--seats codex). WHY
 #                     each one is opt-in (premium cost bucket, redundancy) lives
 #                     in docs/engine-notes.md.
-#   reasoning_effort  codex only. Unset means the provider's own default.
+#   reasoning_effort  codex and pi (pi passes it as --thinking). Unset means the
+#                     provider's own default.
 #   print_timeout     agy only. Unset means the provider's own default.
 #
 # ORDER IS LOAD-BEARING: the built-in subprocess panel, the premium-off set, and
 # the scaffolded config all read this table in the order written here.
 #
 # Seats are named for the model VOICE, not the channel that carries it. No seat
-# is named after a channel, so `codex`, `agy` and `cursor` are each a GROUP
+# is named after a channel, so `codex`, `agy`, `cursor` and `pi` are each a GROUP
 # TOKEN expanding to every seat on that channel, and no seat may take one.
 
 [seats.astra]

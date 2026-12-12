@@ -1,6 +1,6 @@
 ---
 description: Crew-native multi-model debate on a question — single round (council) or multi-round with rebuttals across a config-aware panel; override with --panel/--seats. Use for open-ended discussion, not plan/code review.
-argument-hint: "[--rounds N] [--panel ...] <question>"
+argument-hint: "[--rounds N] [--panel ...] [--inline-diff] <question>"
 allowed-tools: Bash, Task, Read, Glob, Write
 ---
 
@@ -19,7 +19,9 @@ $ARGUMENTS
   relative `.crew/...` args to the project root, and Write-tool / Task `Read`
   references use the printed ABSOLUTE paths verbatim.
 - **Reference code, don't paste it.** Every seat runs in the repo: point seats
-  at a diff, branch, or file instead of inlining a large diff.
+  at a diff, branch, or file instead of inlining a large diff. The one
+  exception is the `--inline-diff` option below, for a pi seat that cannot run
+  `git`.
 - **The one prompt source.** Every seat's prompt, subprocess AND task, every
   round, is built by the engine's `render` subcommand. NEVER hand-write a
   seat's prompt: render it so all seats see byte-identical material.
@@ -30,8 +32,8 @@ $ARGUMENTS
   N>1 = multi-round debate where each round sees the prior round's positions
   and may rebut/revise.
 - **Panel**: `--panel <name>` = a named preset (`full`, `lite`, `solo`,
-  `quick`, `cursor` = every registered cursor-channel seat, engine-expanded; `codex`
-  and `agy` likewise expand to every seat on that channel) or any
+  `quick`, `cursor` = every registered cursor-channel seat, engine-expanded; `codex`,
+  `agy` and `pi` likewise expand to every seat on that channel) or any
   custom `[panels]` roster in config. Print a preset's roster with
   `"${CLAUDE_PLUGIN_ROOT}/crew" seats --debate --panel <name>`.
   `--seats <list>` = an explicit comma-list of any registered seat (e.g.
@@ -48,6 +50,10 @@ $ARGUMENTS
   `.md`** = **review** mode (seats score it; dispatch `crew:reviewer`;
   single-round only; use `/crew:review` for the full review verdict). When in
   doubt it's discuss.
+- **Inline diff**: `--inline-diff` (review mode only; ignored in discuss)
+  embeds the diff/plan in every seat's prompt instead of referencing it, for a
+  seat with no shell (a pi seat). Strip it like the other flags and add it to
+  each review-mode `render` (A2.1 and A3).
 
 Resolve the flags to the **roster split**, strip them from `$ARGUMENTS` (the
 remainder is the question/target). **When the user named NEITHER `--panel` NOR
@@ -119,7 +125,8 @@ just loop over it.
 **A2.1 — render each seat's prompt.** Discuss-mode council prompts carry a
 per-seat label ("acting as the **<seat>** seat"), so render ONE prompt per
 seat from the single builder (for a review-mode debate, render
-`--mode review <target>` instead):
+`--mode review <target>` instead). With `--inline-diff`, add it to that
+review-mode render.
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" render --mode discuss --seat-role <seat> -f ".crew/debates/<dir-name>/question.md" -o ".crew/debates/<dir-name>/.prompt-<seat>.txt"
@@ -187,7 +194,8 @@ Task(subagent_type="crew:panelist", model="<task_seat_models[<seat>]>", prompt="
 ```
 
 (Review mode: render `--mode review <target>` and dispatch `crew:reviewer`
-instead. Most debates are discuss.)
+instead. Most debates are discuss.) With `--inline-diff`, add it to that
+review-mode render too.
 
 > Why `-o`: debate's `.crew/debates/...` dir holds question, per-seat results,
 > and synthesis; its OWN run-id threads prior rounds through `render --run-id`.

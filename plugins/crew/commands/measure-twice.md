@@ -50,8 +50,8 @@ Flags at the **start** of `$ARGUMENTS` choose which models review the plan;
 the rest is the task / design-doc path.
 
 - `--panel full|lite|solo|cursor|quick|<custom>` = a named preset (`<custom>`
-  = any `[panels]` roster in config). `--panel codex` / `--panel agy` work like
-  `cursor`: every registered seat on that channel. `--seats <comma-list>` = an explicit
+  = any `[panels]` roster in config). `--panel codex` / `--panel agy` /
+  `--panel pi` work like `cursor`: every registered seat on that channel. `--seats <comma-list>` = an explicit
   subset of any registered seat (e.g. `--seats sol,opus`); it wins if both
   are given.
   Some registered seats are opt-in and not in the built-in default panel

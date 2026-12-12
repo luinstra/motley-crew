@@ -186,6 +186,13 @@ one codex CLI, `gemini` runs on the agy CLI, while Claude
 voices use the native `crew:reviewer` Task path on Claude Code and the
 read-only `claude` CLI elsewhere. It dispatches plan-vs-code from natural
 language and reports `APPROVED`/`REVISE` with `[BLOCKING]`/`[MINOR]` findings.
+A `pi` channel runs any voice you route to the Pi CLI by config (no shipped seat
+uses it); see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
+A read-only pi seat runs with no extensions, MCP servers or shell.
+`/crew:review`, `/crew:build` and `/crew:measure-twice` need nothing extra (each
+seat reads a frozen snapshot file); for an ad-hoc review or debate of a diff
+with a pi seat on the panel, use the engine's `crew review --inline-diff` or
+`/crew:debate --inline-diff`.
 A skipped or failed seat (any kind) is reported by name but never sinks the
 panel: the verdict is synthesized from whichever seats succeed, and only an
 all-seats-failed panel skips the verdict. A missing external CLI is a named
@@ -214,11 +221,11 @@ routine reviews never silently spend it; add it explicitly for the hardest calls
   as listed above (`quick` is the cheapest cross-model panel)
 - `--panel cursor` = all Cursor model-seats (`--seats cursor`, which the engine
   expands to every registered cursor-channel seat): a pure cross-model Cursor panel,
-  no other channel and no Claude Task seats. `codex` and `agy` are group tokens
-  the same way: each expands to every seat on that channel
+  no other channel and no Claude Task seats. `codex`, `agy` and `pi` are group
+  tokens the same way: each expands to every seat on that channel
 - `--seats <list>` — an explicit subset of the registered seats listed above
   (e.g. `/crew:build --seats sol,opus "fix the bug"`). The opt-in seats work
-  via `--seats`, and a channel group token (`cursor`, `codex`, or `agy`, as
+  via `--seats`, and a channel group token (`cursor`, `codex`, `agy`, or `pi`, as
   `--panel` or `--seats`) includes that channel's opt-in seats, but they are
   never in a built-in default panel
 
@@ -231,7 +238,7 @@ routine work.
 
 `full` is the **built-in** default panel. An optional, personal per-repo
 `.crew/config.toml` (already gitignored under `.crew/`) can override that default, tune per-seat
-models (plus codex `reasoning_effort`, agy `print_timeout`) and the
+models (plus codex and pi `reasoning_effort`, agy `print_timeout`) and the
 NON-DISPATCH (review/council/run/probe) seat wall-clock `[tuning].timeout`,
 while dispatch WORK has its own `[dispatch].timeout` wall-clock (default 1800
 seconds; provider floors raise the effective timeout only when the resolved
@@ -359,7 +366,7 @@ available = false                 # not authed here -> dropped from any panel;
 ```
 
 A `[panels]` entry names known seats (registered external or Claude-channel
-seats, or a channel group token: `codex`, `agy`, `cursor`); an unknown name is dropped with a one-time
+seats, or a channel group token: `codex`, `agy`, `cursor`, `pi`); an unknown name is dropped with a one-time
 note. Panel names and seat names share ONE namespace: a `[panels]` entry named
 after a live seat is ignored with a note (the seat wins), so `--panel` and
 `--seats` can never resolve the same word to two different rosters. Group
@@ -371,11 +378,11 @@ warns once and runs the unfiltered panel rather than nothing.
 
 A new model seat is pure config — no code, no version bump, no plugin reinstall.
 Give a `[seats.<name>]` table a one-element `via` list (`codex`, `cursor`, `agy`,
-or `claude`) and the `model` string that channel accepts, in any config file.
+`pi`, or `claude`) and the `model` string that channel accepts, in any config file.
 `provider` is accepted as the legacy spelling. Seat names are lowercase
 (`[A-Za-z0-9_-]` minus uppercase: result file names are not case-sensitive on
 every filesystem, so `Opus` would collide with `opus` on disk), and a channel
-name (`codex`, `agy`, `cursor`) is reserved as that channel's group token:
+name (`codex`, `agy`, `cursor`, `pi`) is reserved as that channel's group token:
 
 ```toml
 [seats.codex-nano]

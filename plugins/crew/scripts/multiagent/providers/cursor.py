@@ -187,7 +187,7 @@ class CursorProvider(Provider):
         Cursor's headless ``--version`` prints a bare build date-stamp (e.g.
         ``2026.06.24-...``) with NO literal "cursor", so we accept the binary
         when the version EITHER matches that date-stamp shape OR contains
-        "cursor" (older builds). Unlike codex/agy's pure-PATH check this spawns a
+        "cursor" (older builds). Unlike codex/agy/pi's pure-PATH check this spawns a
         short probe — acceptable: a wrong skip is never-choke-safe (the seat just
         sits out), whereas a wrong run would feed a non-Cursor tool a prompt.
         """
