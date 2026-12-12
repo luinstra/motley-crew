@@ -52,7 +52,10 @@ session identity name (`child_env.IDENTITY_ENV_NAMES`) are scrubbed before EVERY
 external provider child, version and capability probes included, so nested crew
 calls re-detect their host. The project-dir names go too, so a nested crew in a
 write-mode seat roots at the cwd the provider pinned. Billing, auth and PATH are
-never scrubbed.
+never scrubbed. One deliberate exception: `pi.py` sets `CREW_DELEGATED_CHILD=1` on
+every Pi child after the scrub (and `CREW_HOST=pi` on an `agent-run` role child),
+so a crew extension loaded into the child stays inert and the child cannot start
+another role.
 
 A crew call from Pi's bash tool carries the live `PI_SESSION_ID`. The dispatcher
 (`pi_context.apply_bash_context`, before the engine import) maps it to
@@ -67,7 +70,7 @@ calls detect and map as Pi; set `CREW_HOST=claude` (or `codex`) in that session.
 
 ```
 multiagent/
-├── cli.py               # argparse entry (reached via the bare `../crew` dispatcher); subcommands: review | council | debate | run | dispatch | build-executor | render (incl. --stage-all) | seats (incl. --debate) | collect (incl. --group/--full/--report-unparsed) | repair-seat | review-prep | persist-seat | wait (incl. --signal) | signal | doctor | probe | scaffold-config | swab
+├── cli.py               # argparse entry (reached via the bare `../crew` dispatcher); subcommands: review | council | debate | run | dispatch | build-executor | render (incl. --stage-all) | seats (incl. --debate) | collect (incl. --group/--full/--report-unparsed) | repair-seat | review-prep | persist-seat | wait (incl. --signal) | signal | doctor | probe | scaffold-config | swab | agent-run | lifecycle stop (the last two are Pi host bridges)
 ├── prompts.py           # THE single prompt builder: build_prompt(target,*,seat_role,mode,prior_round,inline) — review + discuss; council()
 ├── targets.py           # resolve a plan .md or git diff target (working-tree/branch/range A..B/commit/auto; `commit` diffs its first parent, git's empty tree for a root commit, and refuses a shallow boundary; untracked files as new-file diffs)
 ├── rounds.py            # debate run lifecycle: run-id (+traversal guard), run-dir, question.md, round-NN.md read/write, prior-rounds concat. NO model calls.
@@ -86,7 +89,7 @@ multiagent/
     ├── codex.py         # CodexProvider — the live codex model-seats (`codex exec - --sandbox read-only -o <tmp>`, prompt via stdin); each seat's name/model/reasoning_effort arrives from its SeatSpec, so a `[seats.<name>]` codex row in config is a first-class seat
     ├── cursor.py        # CursorProvider — the live cursor model-seats; each seat is driven by its SeatSpec, so a `[seats.<name>]` cursor row in config is a first-class seat
     ├── agy.py           # AgyProvider (default panel) - `agy -p <prompt> --model … --sandbox` (NOT --dangerously-skip-permissions)
-    ├── pi.py            # PiProvider - `pi -p --no-session` with the prompt on stdin; read-only adds `--no-approve --no-mcp --no-extensions --tools read,grep,find,ls` (no extensions, MCP or bash, so it reads review-prep's frozen snapshot; ad-hoc review/debate need `--inline-diff`); write mode drops them and is NOT OS-sandboxed; no shipped seat, config-routed only (docs/pi-seats.md)
+    ├── pi.py            # PiProvider - `pi -p --no-session` with the prompt on stdin; read-only adds `--no-approve --no-mcp --no-extensions --tools read,grep,find,ls` (no extensions, MCP or bash, so it reads review-prep's frozen snapshot; ad-hoc review/debate need `--inline-diff`); write mode drops them and is NOT OS-sandboxed; no shipped seat, config-routed only (docs/pi-seats.md). Every Pi child gets `CREW_DELEGATED_CHILD=1` after the scrub; an `agent-run` role child also gets `CREW_HOST=pi`, its own `--tools`, and `--append-system-prompt`
     └── claude.py        # ClaudeProvider - read-only `claude -p` external seat; used when a Claude seat does not resolve native, with no continuation or write mode
 ```
 
@@ -203,6 +206,31 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   lists the candidates. A review run is protected while an active loop OR a
   current-run pointer names it (no age threshold); debates prune by the existing
   staleness rule.
+- `agent-run <role> [--parent-model M] [--parent-thinking T] [--json]`: the Pi
+  host's stand-in for a Task subagent. Runs one crew role (advisor, analyze and
+  plan share `agents/advisor.md`; executor, reader, document-writer, formatter,
+  scribe) as an isolated `pi` child with the task on stdin. The role file's body
+  becomes `--append-system-prompt`, its frontmatter `tools` map to a Pi
+  `--tools` allowlist (an unmappable tool exits 2), and extensions, MCP and
+  project-local Pi files stay out (extensions stay on only for a role with a web
+  tool). Model: `inherit` takes `--parent-model` (exit 2 without it); a model
+  alias needs a `[pi.models]` mapping (exit 2 naming it). `--parent-thinking`
+  passes through as `--thinking`. Timeout: `[dispatch].timeout` or 1800 for
+  executor and document-writer, 600 otherwise. A role holding bash, write or
+  edit runs inside the dispatch HEAD/staged/branch guard, and a fired guard
+  makes the result `ok:false` (exit 1). Refuses (exit 2) under
+  `CREW_DELEGATED_CHILD`, so a Pi child cannot start another role.
+- `lifecycle stop`: the Pi host's Stop hook. Reads the loop state JSON on stdin
+  (its `loop` and `session_id`, falling back to `CLAUDE_SESSION_ID`) and applies
+  `persistent-mode.py`'s own writers to that session's state file: a done loop
+  deactivates through `crew state deactivate`'s gate (`completed`), a tripped
+  bound force-exits it (`deactivate`), an `awaiting_input` loop under the parked
+  cap is allowed and parked (`allow`), and anything else costs one stop fire
+  (`continue`, or `deactivate` when that fire reaches a bound). Always persists.
+  A delegated Pi child (`CREW_DELEGATED_CHILD` set) is refused as an error.
+  Stdout is exactly ONE JSON object on every path, `{event, action, reason}` or
+  `{event, action: "error", error}` with exit 2, because the extension parses
+  all of stdout; anything the loaded writers print goes to stderr.
 
 **RESOLVED: all `.crew` paths anchor to CLAUDE_PROJECT_DIR via one resolver.**
 Every `.crew` root in the codebase now derives from the single `crew_base()`
@@ -611,7 +639,8 @@ Key contracts (do NOT regress):
   judge the folded result and name no file. Knobs: `default_panel`, `[debate].panel`, `[dispatch].seat`
   (the `/crew:dispatch` default seat, validated against `known_seat_names()` —
   a panel name / group token like `cursor` is rejected), `[dispatch].timeout`
-  (dispatch WORK only, default 1800 seconds; provider floors raise the effective
+  (dispatch WORK, plus the Pi `agent-run` executor and document-writer roles,
+  default 1800 seconds; provider floors raise the effective
   timeout only when the resolved value is below the floor; agy's floor is its
   print timeout plus grace, about 8 minutes by default, so the 1800-second
   default is not floored), `[dispatch.<kind>]`
@@ -647,7 +676,10 @@ Key contracts (do NOT regress):
   `deadline_minutes`/`timeout`. An out-of-range/non-int value in ONE layer is
   dropped with a warn and that layer is SKIPPED, so an invalid project value can
   still pick up a valid lower-layer value; only when every layer is unset/invalid does
-  the command fall to `0`. It is never clamped to `2`), and the
+  the command fall to `0`. It is never clamped to `2`), `[pi.models]`
+  (`crew agent-run` only: maps a role file's model alias to the exact Pi
+  `provider/model-id`, merged per key by `config.pi_models()`; a non-string or
+  blank value is dropped with a warn), and the
   `[panels]` roster (overridden per NAME, the higher layer winning each name).
   Resolution is PER-KEY (per-seat-per-key
   for `[seats.<name>]`): CLI flag > project > harness > shared > builtin. The old tuning

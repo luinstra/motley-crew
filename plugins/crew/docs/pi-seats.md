@@ -80,3 +80,6 @@ servers run with your user's full access. Route only tasks you trust to it.
 
 Every run starts fresh: the pi channel does not resume a provider conversation,
 so `[build].resume_executor` has no effect on a pi executor.
+
+Every pi child, review or write mode, runs with `CREW_DELEGATED_CHILD=1`, so a
+crew extension loaded into it stays inert and it cannot start a crew role.

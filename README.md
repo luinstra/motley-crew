@@ -135,7 +135,8 @@ repo-relative path.
 > **`/crew:init` vs `/crew:crew-config`** — different files, different concerns.
 > `/crew:init` scaffolds the **engine-tuning `.toml`** (`default_panel`, panels, seats,
 > `available`, `[dispatch].seat`, `[dispatch].timeout` (default 1800 seconds,
-> dispatch WORK only; provider floors raise the effective timeout only when the
+> dispatch WORK plus the Pi `agent-run` executor and document-writer roles;
+> provider floors raise the effective timeout only when the
 > resolved `[dispatch].timeout` is below the floor; agy's floor is its print
 > timeout plus grace, about 8 minutes by default, so the 1800-second default is
 > not floored; `--timeout` > `[dispatch].timeout` > builtin 1800),

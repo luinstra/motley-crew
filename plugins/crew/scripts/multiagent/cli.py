@@ -60,13 +60,16 @@ import concurrent.futures
 import contextlib
 import dataclasses
 import datetime
+import importlib.util
 import json
 import math
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
+from types import SimpleNamespace
 
 from multiagent import (
     channels,
@@ -96,7 +99,7 @@ from state_discovery import (  # the ONE `.crew` root resolver (state layer shar
     cwd_reanchored,
     find_session_state_file,
 )
-from models import LOAD_MISSING, LOAD_OK, LoopState
+from models import LOAD_MISSING, LOAD_OK, LoopState, override_completion_note
 # One-time stderr notes for panel/availability resolution (mirrors config.py's
 # memoized-warn posture; keyed so each distinct note fires at most once/process).
 _warned: set[str] = set()
@@ -5229,6 +5232,250 @@ def cmd_swab(args: argparse.Namespace) -> int:
     return 0
 
 
+# --- Pi host bridges: agent-run and lifecycle stop ---------------------------
+
+# The crew roles a Pi host can delegate; analyze and plan run the advisor file.
+_PI_ROLES = (
+    "advisor", "analyze", "plan", "executor", "reader",
+    "document-writer", "formatter", "scribe",
+)
+# Agent frontmatter tool names to Pi tool names. TodoWrite has no Pi tool and is
+# dropped; any other unmapped name refuses the role rather than run it short.
+_PI_TOOL_MAP = {
+    "Read": "read", "Grep": "grep", "Glob": "find", "Write": "write",
+    "Edit": "edit", "Bash": "bash", "WebFetch": "web_fetch",
+    "WebSearch": "web_search",
+}
+_PI_WRITE_ROLES = frozenset({"executor", "plan", "document-writer"})
+_PI_LONG_ROLES = frozenset({"executor", "document-writer"})
+_PI_BARE_ROLES = frozenset({"formatter", "scribe"})
+_PI_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku"})
+
+
+def _agent_profile(role: str) -> tuple[str, str, str]:
+    """``(instructions, pi_tools, model)`` for ``role`` from its
+    ``agents/<name>.md``: the body, the frontmatter tools mapped to Pi names,
+    and the frontmatter model (``inherit`` when unset)."""
+    profile = "advisor" if role in {"analyze", "plan"} else role
+    role_file = Path(__file__).resolve().parents[2] / "agents" / f"{profile}.md"
+    text = role_file.read_text(encoding="utf-8")
+    frontmatter: dict[str, str] = {}
+    body = text
+    match = re.match(r"\A---\s*\n(.*?)\n---\s*\n(.*)\Z", text, re.S)
+    if match:
+        for line in match.group(1).splitlines():
+            key, sep, value = line.partition(":")
+            if sep:
+                frontmatter[key.strip()] = value.strip().strip("'\"")
+        body = match.group(2)
+    tools: list[str] = []
+    for tool in (part.strip() for part in frontmatter.get("tools", "").split(",")):
+        if not tool or tool == "TodoWrite":
+            continue
+        name = _PI_TOOL_MAP.get(tool)
+        if name is None:
+            raise ValueError(f"role {role!r} needs tool {tool!r}, which Pi has no match for")
+        if name not in tools:
+            tools.append(name)
+    if not tools:
+        raise ValueError(f"{role_file} names no tool Pi can provide")
+    body += (
+        "\n\nYou run as a Pi CLI child: no Claude Code tools, Task delegation or "
+        "TodoWrite are available. Track multi-step work as a short checklist in "
+        "your replies.\n"
+    )
+    return body, ",".join(tools), frontmatter.get("model", "inherit")
+
+
+def cmd_agent_run(args: argparse.Namespace) -> int:
+    """Run one crew role as an isolated Pi child, the Pi host's stand-in for a
+    Task subagent. The task comes on stdin; a role holding bash, write or edit
+    gets the dispatch HEAD/staged/branch guard around the run."""
+    try:
+        if os.environ.get("CREW_DELEGATED_CHILD"):
+            raise ValueError("a delegated crew child cannot start another role")
+        instructions, tools, model = _agent_profile(args.role)
+        if model == "inherit":
+            model = args.parent_model
+            if not model:
+                raise ValueError(
+                    f"role {args.role!r} inherits the session model; pass --parent-model")
+        if model in _PI_MODEL_ALIASES:
+            mapped = config.pi_models().get(model)
+            if not mapped:
+                raise ValueError(
+                    f"role {args.role!r} resolves to model alias {model!r}, which needs a "
+                    f"[pi.models] mapping ({model} = \"provider/model-id\")")
+            model = mapped
+        task = sys.stdin.read()
+        if not task:
+            raise ValueError("task text must be provided on stdin")
+        timeout = ((config.dispatch_timeout() or 1800)
+                   if args.role in _PI_LONG_ROLES else 600)
+        tool_set = set(tools.split(","))
+        sandbox = "workspace-write" if args.role in _PI_WRITE_ROLES else "read-only"
+        execution_dir = (
+            os.path.abspath(os.environ.get("CLAUDE_WORKING_DIRECTORY") or os.getcwd())
+            if sandbox == "workspace-write" else str(crew_base())
+        )
+        guarded = bool(tool_set & {"bash", "write", "edit"})
+
+        def snapshot() -> tuple:
+            if not guarded:
+                return None, None, None
+            return (_git_head(execution_dir), _git_staged(execution_dir),
+                    _git_branch(execution_dir))
+
+        from multiagent.providers.pi import PiProvider
+
+        if guarded:
+            instructions += ("Leave ALL of your changes UNCOMMITTED and UNSTAGED, and stay "
+                             "on the SAME branch.\n")
+        head_before, staged_before, branch_before = snapshot()
+        with tempfile.NamedTemporaryFile(
+                "w", encoding="utf-8", suffix=".md", delete=False) as prompt_file:
+            prompt_file.write(instructions)
+        try:
+            result = PiProvider(
+                name=f"role:{args.role}", reasoning_effort=args.parent_thinking,
+            ).run(
+                task, sandbox=sandbox, model=model, timeout=timeout,
+                system_prompt_file=prompt_file.name, tools=tools, restricted=True,
+                web=bool(tool_set & {"web_search", "web_fetch"}), cwd=execution_dir,
+                bare=args.role in _PI_BARE_ROLES, role_child=True,
+            )
+        finally:
+            Path(prompt_file.name).unlink(missing_ok=True)
+        head_after, staged_after, branch_after = snapshot()
+    # shortcut: an argparse rejection (bad role or flag) exits 2 with usage on stderr and no
+    # JSON, add a parser error hook if a --json caller needs JSON on that path too.
+    except (OSError, ValueError) as exc:
+        if args.json:
+            print(json.dumps({"role": args.role, "ok": False, "error": str(exc)}))
+        else:
+            print(f"crew agent-run: {exc}", file=sys.stderr)
+        return 2
+
+    def changed(before, after) -> bool:
+        return before is not None and after is not None and before != after
+
+    head_moved = changed(head_before, head_after)
+    staged_changed = changed(staged_before, staged_after)
+    branch_changed = changed(branch_before, branch_after)
+    guard_warnings = _dispatch_guard_warnings(
+        head_moved, head_before, head_after, staged_changed, branch_changed,
+        branch_before, branch_after,
+    )
+    ok = result.ok and not guard_warnings
+    if args.json:
+        print(json.dumps({
+            "role": args.role, "model": model, "ok": ok,
+            "summary": result.output if result.ok else "", "error": result.error,
+            "head_before": head_before, "head_after": head_after, "head_moved": head_moved,
+            "staged_before": staged_before, "staged_after": staged_after,
+            "staged_changed": staged_changed, "branch_before": branch_before,
+            "branch_after": branch_after, "branch_changed": branch_changed,
+            "guard_warnings": guard_warnings,
+        }, ensure_ascii=False))
+    else:
+        if result.ok:
+            print(result.output)
+        else:
+            print(result.error or "pi role failed", file=sys.stderr)
+        for warning in guard_warnings:
+            print(warning, file=sys.stderr)
+    return 0 if ok else 1
+
+
+def _load_script(filename: str):
+    """Load a hyphen-named ``scripts/`` file as a module (its ``__main__`` block
+    does not run)."""
+    path = Path(__file__).resolve().parents[1] / filename
+    spec = importlib.util.spec_from_file_location(
+        "crew_" + path.stem.replace("-", "_"), path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _lifecycle_stop(payload: dict) -> dict:
+    """One Pi settle treated as a Stop fire, persisted through the Stop hook's
+    own writers: a done loop deactivates through ``crew state deactivate``'s
+    gate, a tripped bound force-exits, a human wait parks under the same cap,
+    and anything else costs one stop fire."""
+    loop = payload.get("loop")
+    prefix = {"bl": "build-state", "mt": "measure-twice-state"}.get(loop)
+    if prefix is None:
+        raise ValueError(f"state JSON loop must be bl or mt, got {loop!r}")
+    session_id = payload.get("session_id") or _resolve_session_id(None)
+    if not session_id:
+        raise ValueError("no session id in the state JSON or CLAUDE_SESSION_ID")
+    loop_file = find_session_state_file(crew_base() / ".crew", prefix, session_id)
+    if loop_file is None:
+        raise ValueError(f"no {prefix} state file for session {session_id}")
+    state, status = LoopState.load_with_status(loop_file)
+    if status != LOAD_OK:
+        raise ValueError(f"{loop_file.name} is not usable (load status: {status})")
+    if not state.active:
+        return {"action": "allow", "reason": "inactive"}
+
+    hook = _load_script("persistent-mode.py")
+    hook._normalize_bounds(state)
+    if hook._is_completed_phase(state.phase):
+        reason = ("Completion forced over advisories"
+                  if override_completion_note(state.last_verdict_overrides)
+                  else "Panel approved")
+        try:
+            _load_script("crew-state.py").cmd_deactivate(SimpleNamespace(
+                loop=loop, session_id=session_id, reason=reason, cancel=False))
+        except SystemExit as exc:
+            raise RuntimeError(
+                f"crew state deactivate exited {exc.code}; see stderr") from exc
+        return {"action": "completed", "reason": reason}
+
+    def tripped() -> dict | None:
+        reason = hook._termination_reason(state)
+        if not reason:
+            return None
+        if hook._force_exit(loop_file, state, reason):
+            return {"action": "deactivate", "reason": reason}
+        return {"action": "allow", "reason": "loop became inactive"}
+
+    decision = tripped()
+    if decision:
+        return decision
+    if state.awaiting_input and state.parked_fires < state.max_parked_fires:
+        hook._persist_fires(loop_file, state, parked="bump")
+        return {"action": "allow", "reason": "awaiting human input"}
+    hook._persist_fires(loop_file, state, stop_delta=1, parked="reset",
+                        clear_awaiting=state.awaiting_input)
+    # Re-check after the bump, so the fire that reaches the cap ends the loop.
+    return tripped() or {"action": "continue", "reason": "loop remains runnable"}
+
+
+def cmd_lifecycle(args: argparse.Namespace) -> int:
+    """``lifecycle stop``: the Pi host's Stop hook over the loop state JSON on
+    stdin. Prints exactly one JSON object on every path, errors included
+    (``action: error``, exit 2), because the Pi extension parses all of stdout."""
+    try:
+        # Whatever the loaded writers print goes to stderr, never into that object.
+        with contextlib.redirect_stdout(sys.stderr):
+            if os.environ.get("CREW_DELEGATED_CHILD"):
+                raise ValueError("a delegated crew child cannot run the lifecycle hook")
+            payload = json.load(sys.stdin)
+            if not isinstance(payload, dict):
+                raise ValueError("lifecycle input must be a JSON object")
+            decision = {"event": args.event, **_lifecycle_stop(payload)}
+        code = 0
+    except (Exception, SystemExit) as exc:
+        error = (f"exited with status {exc.code}" if isinstance(exc, SystemExit)
+                 else str(exc) or type(exc).__name__)
+        decision = {"event": args.event, "action": "error", "error": error}
+        code = 2
+    print(json.dumps(decision, ensure_ascii=False))
+    return code
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="multiagent",
@@ -6051,6 +6298,31 @@ def build_parser() -> argparse.ArgumentParser:
              "fully removed candidates (a candidate whose removal failed contributes 0)",
     )
     swab.set_defaults(func=cmd_swab)
+
+    agent_run = sub.add_parser(
+        "agent-run",
+        help="Pi host: run one crew role as an isolated pi child (the task is "
+             "read from stdin; the role's tools and model come from its agent file).",
+    )
+    agent_run.add_argument("role", choices=_PI_ROLES)
+    agent_run.add_argument(
+        "--parent-model", default=None,
+        help="the Pi session's provider/model, used by a role whose model is inherit",
+    )
+    agent_run.add_argument(
+        "--parent-thinking", default=None,
+        help="the Pi session's thinking level, passed to the child as --thinking",
+    )
+    agent_run.add_argument("--json", action="store_true", help="emit a structured result")
+    agent_run.set_defaults(func=cmd_agent_run)
+
+    lifecycle = sub.add_parser(
+        "lifecycle",
+        help="Pi host: apply the Stop hook's loop bounds to the loop state JSON on "
+             "stdin and print one JSON decision.",
+    )
+    lifecycle.add_argument("event", choices=("stop",))
+    lifecycle.set_defaults(func=cmd_lifecycle)
 
     return parser
 

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Tests for crew on a Pi host: host detection, the provider child env, the Pi
-harness config file, and the dispatcher's Pi bash identity and project root.
+harness config file, the dispatcher's Pi bash identity and project root, and
+the engine bridges (`agent-run`, `lifecycle stop`).
 
 Run from project root: python3 plugins/crew/scripts/tests/test-pi-adapter.py
 
 Stdlib-only, same check/log style as the other suites; exits nonzero on failure.
 Every dispatcher run gets a temp HOME and an explicit host, so neither the
 user's config files nor the calling shell's host identity leak in. Never runs
-``pi`` itself.
+``pi`` itself: a fake ``pi`` on PATH stands in.
 """
 
+import contextlib
+import io
+import json
 import os
 import subprocess
 import sys
@@ -39,7 +43,8 @@ from multiagent.child_env import clean_child_env  # noqa: E402
 # Names that would make a dispatcher run detect or map a host on their own.
 _HOST_IDENTITY = ("PI_SESSION_ID", "PI_CODING_AGENT", "CLAUDE_SESSION_ID",
                   "CLAUDE_PROJECT_DIR", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
-                  "CODEX_THREAD_ID", "CODEX_SANDBOX_NETWORK_DISABLED", "CREW_HOST")
+                  "CODEX_THREAD_ID", "CODEX_SANDBOX_NETWORK_DISABLED", "CREW_HOST",
+                  "CLAUDE_WORKING_DIRECTORY")
 
 
 def log_pass(name: str) -> None:
@@ -74,14 +79,81 @@ def base_env(home: Path) -> dict:
     return env
 
 
-def run_crew(args, *, env, cwd):
+def run_crew(args, *, env, cwd, stdin=None):
     # sys.executable, not the shebang: a PATH python3 shim may not survive a temp HOME.
-    return subprocess.run([sys.executable, str(CREW), *args], text=True,
+    return subprocess.run([sys.executable, str(CREW), *args], text=True, input=stdin,
                           capture_output=True, env=env, cwd=cwd, timeout=60)
 
 
 def git_init(path: Path, env: dict) -> None:
     subprocess.run(["git", "init", "-q"], cwd=path, env=env, check=True)
+
+
+def git_commit_empty(path: Path, env: dict) -> None:
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "commit", "-q", "--allow-empty", "-m", "init"],
+                   cwd=path, env=env, check=True)
+
+
+# A fake `pi` that records its argv, stdin, cwd, appended system prompt and the
+# two crew env names into $PI_LOG, commits in $PI_COMMIT_REPO when set, and
+# prints a result.
+_FAKE_PI = """\
+import json, os, subprocess, sys
+argv = sys.argv[1:]
+system_prompt = ""
+if "--append-system-prompt" in argv:
+    with open(argv[argv.index("--append-system-prompt") + 1], encoding="utf-8") as fh:
+        system_prompt = fh.read()
+record = {"argv": argv, "stdin": sys.stdin.read(), "cwd": os.getcwd(),
+          "system_prompt": system_prompt,
+          "delegated": os.environ.get("CREW_DELEGATED_CHILD"),
+          "host": os.environ.get("CREW_HOST")}
+with open(os.environ["PI_LOG"], "w", encoding="utf-8") as fh:
+    json.dump(record, fh)
+repo = os.environ.get("PI_COMMIT_REPO")
+if repo:
+    with open(os.path.join(repo, "by-pi.txt"), "w") as fh:
+        fh.write("x")
+    subprocess.run(["git", "add", "by-pi.txt"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "commit", "-q", "-m", "by pi"], cwd=repo, check=True)
+print("fake role result")
+"""
+
+PI_MODEL = "provider/model-id"
+
+
+def pi_sandbox(td: str):
+    """``(env, project, log)``: an isolated HOME and project, a fake ``pi`` first
+    on PATH, and CREW_HOST=pi."""
+    root = Path(td)
+    home, project, bin_dir = root / "home", root / "project", root / "bin"
+    for d in (home, project, bin_dir):
+        d.mkdir()
+    fake = bin_dir / "pi"
+    fake.write_text(f"#!{sys.executable}\n" + _FAKE_PI, encoding="utf-8")
+    fake.chmod(0o755)
+    log = root / "pi-log.json"
+    env = base_env(home)
+    env.pop("CREW_DELEGATED_CHILD", None)
+    env.update({"PATH": str(bin_dir) + os.pathsep + env.get("PATH", os.defpath),
+                "CREW_HOST": "pi", "CLAUDE_PROJECT_DIR": str(project),
+                "PI_LOG": str(log)})
+    return env, project, log
+
+
+def read_log(log: Path):
+    return json.loads(log.read_text(encoding="utf-8")) if log.exists() else None
+
+
+def one_json(stdout: str):
+    """The single JSON object stdout must be, or None when it is anything else."""
+    try:
+        value = json.loads(stdout)
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
 
 
 # ---------------------------------------------------------------------------
@@ -300,6 +372,361 @@ def test_dispatcher_takes_pi_bash_identity_and_root_without_a_prefix():
               "decoy/.crew/build-state-outer-2.json only", result.stderr)
 
 
+def test_agent_run_role_via_stdin():
+    log_section("agent-run: a role runs as an isolated pi child")
+    with tempfile.TemporaryDirectory() as td:
+        env, project, log = pi_sandbox(td)
+        task = "keep this task exact; $HOME `x`\nsecond line"
+        result = run_crew(["agent-run", "executor", "--parent-model", PI_MODEL,
+                           "--parent-thinking", "low", "--json"],
+                          env=env, cwd=project, stdin=task)
+        payload = one_json(result.stdout)
+        rec = read_log(log)
+        prompt_path = rec and rec["argv"][rec["argv"].index("--append-system-prompt") + 1]
+    check("executor exits 0 with ok, the inherited model and the child's output",
+          result.returncode == 0 and payload is not None and payload["ok"] is True
+          and payload["model"] == PI_MODEL and payload["summary"] == "fake role result",
+          "exit 0, ok, model, summary", result.stdout + result.stderr)
+    check("the task rides on stdin byte for byte", rec is not None and rec["stdin"] == task,
+          repr(task), repr(rec and rec["stdin"]))
+    expected = ["-p", "--no-session", "--no-approve", "--no-mcp", "--no-extensions",
+                "--model", PI_MODEL, "--thinking", "low",
+                "--tools", "read,grep,find,write,edit,bash", "--append-system-prompt"]
+    check("argv: restricted, the role's tool allowlist, its system prompt file",
+          rec is not None and rec["argv"][:-1] == expected, repr(expected),
+          repr(rec and rec["argv"]))
+    check("the system prompt is the executor file's body plus the Pi and guard notes, then removed",
+          rec is not None and "# Executor Agent" in rec["system_prompt"]
+          and "You run as a Pi CLI child" in rec["system_prompt"]
+          and "UNCOMMITTED and UNSTAGED" in rec["system_prompt"]
+          and "name: executor" not in rec["system_prompt"]
+          and not Path(prompt_path).exists(),
+          "body + note, temp file gone", repr(rec and rec["system_prompt"][:120]))
+    check("a role child runs in the work tree with CREW_HOST=pi and the delegated marker",
+          rec is not None and rec["host"] == "pi" and rec["delegated"] == "1"
+          and os.path.realpath(rec["cwd"]) == os.path.realpath(project),
+          "host=pi delegated=1 cwd=project", repr(rec and (rec["host"], rec["delegated"])))
+
+
+def test_agent_run_models():
+    log_section("agent-run: model resolution")
+    with tempfile.TemporaryDirectory() as td:
+        env, project, log = pi_sandbox(td)
+        missing = run_crew(["agent-run", "reader", "--json"], env=env, cwd=project,
+                           stdin="task")
+        err = (one_json(missing.stdout) or {}).get("error", "")
+        check("a role pinning an alias with no [pi.models] mapping exits 2 naming it",
+              missing.returncode == 2 and "[pi.models]" in err and "'sonnet'" in err
+              and not log.exists(),
+              "exit 2, error names [pi.models] and sonnet, pi not run",
+              missing.stdout + missing.stderr)
+        inherit = run_crew(["agent-run", "advisor", "--json"], env=env, cwd=project,
+                           stdin="task")
+        check("an inherit role with no --parent-model exits 2",
+              inherit.returncode == 2
+              and "--parent-model" in (one_json(inherit.stdout) or {}).get("error", ""),
+              "exit 2 naming --parent-model", inherit.stdout + inherit.stderr)
+        aliased = run_crew(["agent-run", "advisor", "--parent-model", "sonnet", "--json"],
+                           env=env, cwd=project, stdin="task")
+        err = (one_json(aliased.stdout) or {}).get("error", "")
+        check("an inherited alias still needs a [pi.models] mapping (exit 2 naming it)",
+              aliased.returncode == 2 and "[pi.models]" in err and "'sonnet'" in err
+              and not log.exists(),
+              "exit 2, error names [pi.models] and sonnet, pi not run",
+              aliased.stdout + aliased.stderr)
+
+        (project / ".crew").mkdir()
+        (project / ".crew" / "config.toml").write_text(
+            f'[pi.models]\nsonnet = "{PI_MODEL}"\n', encoding="utf-8")
+        (Path(env["HOME"]) / ".crew-config.toml").write_text(
+            '[pi.models]\nsonnet = "provider/shared-id"\nhaiku = "provider/haiku-id"\n'
+            'opus = 3\n', encoding="utf-8")
+        mapped = run_crew(["agent-run", "reader", "--json"], env=env, cwd=project,
+                          stdin="task")
+        rec = read_log(log)
+        argv = rec["argv"] if rec else []
+        check("the project mapping wins and reaches --model",
+              mapped.returncode == 0 and (one_json(mapped.stdout) or {}).get("model") == PI_MODEL
+              and argv[argv.index("--model") + 1] == PI_MODEL,
+              PI_MODEL, mapped.stdout + mapped.stderr)
+        check("a web role keeps extensions (they provide the web tools) but not MCP, "
+              "with its frontmatter tools and CREW_HOST=pi",
+              "--no-extensions" not in argv and "--no-mcp" in argv
+              and argv[argv.index("--tools") + 1] == "read,grep,find,web_search,web_fetch,bash"
+              and rec["host"] == "pi",
+              "no --no-extensions, --no-mcp, reader tools, host pi", repr(argv))
+        bare = run_crew(["agent-run", "formatter", "--json"], env=env, cwd=project,
+                        stdin="task")
+        rec = read_log(log)
+        argv = rec["argv"] if rec else []
+        check("a bare non-web role: no extensions, skills or context files, shared mapping",
+              bare.returncode == 0 and "--no-extensions" in argv
+              and "--no-skills" in argv and "--no-context-files" in argv
+              and argv[argv.index("--tools") + 1] == "read"
+              and argv[argv.index("--model") + 1] == "provider/haiku-id",
+              "--no-extensions --no-skills --no-context-files, tools read",
+              repr(argv) + bare.stderr)
+
+        config._reset_cache_for_tests()
+        try:
+            with mock.patch.dict(os.environ, {"HOME": env["HOME"], "CREW_HOST": "pi",
+                                              "CLAUDE_PROJECT_DIR": str(project)}):
+                err_buf = io.StringIO()
+                with contextlib.redirect_stderr(err_buf):
+                    models = config.pi_models()
+        finally:
+            config._reset_cache_for_tests()
+    check("pi_models merges per key across layers and drops a non-string with a warn",
+          models == {"sonnet": PI_MODEL, "haiku": "provider/haiku-id"}
+          and "[pi.models].opus" in err_buf.getvalue(),
+          "{sonnet: project, haiku: shared}, opus warned",
+          f"{models} {err_buf.getvalue()!r}")
+
+
+def test_agent_run_git_guard():
+    log_section("agent-run: the git guard")
+    with tempfile.TemporaryDirectory() as td:
+        env, project, log = pi_sandbox(td)
+        git_init(project, env)
+        git_commit_empty(project, env)
+        result = run_crew(["agent-run", "executor", "--parent-model", PI_MODEL, "--json"],
+                          env={**env, "PI_COMMIT_REPO": str(project)}, cwd=project,
+                          stdin="commit this")
+        payload = one_json(result.stdout) or {}
+    check("an executor role that commits fails the guard (exit 1, ok false, warnings)",
+          result.returncode == 1 and payload.get("ok") is False
+          and payload.get("head_moved") is True and payload.get("branch_changed") is False
+          and payload.get("guard_warnings")
+          and payload.get("summary") == "fake role result",
+          "exit 1, head_moved, warnings", result.stdout + result.stderr)
+
+
+def test_agent_run_refuses_delegated_child():
+    log_section("agent-run: a delegated child cannot start a role")
+    with tempfile.TemporaryDirectory() as td:
+        env, project, log = pi_sandbox(td)
+        result = run_crew(["agent-run", "advisor", "--parent-model", PI_MODEL, "--json"],
+                          env={**env, "CREW_DELEGATED_CHILD": "1"}, cwd=project,
+                          stdin="task")
+    check("CREW_DELEGATED_CHILD refuses with exit 2 and runs no pi",
+          result.returncode == 2
+          and "cannot start another role" in (one_json(result.stdout) or {}).get("error", "")
+          and not log.exists(),
+          "exit 2, refusal, no pi run", result.stdout + result.stderr)
+
+
+def test_role_profiles_and_run_settings():
+    log_section("agent-run: role profiles, sandbox, flags and timeouts")
+    from multiagent import cli
+
+    expected = {
+        "advisor": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
+        "analyze": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
+        "plan": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
+        "executor": ("read,grep,find,write,edit,bash", "inherit"),
+        "reader": ("read,grep,find,web_search,web_fetch,bash", "sonnet"),
+        "document-writer": ("read,grep,find,write,edit,bash", "sonnet"),
+        "formatter": ("read", "haiku"),
+        "scribe": ("write", "haiku"),
+    }
+    profiles = {role: cli._agent_profile(role)[1:] for role in cli._PI_ROLES}
+    check("each role's Pi tools and model match its agents/*.md frontmatter",
+          profiles == expected, repr(expected), repr(profiles))
+
+    def run_roles(project: Path, home: Path) -> dict:
+        captured = {}
+
+        def fake_run(self, prompt, **kwargs):
+            captured[self.name] = kwargs
+            return cli.ProviderResult(self.name, kwargs.get("model"), True, "ok", None, 0)
+
+        env = {"HOME": str(home), "CREW_HOST": "pi", "CLAUDE_PROJECT_DIR": str(project),
+               "CLAUDE_WORKING_DIRECTORY": str(project)}
+        config._reset_cache_for_tests()
+        try:
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch("multiagent.providers.pi.PiProvider.run", fake_run), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                os.environ.pop("CREW_DELEGATED_CHILD", None)
+                for role in cli._PI_ROLES:
+                    with mock.patch("sys.stdin", io.StringIO("task")):
+                        cli.main(["agent-run", role, "--parent-model", PI_MODEL, "--json"])
+        finally:
+            config._reset_cache_for_tests()
+        return {name.split(":", 1)[1]: kw for name, kw in captured.items()}
+
+    with tempfile.TemporaryDirectory() as td:
+        home, project = Path(td) / "home", Path(td) / "project"
+        (project / ".crew").mkdir(parents=True)
+        home.mkdir()
+        cfg = project / ".crew" / "config.toml"
+        cfg.write_text(f'[pi.models]\nsonnet = "{PI_MODEL}"\nhaiku = "{PI_MODEL}"\n',
+                       encoding="utf-8")
+        runs = run_roles(project, home)
+        cfg.write_text(cfg.read_text() + "[dispatch]\ntimeout = 47\n", encoding="utf-8")
+        tuned = run_roles(project, home)
+
+    timeouts = {role: kw["timeout"] for role, kw in runs.items()}
+    check("timeouts: 1800 for executor and document-writer, 600 for the rest",
+          timeouts == {role: 1800 if role in ("executor", "document-writer") else 600
+                       for role in cli._PI_ROLES},
+          "1800/600 split", repr(timeouts))
+    check("[dispatch].timeout replaces 1800 for the long roles only",
+          tuned.get("executor", {}).get("timeout") == 47
+          and tuned.get("document-writer", {}).get("timeout") == 47
+          and tuned.get("advisor", {}).get("timeout") == 600,
+          "executor 47, document-writer 47, advisor 600",
+          repr({r: kw["timeout"] for r, kw in tuned.items()}))
+    shape = {role: (kw["sandbox"], kw["bare"], kw["web"], kw["restricted"], kw["role_child"])
+             for role, kw in runs.items()}
+    want = {role: ("workspace-write" if role in ("executor", "plan", "document-writer")
+                   else "read-only",
+                   role in ("formatter", "scribe"),
+                   role in ("advisor", "analyze", "plan", "reader"),
+                   True, True)
+            for role in cli._PI_ROLES}
+    check("sandbox, bare, web, restricted and role_child per role",
+          shape == want, repr(want), repr(shape))
+
+
+def test_seat_child_carries_delegated_marker():
+    log_section("pi seat child: the delegated marker, no host")
+    from multiagent.providers.pi import PiProvider
+
+    with tempfile.TemporaryDirectory() as td:
+        env, project, log = pi_sandbox(td)
+        marks = {}
+        with mock.patch.dict(os.environ, {"PATH": env["PATH"], "PI_LOG": env["PI_LOG"],
+                                          "CLAUDE_PROJECT_DIR": str(project),
+                                          "CLAUDE_WORKING_DIRECTORY": str(project)}):
+            os.environ.pop("CREW_DELEGATED_CHILD", None)
+            for sandbox in ("read-only", "workspace-write"):
+                result = PiProvider("p1", PI_MODEL).run("x", sandbox=sandbox, timeout=20)
+                rec = read_log(log)
+                marks[sandbox] = (result.ok, rec and rec["delegated"], rec and rec["host"])
+    check("read-only and write seat children get CREW_DELEGATED_CHILD=1 and no CREW_HOST",
+          marks == {"read-only": (True, "1", None), "workspace-write": (True, "1", None)},
+          "(True, '1', None) for both", repr(marks))
+
+
+def test_lifecycle_stop():
+    log_section("lifecycle stop: the Stop hook's bounds for a Pi settle")
+    with tempfile.TemporaryDirectory() as td:
+        env, project, _ = pi_sandbox(td)
+
+        def init(session, **fields):
+            result = run_crew(["state", "init", "bl", "--prompt", "t", "--session-id", session],
+                              env=env, cwd=project)
+            path = project / ".crew" / f"build-state-{session}.json"
+            state = json.loads(path.read_text()) if path.exists() else {}
+            if fields:
+                state.update(fields)
+                path.write_text(json.dumps(state))
+            return result, path, state
+
+        def stop(state):
+            result = run_crew(["lifecycle", "stop"], env=env, cwd=project,
+                              stdin=state if isinstance(state, str) else json.dumps(state))
+            return result, one_json(result.stdout)
+
+        made, path, state = init("cap")
+        check("crew state init records loop=bl, which the payload carries",
+              made.returncode == 0 and state.get("loop") == "bl", "loop=bl",
+              made.stderr + repr(state.get("loop")))
+        result, first = stop(state)
+        on_disk = json.loads(path.read_text())
+        check("a runnable loop continues and costs one stop fire",
+              result.returncode == 0 and first is not None
+              and first == {"event": "stop", "action": "continue",
+                            "reason": "loop remains runnable"}
+              and on_disk["stop_fires"] == 1 and on_disk["active"] is True,
+              "continue, stop_fires=1", result.stdout + result.stderr)
+        on_disk["max_stop_fires"] = 2
+        path.write_text(json.dumps(on_disk))
+        result, second = stop(on_disk)
+        ended = json.loads(path.read_text())
+        check("the fire that reaches the cap force-exits the loop",
+              result.returncode == 0 and second is not None
+              and second["action"] == "deactivate" and "circuit breaker" in second["reason"]
+              and ended["active"] is False and ended["stop_fires"] == 2
+              and ended["exit_kind"] == "force_exit",
+              "deactivate, force_exit at 2", result.stdout + repr(ended.get("exit_kind")))
+
+        _, path, state = init("deadline", started_at="2000-01-01T00:00:00+00:00",
+                              deadline_minutes=1)
+        result, decision = stop(state)
+        ended = json.loads(path.read_text())
+        check("a loop past its deadline is deactivated",
+              decision is not None and decision["action"] == "deactivate"
+              and "deadline" in decision["reason"] and ended["active"] is False
+              and ended["exit_kind"] == "force_exit",
+              "deactivate past deadline", result.stdout + result.stderr)
+
+        _, path, state = init("nodeadline", started_at="2000-01-01T00:00:00+00:00",
+                              deadline_minutes=0, no_deadline=True, max_stop_fires=2)
+        first, a = stop(state)
+        second, b = stop(json.loads(path.read_text()))
+        check("a no-deadline loop ignores the clock but still trips the stop-fire cap",
+              a is not None and a["action"] == "continue"
+              and b is not None and b["action"] == "deactivate"
+              and json.loads(path.read_text())["active"] is False,
+              "continue then deactivate", first.stdout + second.stdout)
+
+        _, path, state = init("await", awaiting_input=True)
+        result, decision = stop(state)
+        on_disk = json.loads(path.read_text())
+        check("a loop awaiting the human is allowed and parks instead of costing a fire",
+              decision is not None and decision["action"] == "allow"
+              and on_disk["stop_fires"] == 0 and on_disk["parked_fires"] == 1,
+              "allow, parked_fires=1", result.stdout + result.stderr)
+
+        _, path, state = init("done", phase="done", last_verdict="APPROVED")
+        result, decision = stop(state)
+        ended = json.loads(path.read_text())
+        restarted = run_crew(["state", "init", "bl", "--prompt", "next", "--session-id",
+                              "done"], env=env, cwd=project)
+        check("a done loop deactivates as approved through the state gate",
+              result.returncode == 0 and decision is not None
+              and decision["action"] == "completed"
+              and ended["active"] is False and ended["exit_kind"] == "approved"
+              and ended["reason"] == "Panel approved" and restarted.returncode == 0,
+              "completed, approved, restartable", result.stdout + result.stderr)
+
+        _, path, state = init("forced", phase="done", last_verdict="APPROVED",
+                              last_verdict_overrides=["quorum"])
+        result, decision = stop(state)
+        check("a completion forced over advisories is named as such",
+              decision is not None and decision["action"] == "completed"
+              and json.loads(path.read_text())["reason"] == "Completion forced over advisories",
+              "Completion forced over advisories", result.stdout + result.stderr)
+
+        _, path, state = init("delegated")
+        result = run_crew(["lifecycle", "stop"], env={**env, "CREW_DELEGATED_CHILD": "1"},
+                          cwd=project, stdin=json.dumps(state))
+        decision = one_json(result.stdout)
+        check("a delegated child is refused with one JSON error object and no state write",
+              result.returncode == 2 and decision is not None
+              and decision.get("action") == "error"
+              and "delegated" in decision.get("error", "")
+              and json.loads(path.read_text())["stop_fires"] == 0,
+              "exit 2, action=error, stop_fires 0", result.stdout + result.stderr)
+
+        errors = {
+            "no state file": {"loop": "bl", "session_id": "missing"},
+            "bad loop": {"loop": "zz", "session_id": "cap"},
+            "not an object": "[1, 2]",
+            "not JSON": "{oops",
+        }
+        bad = {}
+        for label, payload in errors.items():
+            result, decision = stop(payload)
+            if not (result.returncode == 2 and decision is not None
+                    and decision.get("action") == "error" and decision.get("error")):
+                bad[label] = result.stdout + result.stderr
+        check("every error path exits 2 with exactly one JSON error object",
+              not bad, "action=error JSON, exit 2", repr(bad))
+
+
 def main():
     test_host_precedence()
     test_child_env_strips_pi_names()
@@ -308,6 +735,13 @@ def main():
     test_apply_bash_context_maps_identity()
     test_project_root()
     test_dispatcher_takes_pi_bash_identity_and_root_without_a_prefix()
+    test_agent_run_role_via_stdin()
+    test_agent_run_models()
+    test_agent_run_git_guard()
+    test_agent_run_refuses_delegated_child()
+    test_role_profiles_and_run_settings()
+    test_seat_child_carries_delegated_marker()
+    test_lifecycle_stop()
 
     print()
     print("===========================================")

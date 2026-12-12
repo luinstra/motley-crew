@@ -12,7 +12,7 @@ $ARGUMENTS
 > the shared `~/.crew-config.toml` and the per-repo `.crew/config.toml` read by
 > the engine's `config.py` loader (`default_panel`, `[debate].panel`,
 > `[dispatch].seat`, `[dispatch].timeout` (default 1800 seconds for dispatch WORK
-> only; provider floors raise the effective timeout only when the resolved
+> and the Pi `agent-run` executor and document-writer roles; provider floors raise the effective timeout only when the resolved
 > `[dispatch].timeout` is below the floor; agy's floor is its print timeout plus
 > grace, about 8 minutes by default, so the 1800-second default is not floored),
 > `[dispatch.<kind>]`,
@@ -150,7 +150,8 @@ command -v diff && diff -u <target> <target>.new
 
 Point the user at the knobs, documented inline in the file they just got:
 per-seat tuning (`model`, codex `reasoning_effort`, agy `print_timeout`),
-`[dispatch].timeout` (default 1800 seconds, dispatch WORK only; provider floors
+`[dispatch].timeout` (default 1800 seconds, dispatch WORK plus the Pi `agent-run`
+executor and document-writer roles; provider floors
 raise the effective timeout only when the resolved value is below the floor;
 agy's floor is its print timeout plus grace, about 8 minutes by default, so the
 1800-second default is not floored),

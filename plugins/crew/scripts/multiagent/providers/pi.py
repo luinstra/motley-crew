@@ -25,6 +25,14 @@ Workspace-write (``crew dispatch``, ``[build].executor``) drops all four, so
 Pi's default tool set (read, bash, edit, write) and the user's own extensions
 and MCP servers apply. No continuation: every run starts fresh with
 ``--no-session``.
+
+``crew agent-run`` drives a role child through the same ``run``: a role's own
+``--tools`` allowlist and ``--append-system-prompt`` file, with extensions,
+project-local files and MCP kept out (extensions stay on only for a role whose
+allowlist names a web tool, since only a user extension provides one).
+
+Every Pi child carries ``CREW_DELEGATED_CHILD=1``, so a crew extension loaded
+into it stays inert and it cannot start another role.
 """
 
 from __future__ import annotations
@@ -87,18 +95,21 @@ class PiProvider(Provider):
             return True, ""
         return False, "pi not found on PATH"
 
-    def build_argv(self, *, sandbox: str, model: str | None) -> list[str]:
+    def build_argv(self, *, sandbox: str, model: str | None, tools: str | None = None,
+                   restricted: bool = False, web: bool = False) -> list[str]:
         """The argv for one run (the prompt is NOT part of it; it goes on stdin)."""
         read_only = sandbox != "workspace-write"
         argv = ["pi", "-p", "--no-session"]
-        if read_only:
-            argv += ["--no-approve", "--no-mcp", "--no-extensions"]
+        if read_only or restricted:
+            argv += ["--no-approve", "--no-mcp"]
+            if not web:
+                argv.append("--no-extensions")
         if model:
             argv += ["--model", model]
         if self._reasoning_effort:
             argv += ["--thinking", self._reasoning_effort]
-        if read_only:
-            argv += ["--tools", READ_ONLY_TOOLS]
+        if tools or read_only:
+            argv += ["--tools", tools or READ_ONLY_TOOLS]
         return argv
 
     def run(
@@ -110,8 +121,19 @@ class PiProvider(Provider):
         timeout: int = 300,
         dispatch_options: dict | None = None,
         continuation: ProviderContinuation | None = None,
+        system_prompt_file: str | None = None,
+        tools: str | None = None,
+        restricted: bool = False,
+        web: bool = False,
+        cwd: str | None = None,
+        bare: bool = False,
+        role_child: bool = False,
     ) -> ProviderResult:
-        """Run one Pi turn and normalize its result."""
+        """Run one Pi turn and normalize its result.
+
+        The keyword params after ``continuation`` serve ``crew agent-run`` only;
+        a seat run passes none of them.
+        """
         del dispatch_options, continuation
         start = time.monotonic()
         chosen_model = model or self._default_model
@@ -122,19 +144,28 @@ class PiProvider(Provider):
                 error=error, elapsed=time.monotonic() - start,
             )
 
-        argv = self.build_argv(sandbox=sandbox, model=chosen_model)
+        argv = self.build_argv(sandbox=sandbox, model=chosen_model, tools=tools,
+                               restricted=restricted, web=web)
+        if system_prompt_file:
+            argv += ["--append-system-prompt", system_prompt_file]
+        if bare:
+            # A mechanical text transform needs neither repo instructions nor skills.
+            argv += ["--no-skills", "--no-context-files"]
         # A WORK seat edits CLAUDE_WORKING_DIRECTORY (the dispatch guard's tree);
         # a read-only seat pins to crew_base() so a divergent process cwd cannot
         # review the wrong repository.
-        cwd = (
+        cwd = cwd or (
             (os.environ.get("CLAUDE_WORKING_DIRECTORY") or os.getcwd())
             if sandbox == "workspace-write"
             else str(crew_base())
         )
+        # Set after the scrub, which removes both names.
+        env = clean_child_env()
+        env["CREW_DELEGATED_CHILD"] = "1"
+        if role_child:
+            env["CREW_HOST"] = "pi"
         try:
-            result = run_reaped(
-                argv, input_text=prompt, timeout=timeout, cwd=cwd, env=clean_child_env(),
-            )
+            result = run_reaped(argv, input_text=prompt, timeout=timeout, cwd=cwd, env=env)
         except OSError as exc:
             return _fail(f"pi launch failed: {exc}")
 
