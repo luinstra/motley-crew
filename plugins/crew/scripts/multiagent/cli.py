@@ -5120,21 +5120,22 @@ def cmd_swab(args: argparse.Namespace) -> int:
     """swab the decks: list (dry-run) or prune (--yes) stale crew artifacts.
 
     DRY-RUN BY DEFAULT, modelled on ``git clean -n``: the read-the-list moment IS
-    the safety mechanism. Prunes two artifact families under the project ``.crew/``:
+    the safety mechanism. Prunes three artifact families under the project ``.crew/``:
     ORPHANED review-run dirs (no active loop AND no current-run pointer names them;
-    there is deliberately no review-run age threshold) and stale debate dirs (past
-    the 1-day threshold, no synthesis). Signal markers are deliberately left
+    there is deliberately no review-run age threshold), stale debate dirs (past
+    the 1-day threshold, no synthesis), and Pi recipe recovery files past 7 days
+    (unlinked, never rmtree'd). Signal markers are deliberately left
     untouched: they carry no clean orphan signal at an attended moment, so this
     command does not delete them (session-start's aged sweep still reaps them).
 
-    ``--yes`` exits NONZERO if any rmtree failed and lists the survivors under
+    ``--yes`` exits NONZERO if any removal failed and lists the survivors under
     ``failed`` in ``--json``, so a caller checking the exit code is never told a
     partial delete succeeded.
 
     The ``--json`` ``total_bytes`` key is mode-dependent (both are the natural total
     for their mode): in dry-run it is what WOULD be freed (the sum over the prunable
     candidates); under ``--yes`` it is the byte total of the FULLY removed candidates
-    (a candidate whose ``rmtree`` raised lands in ``failed`` and contributes 0, even
+    (a candidate whose removal raised lands in ``failed`` and contributes 0, even
     if it was partially deleted).
 
     The ``.crew/reviews`` and ``.crew/debates`` roots are resolved from the shared
@@ -5166,7 +5167,10 @@ def cmd_swab(args: argparse.Namespace) -> int:
         removed_run_names: dict = {}
         for item in items:
             try:
-                shutil.rmtree(str(item.path))
+                if item.kind == "pi-recipe":
+                    item.path.unlink()
+                else:
+                    shutil.rmtree(str(item.path))
             except OSError as exc:
                 print(f"error removing {item.path}: {exc}", file=sys.stderr)
                 failed.append(item)
@@ -5217,6 +5221,7 @@ def cmd_swab(args: argparse.Namespace) -> int:
 
     review = [it for it in items if it.kind == "review-run"]
     debate = [it for it in items if it.kind == "debate"]
+    recipes = [it for it in items if it.kind == "pi-recipe"]
     if review:
         print("Review runs (orphaned, no active loop owns them):")
         for it in review:
@@ -5224,6 +5229,10 @@ def cmd_swab(args: argparse.Namespace) -> int:
     if debate:
         print("Debate dirs (stale, no synthesis):")
         for it in debate:
+            print(f"  {it.path} ({_fmt_bytes(it.bytes)})")
+    if recipes:
+        print("Pi recipe recovery files (older than 7 days):")
+        for it in recipes:
             print(f"  {it.path} ({_fmt_bytes(it.bytes)})")
     print(
         f"{len(items)} items, {_fmt_bytes(total)} total; "
@@ -6278,8 +6287,9 @@ def build_parser() -> argparse.ArgumentParser:
     swab = sub.add_parser(
         "swab",
         help="swab the decks: review and prune stale crew artifacts (orphaned "
-             "review runs with no active loop or current-run pointer, and stale "
-             "debate transcripts). Dry-run by default; pass --yes to delete.",
+             "review runs with no active loop or current-run pointer, stale "
+             "debate transcripts, and Pi recipe recovery files older than 7 "
+             "days). Dry-run by default; pass --yes to delete.",
     )
     swab.add_argument(
         "--yes", action="store_true",

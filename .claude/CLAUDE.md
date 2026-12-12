@@ -92,7 +92,7 @@ git commit -m "ci: update workflow permissions"
 | `python plugins/crew/scripts/tests/test-multiagent.py` | Run the multi-model engine + dispatcher tests |
 | `python plugins/crew/scripts/tests/test-version-bump.py` | Run the post-commit version-bump hardening tests |
 | `python plugins/sk/scripts/tests/test-sk-hook.py` | Run the sk stack-detection hook tests |
-| `python plugins/crew/scripts/tests/test-pi-adapter.py` | Run the Pi host tests (detection, bash identity, project root, harness config, agent-run and lifecycle bridges) |
+| `python plugins/crew/scripts/tests/test-pi-adapter.py` | Run the Pi host tests (detection, bash identity, project root, harness config, agent-run and lifecycle bridges, the Pi extension via node) |
 | `"${CLAUDE_PLUGIN_ROOT}/crew" state show bl` | Debug build loop state (via the bare dispatcher) |
 
 ### Install Git Hook (Required for Contributors)
@@ -116,6 +116,7 @@ plugins/
 │   ├── hooks/hooks.json            ← Lifecycle integration
 │   ├── hooks/cursor-hooks.json     ← Cursor lifecycle integration
 │   ├── .cursor-plugin/plugin.json  ← Cursor plugin manifest
+│   ├── pi/                         ← Pi host extension (index.js) + Pi recipes
 │   └── scripts/                    ← Python state machine
 └── sk/                             ← Tech-stack plugin
     ├── hooks/hooks.json            ← Lifecycle integration
@@ -174,6 +175,7 @@ advertising an sk skill for days after sk deleted it).
 3. Write instructions below frontmatter
 4. Use `$ARGUMENTS` to access user input
 5. Invoke with `/crew:my-command [args]`
+6. Register it for Pi in the `COMMANDS` list of `plugins/crew/pi/index.js` (`test-pi-adapter.py` enforces it)
 
 **Important:** Commands need the `crew:` prefix when referenced in docs.
 
@@ -245,8 +247,9 @@ sweeps inactive files older than a day.
 **Orphan Cleanup (report-only for dirs).** `session-start` still auto-cleans the
 ephemeral bookkeeping classes (stale state files, context snapshots, lock/temp
 set-asides, and aged agent signal markers). But it NO LONGER deletes review-run
-or debate directories: destructive rmtree of the user's disk from an unattended
-hook was the wrong venue. Instead it REPORTS those orphans (a one-line count,
+or debate directories (or aged Pi `pi-recipe-*.md` recovery files): destructive
+removal of the user's disk from an unattended hook was the wrong venue. Instead it
+REPORTS those orphans (a one-line count,
 pointing at `crew swab`; exact sizing is deferred to the attended command),
 enumerated by the one shared `artifact_prune` finder. The attended `crew swab` command OWNS their deletion (dry-run by default,
 `--yes` to remove).

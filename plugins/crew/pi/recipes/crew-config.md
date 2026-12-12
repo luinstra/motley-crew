@@ -1,0 +1,1 @@
+`/crew:crew-config` does not apply on Pi: it installs crew's working-style instructions for Claude Code through a `CLAUDE.md` `@` import. Use `/crew:init` (or `/crew:init --repo`) to scaffold crew's engine config instead. Crew leaves your Pi settings and instruction files alone.

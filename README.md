@@ -19,7 +19,11 @@ A Claude Code plugin for persistence, specialized agents, and tech-stack guidanc
 - **Claude Code** is the full experience: 8 agents, Stop-enforced persistence loops, and sk stack detection.
 - **Codex** is supported; see [`plugins/crew/docs/codex-host.md`](plugins/crew/docs/codex-host.md).
 - **Cursor** is supported: commands import, hooks deliver, and the one-shot flows (review, dispatch, debate) run end to end. Persistence loops are enabled, with two caveats: stop-coercion is unverified on this host, so a loop's Stop-hook enforcement is best-effort there, and the hooks only emit Cursor-shaped output when the host is bound (export `CREW_HOST=cursor` in the shell that launches Cursor, until automatic detection ships). Subagent-dependent commands are unsupported. See [`plugins/crew/docs/cursor-host.md`](plugins/crew/docs/cursor-host.md).
-- **Pi** is partial: a `crew` call from Pi's bash tool picks up the Pi session and project root with no env prefix, and every seat runs external there. crew ships no Pi hooks yet, so loops get no Stop-hook enforcement on Pi. Pi as a review or executor seat is separate: see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
+- **Pi** is experimental, through a Pi extension (see [Pi host](#pi-host) below). A `crew` call from Pi's bash tool picks up the Pi session and project root with no env prefix, and every seat runs external there. Pi as a review or executor seat is separate: see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
+
+### Pi host
+
+Load crew into Pi with `pi --extension <abs path>/plugins/crew/pi/index.js` (interactive or RPC mode). It registers every `/crew:*` command plus a `crew_agent` tool: review, debate, build and measure-twice run the shared command docs rendered for Pi, the agent commands run one crew role as an isolated Pi child, and a finishing run in an active loop goes through the same bounds the Stop hook applies. Roles pinned to a Claude alias need a `[pi.models]` mapping. Details and caveats: [`plugins/crew/docs/pi-host.md`](plugins/crew/docs/pi-host.md).
 
 ## The Workflow
 
@@ -436,8 +440,9 @@ for ad-hoc calls — never raw `agy -p` / `codex exec`.**
 #### Cleaning up stale artifacts (`crew swab`)
 
 Attended cleanup of stale crew artifacts under the project `.crew/`: orphaned
-review-run dirs (no active loop and no current-run pointer names them) and stale
-debate dirs (past the 1-day threshold, no synthesis). It is DRY-RUN by default,
+review-run dirs (no active loop and no current-run pointer names them), stale
+debate dirs (past the 1-day threshold, no synthesis), and the Pi extension's
+`pi-recipe-<command>-<session>.md` recovery files past 7 days. It is DRY-RUN by default,
 modelled on `git clean -n`: with no flag it only lists what it would remove, so
 reading the list is the safety step.
 
@@ -445,7 +450,7 @@ reading the list is the safety step.
 # list candidates, delete nothing (default)
 "${CLAUDE_PLUGIN_ROOT}/crew" swab
 
-# the destructive step: rmtree the listed candidates
+# the destructive step: remove the listed candidates
 "${CLAUDE_PLUGIN_ROOT}/crew" swab --yes
 ```
 
@@ -455,7 +460,7 @@ also REFUSES (exit 2, deletes nothing) when run from a terminal `.crew` cwd with
 the project root or set the env var (the dry-run listing still works). A review
 run is protected while an active loop or a current-run pointer names it, and
 plans and loop state are never in scope, so swab only ever removes stale
-review/debate debris. `--json` emits the machine payload (`prunable`, `removed`,
+review/debate debris and aged Pi recipe copies. `--json` emits the machine payload (`prunable`, `removed`,
 `failed`, `total_bytes`).
 
 ## Agents
@@ -592,6 +597,7 @@ claude-crew/
 │   │   ├── commands/         # Slash commands
 │   │   ├── hooks/
 │   │   │   └── hooks.json    # Hook configuration
+│   │   ├── pi/               # Pi host extension (index.js) + its Pi recipes
 │   │   ├── scripts/
 │   │   │   ├── crew-state.py       # Loop state CLI
 │   │   │   ├── models.py           # Dataclasses for JSON structures

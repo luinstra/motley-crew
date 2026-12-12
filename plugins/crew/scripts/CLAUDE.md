@@ -24,7 +24,7 @@ scripts/
 ├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Pi > Codex > Cursor > Claude (stdlib, shared by hooks and engine)
 ├── pi_context.py        # Pi bash-tool identity: maps PI_SESSION_ID to the session, CREW_HOST=pi and the project root before the engine loads (stdlib; the dispatcher calls it, and `crew pi-root <dir>` exposes its root rule)
 ├── host_detect.py       # Hook-side host detector, a thin wrapper over host_policy (never imports the engine)
-├── artifact_prune.py    # ENUMERATE-only stale-artifact finder (single source shared by `crew swab` + the session-start reporter); never deletes
+├── artifact_prune.py    # ENUMERATE-only stale-artifact finder (single source shared by `crew swab` + the session-start reporter): review-run dirs, debate dirs, and the Pi extension's `pi-recipe-*.md` files; never deletes
 ├── tests/               # Unit tests (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
 └── multiagent/          # Multi-model review/council engine (see below)
 ```
@@ -197,15 +197,19 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
 - `doctor` — `/crew:init` provider probe (NON-billable: installed-CLI detection).
 - `probe` — opt-in BILLABLE live seat smoke test (doctor proves the CLI is installed; probe proves it returns usable output).
 - `scaffold-config` — `/crew:init` commented-config generator.
-- `swab` — attended cleanup of stale crew artifacts (orphaned review-run dirs +
-  stale debate dirs). DRY-RUN BY DEFAULT (lists only, like `git clean -n`);
-  `--yes` is the DESTRUCTIVE step (rmtree), scoped to enumerated candidates from
+- `swab`: attended cleanup of stale crew artifacts (orphaned review-run dirs,
+  stale debate dirs, and Pi recipe recovery files). DRY-RUN BY DEFAULT (lists
+  only, like `git clean -n`); `--yes` is the DESTRUCTIVE step (rmtree for a dir,
+  unlink for a `pi-recipe` file), scoped to enumerated candidates from
   `artifact_prune.collect_prunable` and exiting nonzero if any delete failed. A
   `--yes` from a terminal `.crew` cwd with no `CLAUDE_PROJECT_DIR` is refused
   because the resolver's re-anchored artifact root is only a guess; dry-run still
   lists the candidates. A review run is protected while an active loop OR a
   current-run pointer names it (no age threshold); debates prune by the existing
-  staleness rule.
+  staleness rule. A Pi recipe (`kind: "pi-recipe"`) is a regular file directly
+  under `.crew/` named exactly `pi-recipe-<review|debate|build|measure-twice>-<session>.md`
+  (the Pi extension's recovery copy of a rendered workflow) and older than 7 days;
+  a symlink, a dir, or any other name is never a candidate.
 - `agent-run <role> [--parent-model M] [--parent-thinking T] [--json]`: the Pi
   host's stand-in for a Task subagent. Runs one crew role (advisor, analyze and
   plan share `agents/advisor.md`; executor, reader, document-writer, formatter,
@@ -1336,9 +1340,10 @@ The `session-start.py` hook cleans up stale state files on every session start:
     absent, the lock still past 7 days, and the path still names the inode it
     holds (a concurrent sweep may have reaped it and a writer re-created it).
 
-**Review-run + debate dirs: REPORTED, never deleted here.** `session-start` no
+**Review-run + debate dirs and Pi recipes: REPORTED, never deleted here.** `session-start` no
 longer `rmtree`s review-run dirs (`.crew/reviews/<session>/run-*`) or stale debate
-dirs (`.crew/debates/`): destructive removal of the user's disk from an unattended
+dirs (`.crew/debates/`), and it never removes an aged `.crew/pi-recipe-*.md`:
+destructive removal of the user's disk from an unattended
 hook was the wrong venue. Instead `report_stale_artifacts` enumerates the orphans
 through the ONE shared `artifact_prune.collect_prunable` finder (the same list
 `crew swab` acts on, with the same active-loop / current-run-pointer protections

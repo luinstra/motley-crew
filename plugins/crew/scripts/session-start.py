@@ -311,7 +311,8 @@ def sweep_signal_markers_all(crew_dir: Path | None = None) -> None:
     as state files): nothing else prunes them, so ``session-start`` still reaps the
     aged ones. This function is signal-sweeping ONLY. It deletes NO review-run dir:
     that destructive venue moved to the attended ``crew swab`` command, and
-    ``report_stale_artifacts`` merely reports the orphans it would remove.
+    ``report_stale_artifacts`` merely reports the orphans (and aged Pi recipe files)
+    it would remove.
 
     The `.crew` root defaults to the shared `crew_base()` root (CLAUDE_PROJECT_DIR
     or cwd, except a terminal `.crew` fallback cwd re-anchors to its parent with a
@@ -343,7 +344,8 @@ def sweep_signal_markers_all(crew_dir: Path | None = None) -> None:
 
 
 def report_stale_artifacts(crew_dir: Path | None = None) -> str:
-    """RETURN a one-line COUNT-ONLY notice about stale review-run + debate orphans, or "".
+    """RETURN a one-line COUNT-ONLY notice about stale review-run + debate orphans and
+    aged Pi recipe files, or "".
 
     Destructive rmtree of the user's disk from the unattended session-start hook
     is the wrong venue: an unattended sweep has no human reading the list before

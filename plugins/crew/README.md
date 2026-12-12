@@ -8,6 +8,7 @@ Persistence, specialized agents, and workflow commands for Claude Code.
 - **Slash commands** — planning, execution, search, build/measure-twice loops
 - **2 lifecycle hooks** — SessionStart context restoration, Stop persistence enforcement
 - **Python state machine** — session-scoped JSON state files in `.crew/`
+- **Pi extension** (`pi/`, experimental): the `/crew:*` commands on the Pi host; see [`docs/pi-host.md`](./docs/pi-host.md)
 
 ## Install
 
