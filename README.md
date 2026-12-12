@@ -106,7 +106,7 @@ repo-relative path.
 | `/crew:execute "task or plan"` | Execute a task or plan via executor agent (keeps main context clean) |
 | `/crew:review "the plan \| the diff"` | Multi-model review of a plan OR code diff (natural-language dispatch) → `APPROVED`/`REVISE` verdict |
 | `/crew:debate "question"` | Crew-native council — single-round multi-model take on a question (the default review panel), synthesized into agreement/disagreement/recommendation |
-| `/crew:dispatch "[--seat <name>] <task>"` | Delegate a WORK task to ONE non-Claude seat (default `codex`) in write mode — it edits the working tree and leaves changes UNCOMMITTED + UNSTAGED for you to review (keep / revert / pipe into `/crew:review`) |
+| `/crew:dispatch "[--seat <name>] <task>"` | Delegate a WORK task to ONE non-Claude seat (default `luna`) in write mode: it edits the working tree and leaves changes UNCOMMITTED + UNSTAGED for you to review (keep / revert / pipe into `/crew:review`) |
 | `/crew:build "task"` | Start a persistence loop: persists toward completion, also ending on a completing verdict, your cancel, or a safety bound |
 | `/crew:cancel-build` | Exit an active build loop early |
 | `/crew:measure-twice "task"` | Start a self-refining plan loop — generates plan, reviews, revises toward loop completion (a panel's completing verdict, or a human `--force`) |
@@ -158,19 +158,19 @@ repo-relative path.
 synthesizes one verdict. The built-in default panel and the presets:
 
 <!-- seat-roster:default -->
-- Default panel: `codex`, `codex-luna`, `agy`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`
+- Default panel: `astra`, `sol`, `luna`, `gemini`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`
 <!-- seat-roster:preset:lite -->
 - `--panel lite`: `opus`, `sonnet`
 <!-- seat-roster:preset:solo -->
 - `--panel solo`: `opus`
 <!-- seat-roster:preset:quick -->
-- `--panel quick`: `codex`, `sonnet`
+- `--panel quick`: `astra`, `sol`, `sonnet`
 <!-- seat-roster:opt-in -->
-- Opt-in external seats (add via `--seats`): `codex-terra`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`
+- Opt-in external seats (add via `--seats`): `terra`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`
 <!-- seat-roster:task-opt-in -->
 - Opt-in Claude voice (add via `--seats`): `fable`
 <!-- seat-roster:all -->
-- Every registered seat: `codex`, `codex-luna`, `codex-terra`, `agy`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`, `fable`
+- Every registered seat: `astra`, `sol`, `luna`, `terra`, `gemini`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`, `fable`
 
 These lines document the BUILT-IN roster; a configured `default_panel`/`[panels]`
 override changes what actually runs. `"${CLAUDE_PLUGIN_ROOT}/crew" seats` prints
@@ -180,8 +180,9 @@ non-Claude host. If the `claude` CLI is missing, they remain listed and are
 recorded as named skipped seats.
 
 External seats run via the bundled `multiagent` engine
-(`plugins/crew/scripts/multiagent/`): the two codex seats are distinct OpenAI
-voices (`gpt-5.6-sol` and `gpt-5.6-luna`) on the one codex CLI, while Claude
+(`plugins/crew/scripts/multiagent/`). Seats are named for the model voice, not
+the channel: the default codex-channel seats are distinct OpenAI voices on the
+one codex CLI, `gemini` runs on the agy CLI, while Claude
 voices use the native `crew:reviewer` Task path on Claude Code and the
 read-only `claude` CLI elsewhere. It dispatches plan-vs-code from natural
 language and reports `APPROVED`/`REVISE` with `[BLOCKING]`/`[MINOR]` findings.
@@ -198,8 +199,8 @@ and `/crew:measure-twice` loops a human may still authorize completion over a
 `NOT MET` panel with `--force`, which is recorded as an explicit override for the
 audit trail.
 
-**Why some seats are opt-in.** `codex` already covers the GPT lineage and `agy`
-covers the Gemini lineage flat-rate, so the premium cursor seats stay off the
+**Why some seats are opt-in.** The codex-channel seats already cover the GPT
+lineage and `gemini` covers the Gemini lineage flat-rate, so the premium cursor seats stay off the
 default: their `glm-max` and `grok-4.5-xhigh` models draw on Cursor's shared
 premium MAX allotment, so the cheap/dedicated `cursor-auto` takes the default
 slot. `fable` is a premium Mythos-class Claude voice, in no built-in default panel so
@@ -210,17 +211,20 @@ routine reviews never silently spend it; add it explicitly for the hardest calls
 `/crew:measure-twice` all accept panel flags at the start of their argument:
 
 - `--panel full` = the default panel listed above · `--panel lite`/`solo`/`quick`
-  as listed above (`quick` is the cheapest cross-model pair)
+  as listed above (`quick` is the cheapest cross-model panel)
 - `--panel cursor` = all Cursor model-seats (`--seats cursor`, which the engine
-  expands to every registered `cursor-*` seat) — a pure cross-model Cursor panel,
-  no codex and no Claude Task seats
+  expands to every registered cursor-channel seat): a pure cross-model Cursor panel,
+  no other channel and no Claude Task seats. `codex` and `agy` are group tokens
+  the same way: each expands to every seat on that channel
 - `--seats <list>` — an explicit subset of the registered seats listed above
-  (e.g. `/crew:build --seats codex,opus "fix the bug"`). The opt-in seats work
-  via `--seats` (or `--panel cursor`) but are never in a built-in default panel
+  (e.g. `/crew:build --seats sol,opus "fix the bug"`). The opt-in seats work
+  via `--seats`, and a channel group token (`cursor`, `codex`, or `agy`, as
+  `--panel` or `--seats`) includes that channel's opt-in seats, but they are
+  never in a built-in default panel
 
 Not every change needs the full panel: `lite` (the two Claude voices, native
 on a Claude host and external through `claude` elsewhere), `quick` (the
-cheapest cross-model pair) for routine diffs, or a single seat is plenty for
+cheapest cross-model panel) for routine diffs, or a single seat is plenty for
 routine work.
 
 #### Per-repo config
@@ -243,7 +247,7 @@ cross-model diversity). Debate precedence is **`--panel`/`--seats` (explicit) >
 `[debate].panel` > `default_panel` > built-in `full`**.
 `/crew:dispatch` picks its default seat from `[dispatch].seat` (validated
 against the known seats — a panel name or group token like `cursor` is
-rejected), falling back to the built-in `codex`; an explicit `--seat` overrides.
+rejected), falling back to the built-in `luna`; an explicit `--seat` overrides.
 Per-provider write-mode dispatch tuning lives under `[dispatch.<kind>]` (keyed
 by provider kind, keys declared by each provider; `crew dispatch --options`
 lists them, non-billable).
@@ -261,7 +265,7 @@ seats use `[tuning].timeout`. Its precedence is
 > `[tuning].timeout` no longer affects dispatch.
 `/crew:build`'s implement step normally runs the `crew:executor` Task agent
 (Claude); `[build].executor` can instead route each round through a write-capable
-subprocess seat (e.g. `codex-luna`), and `[build].executor_retries` (0..2, default
+subprocess seat (e.g. `luna`), and `[build].executor_retries` (0..2, default
 0) caps how many times a FAILED external-executor round is retried. `[build].resume_executor`
 (bool, default `true`) lets a supporting external executor REUSE its provider
 conversation across rounds; set `false` to opt out and run each round fresh; only
@@ -281,7 +285,7 @@ default_panel = "lite"            # default panel when you name none
 panel = "full"                    # /crew:debate-only default; falls back to default_panel, then full
 
 [dispatch]
-seat = "codex"                    # default seat for /crew:dispatch; validated vs known seats, falls back to built-in codex
+seat = "luna"                     # default seat for /crew:dispatch (built-in default); validated vs known seats
 # timeout = 1800                   # dispatch WORK wall-clock; provider floors raise
 #                                   the effective timeout only when the resolved
 #                                   [dispatch].timeout is below the floor; agy's floor is
@@ -298,15 +302,15 @@ seat = "codex"                    # default seat for /crew:dispatch; validated v
 # approve_mcps = true   # pass --approve-mcps: auto-approve every configured MCP server
 
 [build]
-executor = "crew:executor"        # /crew:build implement-step executor; a write-capable seat (e.g. codex-luna) routes each round through that model
+executor = "crew:executor"        # /crew:build implement-step executor; a write-capable seat (e.g. luna) routes each round through that model
 executor_retries = 0              # retries for a FAILED external-executor round (0..2); retries STACK on partial edits, so the cap is low
 resume_executor = true             # default ON; codex/cursor reuse conversations, other executors always start fresh
 
-[seats.codex]
+[seats.sol]
 model = "gpt-5.5"
 reasoning_effort = "high"
 
-[seats.agy]
+[seats.gemini]
 print_timeout = "8m"
 
 [tuning]
@@ -335,8 +339,8 @@ the per-repo file.
 default_panel = "lite"            # your machine-wide default
 
 [panels]
-full    = ["codex", "opus", "sonnet"]   # redefine a built-in preset's roster
-nightly = ["codex", "opus"]             # add a custom preset (use via --panel nightly)
+full    = ["sol", "opus", "sonnet"]     # redefine a built-in preset's roster
+nightly = ["sol", "opus"]               # add a custom preset (use via --panel nightly)
 
 [seats.cursor-glm]
 available = false                 # not authed here -> dropped from any panel;
@@ -345,7 +349,7 @@ available = false                 # not authed here -> dropped from any panel;
 ```
 
 A `[panels]` entry names known seats (registered external or Claude-channel
-seats, or the `cursor` group token); an unknown name is dropped with a one-time
+seats, or a channel group token: `codex`, `agy`, `cursor`); an unknown name is dropped with a one-time
 note. Panel names and seat names share ONE namespace: a `[panels]` entry named
 after a live seat is ignored with a note (the seat wins), so `--panel` and
 `--seats` can never resolve the same word to two different rosters. Group
@@ -360,7 +364,8 @@ Give a `[seats.<name>]` table a one-element `via` list (`codex`, `cursor`, `agy`
 or `claude`) and the `model` string that channel accepts, in either config file.
 `provider` is accepted as the legacy spelling. Seat names are lowercase
 (`[A-Za-z0-9_-]` minus uppercase: result file names are not case-sensitive on
-every filesystem, so `Opus` would collide with `opus` on disk):
+every filesystem, so `Opus` would collide with `opus` on disk), and a channel
+name (`codex`, `agy`, `cursor`) is reserved as that channel's group token:
 
 ```toml
 [seats.codex-nano]
@@ -371,7 +376,9 @@ model = "gpt-5.6-nano"
 That's the whole thing: the seat is registered on the next run, usable via
 `--seats codex-nano` or by adding it to a `[panels]` roster. A declared seat
 never joins the built-in panels on its own (that is the anti-silent-billing
-rule; `opt_in = true` just tags it premium/off-by-default in listings). The
+rule; `opt_in = true` just tags it premium/off-by-default in listings),
+though it does join its channel's group token (here `--seats codex` or
+`--panel codex`). The
 provider CLI must be installed and authed. `"${CLAUDE_PLUGIN_ROOT}/crew" seats`
 prints the resolved default panel's external seats (not the whole catalog);
 `crew doctor` shows every registered seat.
@@ -390,10 +397,10 @@ launcher run directly via its shebang + exec bit — no `python` prefix, no
 
 ```bash
 # prompt from a file (handles "the cat" for you)
-"${CLAUDE_PLUGIN_ROOT}/crew" run agy -f <prompt-file>
+"${CLAUDE_PLUGIN_ROOT}/crew" run gemini -f <prompt-file>
 
 # or a direct prompt string
-"${CLAUDE_PLUGIN_ROOT}/crew" run codex "summarize this"
+"${CLAUDE_PLUGIN_ROOT}/crew" run sol "summarize this"
 ```
 
 `run <seat>` accepts any registered seat resolved external for the current host,

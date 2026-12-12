@@ -36,7 +36,7 @@ Precedence (enforced HERE, each getter resolves per-key, per-repo first):
     explicit CLI flag  >  per-repo .crew/config.toml  >  global ~/.crew-config.toml  >  built-in
 
 For ``[seats.<name>]`` tables the resolution is PER-SEAT-PER-KEY: a per-repo
-``[seats.codex].model`` wins over a global one, and a seat tuned only in the
+``[seats.sol].model`` wins over a global one, and a seat tuned only in the
 global file still applies (no whole-table deep-merge, key-by-key resolution is
 predictable). The ``CREW_MA_*`` env surface is RETIRED: it is consulted nowhere.
 
@@ -46,7 +46,8 @@ Error handling (a review seat must NEVER die because of a config typo):
   * Bad individual field (wrong type / out-of-range) → that getter drops the
     field and keeps the built-in default, warning once; siblings unaffected.
   * Unknown ``default_panel``/``[panels]`` name or unknown seat in a roster list
-    → validated against ``seats.merged_panels()`` keys / the known seat names;
+    → validated against ``known_panel_names()`` (panel keys plus channel group
+    tokens) / the known seat names;
     returns ``None`` / drops the entry (with a one-time warn) so callers never hit
     a raw ``KeyError``.
 
@@ -204,15 +205,16 @@ def _first(*vals: Any) -> Any:
     return None
 
 
-# --- panel-name validation set (shipped panels ∪ configured [panels] keys) ---
+# --- panel-name validation set (panels ∪ [panels] keys ∪ group tokens) ---
 
-def _known_panel_names() -> set[str]:
-    """Valid panel names: the shipped panels ∪ the configured ``[panels]`` keys,
-    which is exactly what the catalog's ``merged_panels()`` resolves. Lazy-imports
+def known_panel_names() -> set[str]:
+    """Valid panel names: the shipped panels ∪ the configured ``[panels]`` keys
+    (what the catalog's ``merged_panels()`` resolves) ∪ the channel group tokens,
+    which the panel resolver expands to that channel's seats. Lazy-imports
     ``seats`` so this module stays a pure leaf at load."""
     from multiagent import seats
 
-    return set(seats.merged_panels())
+    return set(seats.merged_panels()) | seats.group_token_names()
 
 
 # --- default_panel ------------------------------------------------------------
@@ -221,11 +223,11 @@ def _extract_default_panel(data: dict, layer: str) -> str | None:
     val = data.get("default_panel")
     if val is None:
         return None
-    if not isinstance(val, str) or val not in _known_panel_names():
+    if not isinstance(val, str) or val not in known_panel_names():
         _warn_once(
             f"default_panel:{layer}",
             f"default_panel={val!r} is not a known panel "
-            f"({', '.join(sorted(_known_panel_names()))}); ignoring",
+            f"({', '.join(sorted(known_panel_names()))}); ignoring",
         )
         return None
     return val
@@ -233,7 +235,8 @@ def _extract_default_panel(data: dict, layer: str) -> str | None:
 
 def default_panel() -> str | None:
     """The configured default panel name, validated against the resolved panel
-    names (``seats.merged_panels()``). ``None`` when unset/invalid in BOTH layers so
+    names (``seats.merged_panels()``) plus the channel group tokens
+    (``known_panel_names()``). ``None`` when unset/invalid in BOTH layers so
     the caller falls back to ``full`` and never hits a raw ``KeyError`` (per-repo
     wins)."""
     return _first(
@@ -251,11 +254,11 @@ def _extract_debate_panel(data: dict, layer: str) -> str | None:
     val = debate_tbl.get("panel")
     if val is None:
         return None
-    if not isinstance(val, str) or val not in _known_panel_names():
+    if not isinstance(val, str) or val not in known_panel_names():
         _warn_once(
             f"debate_panel:{layer}",
             f"[debate].panel={val!r} is not a known panel "
-            f"({', '.join(sorted(_known_panel_names()))}); ignoring",
+            f"({', '.join(sorted(known_panel_names()))}); ignoring",
         )
         return None
     return val
@@ -263,7 +266,8 @@ def _extract_debate_panel(data: dict, layer: str) -> str | None:
 
 def debate_panel() -> str | None:
     """The configured ``/crew:debate`` default panel (``[debate].panel``), validated
-    against the resolved panel names (``seats.merged_panels()``, per-repo wins).
+    against the resolved panel names (``seats.merged_panels()``) plus the channel
+    group tokens (``known_panel_names()``, per-repo wins).
     ``None`` when unset/invalid so the caller falls back to ``default_panel()`` then
     ``full``."""
     return _first(
@@ -280,7 +284,7 @@ def _extract_dispatch_seat(data: dict, layer: str) -> str | None:
     ⚠ Mirrors ``_extract_debate_panel``'s SHAPE but NOT its validation TARGET:
     dispatch resolves to ONE concrete registered seat for external execution, so the value is
     checked against ``known_seat_names()`` (the seat registry) — NOT
-    ``_known_panel_names()``. A panel name or a group token like ``"cursor"`` is
+    ``known_panel_names()``. A panel name or a group token like ``"cursor"`` is
     therefore INVALID here (warn once + ``None``), since dispatch is single-seat
     and a group token names no concrete seat.
     """
@@ -291,7 +295,7 @@ def _extract_dispatch_seat(data: dict, layer: str) -> str | None:
     if val is None:
         return None
     # Lazy import (call-time) keeps this module a pure leaf at load (same pattern
-    # as _known_panel_names).
+    # as known_panel_names).
     from multiagent.providers import known_seat_names
 
     if not isinstance(val, str) or val not in known_seat_names():
@@ -308,7 +312,7 @@ def dispatch_seat() -> str | None:
     """The configured ``/crew:dispatch`` default seat (``[dispatch].seat``),
     validated against ``known_seat_names()`` (per-repo wins). ``None`` when
     unset/invalid in BOTH layers so the caller falls back to the built-in
-    ``codex``."""
+    ``luna``."""
     return _first(
         _extract_dispatch_seat(_load(), "repo"),
         _extract_dispatch_seat(_global_load(), "global"),
@@ -336,7 +340,7 @@ def _extract_dispatch_options(
         skipped silently
         (the other getter's key); a dict named after an executor-bearing kind is
         a provider table; anything else (unknown table like ``[dispatch.codx]``,
-        a seat-name table like ``[dispatch.codex-luna]``, scalar junk like
+        a seat-name table like ``[dispatch.luna]``, scalar junk like
         ``codex = "oops"``) warns and is ignored.
       * key grammar ``dispatch_options:{layer}:{kind}:{key}`` — per-key type
         rules for the REQUESTED kind's table only (str: non-empty and
@@ -429,7 +433,7 @@ def _extract_dispatch_options(
 def dispatch_provider_options(kind: str) -> dict:
     """The validated ``[dispatch.<kind>]`` options for one provider KIND.
 
-    Tables are keyed by provider kind, not seat name (codex and codex-luna share
+    Tables are keyed by provider kind, not seat name (sol and luna share
     invocation mechanics), and the valid keys per kind come from each provider
     class's ``DISPATCH_OPTIONS`` declaration (lazy call-time import,
     ``from multiagent.providers import dispatch_options_by_kind``, the same
@@ -437,7 +441,7 @@ def dispatch_provider_options(kind: str) -> dict:
 
     Key-level validation is LAZY: it fires at consumption time, for the
     REQUESTED kind's table only, so a wrong-typed key in another known kind's
-    table (say ``[dispatch.cursor] force = "yes"`` while dispatching codex)
+    table (say ``[dispatch.cursor] force = "yes"`` while dispatching sol)
     warns only when THAT kind is dispatched. There is no whole-config lint pass;
     what does run on every call is the table-level hygiene scan over the whole
     ``[dispatch]`` table (unknown tables, scalar junk, a non-table

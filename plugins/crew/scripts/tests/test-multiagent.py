@@ -601,7 +601,7 @@ def _run_codex_with_fake(*, continuation, sandbox="workspace-write", model="o3",
     seat never reached a real invocation (e.g. it was killed on timeout)."""
     from multiagent.providers import codex as codex_mod
     codex_mod._reset_probe_cache_for_tests()
-    prov = codex_mod.CodexProvider(name="codex", default_model=model,
+    prov = codex_mod.CodexProvider(name="sol", default_model=model,
                                    reasoning_effort="xhigh")
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -829,7 +829,7 @@ def test_codex_continuation():
         codex_mod.tempfile.mkstemp = tracking_mkstemp
         codex_mod.run_reaped = probe_oserror_then_run
         try:
-            prov = codex_mod.CodexProvider(name="codex", default_model="o3")
+            prov = codex_mod.CodexProvider(name="sol", default_model="o3")
             res = prov.run(
                 "P", sandbox="workspace-write", timeout=10,
                 continuation=ProviderContinuation("thread-abc"),
@@ -861,7 +861,7 @@ def test_codex_continuation():
         os.environ["PATH"] = str(d) + os.pathsep + env_path
         os.environ["FAKE_PROBE_LOG"] = str(probe_log)
         try:
-            prov = codex_mod.CodexProvider(name="codex", default_model="o3",
+            prov = codex_mod.CodexProvider(name="sol", default_model="o3",
                                            reasoning_effort="xhigh")
             prov.run("P", sandbox="workspace-write", model="o3", timeout=10,
                      continuation=ProviderContinuation())
@@ -885,7 +885,7 @@ def test_codex_continuation():
         os.environ["PATH"] = str(d) + os.pathsep + env_path
         os.environ["FAKE_PROBE_LOG"] = str(probe_log)
         try:
-            prov = codex_mod.CodexProvider(name="codex", default_model="o3")
+            prov = codex_mod.CodexProvider(name="sol", default_model="o3")
             prov.run("P", sandbox="workspace-write", timeout=10,
                      continuation=ProviderContinuation())
             first = probe_log.read_text().count("\n") if probe_log.exists() else 0
@@ -1443,11 +1443,11 @@ def test_agy_oversized():
 
 
 def _run_agy_with_fake(script_body: str, prompt="PROMPT", timeout=10, env_extra=None):
-    # Build the agy seat THROUGH the catalog so a [seats.agy] config table (model
+    # Build the agy seat THROUGH the catalog so a [seats.gemini] config table (model
     # or print_timeout) reaches it — the registry binds the resolved tunes, which
     # a bare AgyProvider() no longer reads.
     from multiagent.providers import get_provider
-    prov = get_provider("agy")
+    prov = get_provider("gemini")
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
         capture = d / "capture.json"
@@ -1521,10 +1521,10 @@ def test_agy_run():
     check("agy: stdin is DEVNULL (fake saw no stdin / empty)",
           cap["stdin"] in ("", "<no-stdin>"), "empty/no stdin", cap["stdin"])
 
-    # config [seats.agy].model override (env retired)
-    with project_config('[seats.agy]\nmodel = "Gemini 3.5 Flash (High)"\n'):
+    # config [seats.gemini].model override (env retired)
+    with project_config('[seats.gemini]\nmodel = "Gemini 3.5 Flash (High)"\n'):
         res, cap = _run_agy_with_fake(capture_args)
-    check("agy: --model overridable via [seats.agy].model config",
+    check("agy: --model overridable via [seats.gemini].model config",
           "Gemini 3.5 Flash (High)" in cap["args"], "override model present", str(cap["args"]))
 
     # empty output -> ok=False
@@ -1550,11 +1550,11 @@ def test_agy_run():
           res.ok is False and res.error and "auth" in res.error.lower(),
           "ok=False auth diag", f"ok={res.ok} error={res.error!r}")
 
-    # hang -> timeout kill + reap within deadline. config [seats.agy].print_timeout
+    # hang -> timeout kill + reap within deadline. config [seats.gemini].print_timeout
     # "1s" keeps the wall-clock floor low so the kill fires fast — without it the
     # default 8m floor would make this hang (env retired).
     start = time.monotonic()
-    with project_config('[seats.agy]\nprint_timeout = "1s"\n'):
+    with project_config('[seats.gemini]\nprint_timeout = "1s"\n'):
         res, _ = _run_agy_with_fake("""
         import sys, time
         with open(CAPTURE, "w") as f:
@@ -1699,12 +1699,12 @@ def test_default_seats():
     CURSOR_SEATS = shipped_seats("cursor")
     # No config, no env (retired): the CONFIGURED default panel (here the built-in
     # full) drives _resolve_seats; opus/sonnet (Task seats) drop via the registry
-    # filter, leaving the built-in five subprocess seats.
+    # filter, leaving the built-in subprocess seats.
     with project_config("", write_file=False):
         resolved = _resolve_seats(None)
         check("_resolve_seats(None) -> builtin full's subprocess subset",
-              resolved == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"],
-              "['codex', 'codex-luna', 'agy', 'cursor-auto', 'cursor-composer']", str(resolved))
+              resolved == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"],
+              "['astra', 'sol', 'luna', 'gemini', 'cursor-auto', 'cursor-composer']", str(resolved))
         # The 'cursor' group token expands on the --seats path (the env path is gone).
         seats = _resolve_seats("cursor")
         check("--seats cursor expands to all cursor-* seats",
@@ -1715,9 +1715,9 @@ def test_default_seats():
         check("_resolve_seats(None) honors config default_panel=lite (no subprocess seats)",
               _resolve_seats(None) == [], "[]", str(_resolve_seats(None)))
     # A [panels] override of `full` changes the resolved default subprocess set.
-    with project_config('[panels]\nfull = ["codex", "opus"]\n'):
+    with project_config('[panels]\nfull = ["sol", "opus"]\n'):
         check("_resolve_seats(None) honors [panels].full override (codex only; opus is a Task seat)",
-              _resolve_seats(None) == ["codex"], "['codex']", str(_resolve_seats(None)))
+              _resolve_seats(None) == ["sol"], "['sol']", str(_resolve_seats(None)))
 
 
 def test_resolve_timeout():
@@ -1817,7 +1817,7 @@ def test_dispatch_timeout():
             calls: list[dict] = []
 
             class _TimeoutProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -1827,13 +1827,13 @@ def test_dispatch_timeout():
                 def run(self, *args, **kwargs):
                     calls.append(kwargs)
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="", error=None, elapsed=0.1,
+                        name="sol", model="o3", ok=True, output="", error=None, elapsed=0.1,
                     )
 
             try:
                 with mock.patch.object(cli, "get_provider", return_value=_TimeoutProvider()), \
                      contextlib.redirect_stdout(io.StringIO()):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=True))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=True))
             finally:
                 if saved_working is None:
                     os.environ.pop("CLAUDE_WORKING_DIRECTORY", None)
@@ -2037,17 +2037,23 @@ def test_stage():
 
 def test_registry():
     log_section("Provider registry")
-    check("get_provider('codex') -> CodexProvider",
-          isinstance(get_provider("codex"), CodexProvider), "CodexProvider", "?")
-    check("get_provider('agy') -> AgyProvider",
-          isinstance(get_provider("agy"), AgyProvider), "AgyProvider", "?")
+    # Isolated: a developer's ~/.crew-config.toml may retune these seats' models.
+    with crew_config():
+        _registry_checks()
+
+
+def _registry_checks():
+    check("get_provider('sol') -> CodexProvider",
+          isinstance(get_provider("sol"), CodexProvider), "CodexProvider", "?")
+    check("get_provider('gemini') -> AgyProvider",
+          isinstance(get_provider("gemini"), AgyProvider), "AgyProvider", "?")
     try:
         get_provider("nope")
         check("unknown seat raises", False, "ValueError", "no raise")
     except ValueError as exc:
         check("unknown seat raises clear error",
               "nope" in str(exc), "mentions 'nope'", str(exc))
-    seats = available_seats(["codex", "agy"])
+    seats = available_seats(["sol", "gemini"])
     check("available_seats returns instances", len(seats) == 2, "2", str(len(seats)))
     # Cursor model-seats are registered (one per CURSOR_SEATS entry).
     from multiagent.providers import known_seat_names
@@ -2067,23 +2073,26 @@ def test_registry():
           CURSOR_SEATS.get("cursor-grok").model == "grok-4.5-xhigh",
           "grok-4.5-xhigh", str(CURSOR_SEATS.get("cursor-grok")))
     # Codex model-seats mirror cursor: one CodexProvider per CODEX_SEATS entry,
-    # each pinned to its model (codex + codex-luna default, codex-terra opt-in).
+    # each pinned to its model (astra + sol + luna default, terra opt-in).
     CODEX_SEATS = shipped_seats("codex")
     for seat_name, spec in CODEX_SEATS.items():
         check(f"get_provider('{seat_name}') -> CodexProvider pinned to {spec.model}",
               isinstance(get_provider(seat_name), CodexProvider)
               and get_provider(seat_name)._default_model == spec.model,
               f"CodexProvider({spec.model})", repr(get_provider(seat_name).__dict__))
-    check("CODEX_SEATS pins codex to gpt-5.6-sol",
-          CODEX_SEATS.get("codex").model == "gpt-5.6-sol",
-          "gpt-5.6-sol", str(CODEX_SEATS.get("codex")))
-    check("CODEX_SEATS pins codex-luna to gpt-5.6-luna",
-          CODEX_SEATS.get("codex-luna").model == "gpt-5.6-luna",
-          "gpt-5.6-luna", str(CODEX_SEATS.get("codex-luna")))
-    # The opt-in codex-terra seat's model pin (registered, run via --seats).
-    check("CODEX_SEATS pins codex-terra to gpt-5.6-terra",
-          CODEX_SEATS.get("codex-terra").model == "gpt-5.6-terra",
-          "gpt-5.6-terra", str(CODEX_SEATS.get("codex-terra")))
+    check("CODEX_SEATS pins astra to gpt-6-astra",
+          CODEX_SEATS.get("astra").model == "gpt-6-astra",
+          "gpt-6-astra", str(CODEX_SEATS.get("astra")))
+    check("CODEX_SEATS pins sol to gpt-6-sol",
+          CODEX_SEATS.get("sol").model == "gpt-6-sol",
+          "gpt-6-sol", str(CODEX_SEATS.get("sol")))
+    check("CODEX_SEATS pins luna to gpt-6-luna",
+          CODEX_SEATS.get("luna").model == "gpt-6-luna",
+          "gpt-6-luna", str(CODEX_SEATS.get("luna")))
+    # The opt-in terra seat's model pin (registered, run via --seats).
+    check("CODEX_SEATS pins terra to gpt-5.6-terra",
+          CODEX_SEATS.get("terra").model == "gpt-5.6-terra",
+          "gpt-5.6-terra", str(CODEX_SEATS.get("terra")))
 
 
 # =============================================================================
@@ -2092,7 +2101,7 @@ def test_registry():
 
 def test_result_contract():
     log_section("ProviderResult contract (Step 1.0 / 1.1)")
-    r = ProviderResult(name="codex", model="o3", ok=True, output="x", error=None, elapsed=1.5)
+    r = ProviderResult(name="sol", model="o3", ok=True, output="x", error=None, elapsed=1.5)
     d = r.to_dict()
     check("to_dict has exactly the six fields (optional fields omitted when None)",
           set(d.keys()) == {"name", "model", "ok", "output", "error", "elapsed"},
@@ -2109,7 +2118,7 @@ def test_result_contract():
     # The run-identity stamps follow the SAME additive contract as
     # repaired_output: serialized only when set, coerced by from_dict, and the
     # six core fields stay universally present.
-    stamped = ProviderResult(name="codex", model="o3", ok=True, output="x",
+    stamped = ProviderResult(name="sol", model="o3", ok=True, output="x",
                              error=None, elapsed=1.5,
                              run_id="run-abc123def456", target_sha256="f" * 64)
     sd = stamped.to_dict()
@@ -2143,7 +2152,7 @@ def test_result_contract():
 
     # A REPAIRED seat carries the optional 7th field; it round-trips and does NOT
     # touch the original output.
-    rr = ProviderResult(name="codex", model="o3", ok=True, output="ORIGINAL",
+    rr = ProviderResult(name="sol", model="o3", ok=True, output="ORIGINAL",
                         error=None, elapsed=1.5, repaired_output="REPAIRED")
     dd = rr.to_dict()
     check("to_dict includes repaired_output ONLY when set",
@@ -2163,7 +2172,7 @@ def test_continuations():
     log_section("continuation types and chain store")
 
     legacy = ProviderResult(
-        name="codex", model="o3", ok=True, output="x", error=None, elapsed=1.0,
+        name="sol", model="o3", ok=True, output="x", error=None, elapsed=1.0,
     )
     check(
         "unchained ProviderResult keeps the exact six-field shape",
@@ -2175,7 +2184,7 @@ def test_continuations():
         capability="supported", phase="fresh", conversation_id="thread-1",
     )
     chained = ProviderResult(
-        name="codex", model="o3", ok=True, output="x", error=None, elapsed=1.0,
+        name="sol", model="o3", ok=True, output="x", error=None, elapsed=1.0,
         continuation=outcome, continuation_id="thread-1",
     )
     round_tripped = ProviderResult.from_dict(chained.to_dict())
@@ -2194,7 +2203,7 @@ def test_continuations():
         "None and exact ID",
         repr(ProviderContinuation("thread-1")),
     )
-    agy = get_provider("agy")
+    agy = get_provider("gemini")
     check(
         "continuation gate: Agy unsupported, Codex/Cursor opted in",
         not getattr(agy, "supports_continuation")
@@ -2207,7 +2216,7 @@ def test_continuations():
     )
 
     binding = continuations.ContinuationBinding(
-        chain="build-executor", loop_instance_id="loop-1", seat="codex",
+        chain="build-executor", loop_instance_id="loop-1", seat="sol",
         provider="codex", model="o3", workspace=".", head="HEAD",
         branch="main", index_tree="tree-1",
     )
@@ -2609,12 +2618,12 @@ def _binding_error(record, expected):
 
 def test_render():
     log_section("render")
-    ok = ProviderResult("codex", "o3", True, "looks good APPROVED", None, 2.0)
-    fail = ProviderResult("agy", "Gemini 3.1 Pro (High)", False, "", "agy returned no output", 1.0)
-    none_model = ProviderResult("agy", None, True, "review body", None, 1.0)
+    ok = ProviderResult("sol", "o3", True, "looks good APPROVED", None, 2.0)
+    fail = ProviderResult("gemini", "Gemini 3.1 Pro (High)", False, "", "agy returned no output", 1.0)
+    none_model = ProviderResult("gemini", None, True, "review body", None, 1.0)
 
     panel = render.render_panel([ok, fail])
-    check("render_panel shows both seats", "codex" in panel and "agy" in panel,
+    check("render_panel shows both seats", "sol" in panel and "gemini" in panel,
           "both", panel[:80])
     check("render_panel failed seat shows ERROR block",
           "FAILED" in panel and "agy returned no output" in panel,
@@ -2631,14 +2640,14 @@ def test_render():
         check("render_block model=None renders without TypeError", False,
               "no TypeError", str(exc))
 
-    skipped = render.render_skipped("codex", "codex not found on PATH")
+    skipped = render.render_skipped("sol", "codex not found on PATH")
     check("render_skipped shows marked skipped block",
           "SKIPPED" in skipped and "not found" in skipped, "SKIPPED + diag", skipped)
 
     # An unavailable seat (CLI marks it ok=False, error="skipped: <diag>") must
     # render as a SKIPPED block in non-JSON output — distinct from FAILED.
     skipped_result = ProviderResult(
-        "codex", None, False, "", "skipped: codex not found on PATH", 0.0
+        "sol", None, False, "", "skipped: codex not found on PATH", 0.0
     )
     skip_block = render.render_block(skipped_result)
     check("render_block routes a skipped seat to a SKIPPED block (not FAILED)",
@@ -2858,7 +2867,7 @@ def test_targets():
         crew_run = Path(td) / ".crew" / "reviews" / "sess-1" / "run-abc123def456"
         crew_run.mkdir(parents=True)
         (crew_run / "run.json").write_text('{"run_id": "run-abc123def456"}\n')
-        (crew_run / "codex.json").write_text('{"ok": true}\n')
+        (crew_run / "sol.json").write_text('{"ok": true}\n')
         (Path(td) / ".crew" / "build-state-sess-1.json").write_text('{"active": true}\n')
         after = targets.resolve("working-tree", cwd=td)
         check("working-tree hash is stable across the appearance of .crew/ artifacts",
@@ -2883,7 +2892,7 @@ def test_targets():
         # Engine artifacts appear untracked, and NOTHING else is uncommitted.
         crew_run = Path(td) / ".crew" / "reviews" / "sess-1" / "run-abc123def456"
         crew_run.mkdir(parents=True)
-        (crew_run / "codex.json").write_text('{"ok": true}\n')
+        (crew_run / "sol.json").write_text('{"ok": true}\n')
         t = targets.resolve("auto", base="main", cwd=td)
         check("auto with ONLY .crew/ artifacts uncommitted resolves the branch diff, "
               "not an empty working-tree",
@@ -2936,7 +2945,7 @@ def test_targets():
         (Path(td) / "b.txt").write_text("brand new\n")          # included untracked
         crew_run = Path(td) / ".crew" / "reviews" / "sess-1" / "run-abc123def456"
         crew_run.mkdir(parents=True)
-        (crew_run / "codex.json").write_text('{"ok": true}\n')
+        (crew_run / "sol.json").write_text('{"ok": true}\n')
         t = targets.resolve("auto", base="main", cwd=td)
         check("a real edit beside .crew/ artifacts resolves working-tree",
               t.kind == "code" and "working-tree" in t.scope
@@ -3304,12 +3313,12 @@ def test_provider_readonly_cwd():
             # --- read-only: cwd must be crew_base (proj), never the process cwd ---
             os.environ.pop("CLAUDE_WORKING_DIRECTORY", None)
 
-            CodexProvider("codex", "o3").run("P", sandbox="read-only", timeout=30)
+            CodexProvider("sol", "o3").run("P", sandbox="read-only", timeout=30)
             check("codex read-only seat runs in crew_base(), not the process cwd",
                   rp(cap.read_text()) == rp(proj) and rp(cap.read_text()) != rp(other),
                   rp(proj), rp(cap.read_text()))
 
-            AgyProvider("agy", "Gemini 3.1 Pro (High)").run("P", sandbox="read-only", timeout=30)
+            AgyProvider("gemini", "Gemini 3.1 Pro (High)").run("P", sandbox="read-only", timeout=30)
             check("agy read-only seat runs in crew_base(), not the process cwd",
                   rp(cap.read_text()) == rp(proj) and rp(cap.read_text()) != rp(other),
                   rp(proj), rp(cap.read_text()))
@@ -3322,11 +3331,11 @@ def test_provider_readonly_cwd():
             # --- workspace-write: cwd stays CLAUDE_WORKING_DIRECTORY (unchanged) ---
             os.environ["CLAUDE_WORKING_DIRECTORY"] = str(wsdir)
 
-            CodexProvider("codex", "o3").run("P", sandbox="workspace-write", timeout=30)
+            CodexProvider("sol", "o3").run("P", sandbox="workspace-write", timeout=30)
             check("codex workspace-write cwd stays CLAUDE_WORKING_DIRECTORY (unchanged)",
                   rp(cap.read_text()) == rp(wsdir), rp(wsdir), rp(cap.read_text()))
 
-            AgyProvider("agy", "Gemini 3.1 Pro (High)").run("P", sandbox="workspace-write", timeout=30)
+            AgyProvider("gemini", "Gemini 3.1 Pro (High)").run("P", sandbox="workspace-write", timeout=30)
             check("agy workspace-write cwd stays CLAUDE_WORKING_DIRECTORY (unchanged)",
                   rp(cap.read_text()) == rp(wsdir), rp(wsdir), rp(cap.read_text()))
 
@@ -3468,12 +3477,12 @@ def test_production_invocation_and_fanout():
         # loader resolves repo/.crew/config.toml. Keeps the hung agy fake from
         # waiting the 8m default and hanging the suite.
         (repo / ".crew").mkdir(parents=True, exist_ok=True)
-        (repo / ".crew" / "config.toml").write_text('[seats.agy]\nprint_timeout = "1s"\n')
+        (repo / ".crew" / "config.toml").write_text('[seats.gemini]\nprint_timeout = "1s"\n')
         env = path_with(bins)
 
         # production path: bare-script cli.py, must not ModuleNotFoundError
         proc = _run_cli(
-            ["review", "working-tree", "--seats", "codex,agy", "--json", "--timeout", "2"],
+            ["review", "working-tree", "--seats", "sol,gemini", "--json", "--timeout", "2"],
             env=env, cwd=str(repo), timeout=60,
         )
         check("cli.py bare-script runs without ModuleNotFoundError",
@@ -3489,11 +3498,11 @@ def test_production_invocation_and_fanout():
                   len(arr) == 2, "2 entries", str(len(arr)))
             by_name = {r["name"]: r for r in arr}
             check("fan-out: codex result collected despite hung agy",
-                  by_name.get("codex", {}).get("ok") is True,
-                  "codex ok=True", str(by_name.get("codex")))
+                  by_name.get("sol", {}).get("ok") is True,
+                  "codex ok=True", str(by_name.get("sol")))
             check("fan-out: hung agy seat -> ok=False (timed out), didn't sink panel",
-                  by_name.get("agy", {}).get("ok") is False,
-                  "agy ok=False", str(by_name.get("agy")))
+                  by_name.get("gemini", {}).get("ok") is False,
+                  "agy ok=False", str(by_name.get("gemini")))
 
         # unavailable seat skipped with diagnostic, no hang.
         # Provide a PATH that has git (so target resolution works) but NOT
@@ -3507,7 +3516,7 @@ def test_production_invocation_and_fanout():
         env2 = dict(os.environ)
         env2["PATH"] = str(gitonly)
         proc2 = _run_cli(
-            ["review", "working-tree", "--seats", "codex", "--json"],
+            ["review", "working-tree", "--seats", "sol", "--json"],
             env=env2, cwd=str(repo), timeout=30,
         )
         ok_json = False
@@ -3543,10 +3552,10 @@ def test_production_invocation_and_fanout():
         """)
         # agy print_timeout via per-repo config (env retired); cwd=repo resolves it.
         (repo / ".crew").mkdir(parents=True, exist_ok=True)
-        (repo / ".crew" / "config.toml").write_text('[seats.agy]\nprint_timeout = "1s"\n')
+        (repo / ".crew" / "config.toml").write_text('[seats.gemini]\nprint_timeout = "1s"\n')
         env = path_with(bins)
         proc = _run_cli(
-            ["review", "working-tree", "--seats", "codex,agy", "--json", "--timeout", "5"],
+            ["review", "working-tree", "--seats", "sol,gemini", "--json", "--timeout", "5"],
             env=env, cwd=str(repo), timeout=60,
         )
         check("all-seats-fail: no traceback",
@@ -3603,25 +3612,25 @@ def test_run_subcommand():
         # -f <file> reads the prompt and dispatches.
         pf = d / "prompt.txt"
         pf.write_text("FROM-FILE-PROMPT")
-        proc = _run_cli(["run", "codex", "-f", str(pf)], env=env, timeout=30)
+        proc = _run_cli(["run", "sol", "-f", str(pf)], env=env, timeout=30)
         check("run -f reads prompt file and dispatches",
               proc.returncode == 0 and "RAN:FROM-FILE-PROMPT" in proc.stdout,
               "exit0 + RAN:FROM-FILE-PROMPT", f"{proc.returncode}: {proc.stdout!r} {proc.stderr!r}")
 
         # direct <prompt-string> dispatches.
-        proc = _run_cli(["run", "codex", "DIRECT-PROMPT"], env=env, timeout=30)
+        proc = _run_cli(["run", "sol", "DIRECT-PROMPT"], env=env, timeout=30)
         check("run direct prompt-string dispatches",
               proc.returncode == 0 and "RAN:DIRECT-PROMPT" in proc.stdout,
               "exit0 + RAN:DIRECT-PROMPT", f"{proc.returncode}: {proc.stdout!r} {proc.stderr!r}")
 
         # --json emits the six-field core plus resolved channel provenance.
-        proc = _run_cli(["run", "codex", "X", "--json"], env=env, timeout=30)
+        proc = _run_cli(["run", "sol", "X", "--json"], env=env, timeout=30)
         ok_json = False
         try:
             obj = json.loads(proc.stdout)
             ok_json = (set(obj.keys())
                        == {"name", "model", "ok", "output", "error", "elapsed", "channel"}
-                       and obj["name"] == "codex" and obj["ok"] is True)
+                       and obj["name"] == "sol" and obj["ok"] is True)
         except Exception:
             ok_json = False
         check("run --json emits six-field core plus channel, exit 0",
@@ -3657,7 +3666,7 @@ def test_run_subcommand():
         channels.set_capabilities({})
         with contextlib.redirect_stderr(err):
             empty_cap_rc = cli.cmd_run(
-                cli.build_parser().parse_args(["run", "codex", "hi"])
+                cli.build_parser().parse_args(["run", "sol", "hi"])
             )
     finally:
         channels.set_capabilities(None)
@@ -3670,8 +3679,8 @@ def test_run_subcommand():
     # guard. We do NOT invoke/meter it — calling with no prompt source proves it
     # cleared the Task-seat/unknown rejection (it hits the 'no prompt' error, NOT
     # 'Task seat' or 'subprocess seat').
-    proc = _run_cli(["run", "codex"], timeout=30)
-    check("run codex passes seat-validation (no Task-seat/unknown rejection)",
+    proc = _run_cli(["run", "sol"], timeout=30)
+    check("run sol passes seat-validation (no Task-seat/unknown rejection)",
           proc.returncode != 0
           and "no prompt" in proc.stderr
           and "Task seat" not in proc.stderr
@@ -3679,7 +3688,7 @@ def test_run_subcommand():
           "'no prompt' (past seat guard)", f"{proc.returncode}: {proc.stderr!r}")
 
     # neither prompt source -> error.
-    proc = _run_cli(["run", "codex"], timeout=30)
+    proc = _run_cli(["run", "sol"], timeout=30)
     check("run with neither -f nor prompt-string -> nonzero error",
           proc.returncode != 0 and "no prompt" in proc.stderr,
           "nonzero + 'no prompt'", f"{proc.returncode}: {proc.stderr!r}")
@@ -3688,7 +3697,7 @@ def test_run_subcommand():
     with tempfile.TemporaryDirectory() as td:
         pf = Path(td) / "p.txt"
         pf.write_text("x")
-        proc = _run_cli(["run", "codex", "STR", "-f", str(pf)], timeout=30)
+        proc = _run_cli(["run", "sol", "STR", "-f", str(pf)], timeout=30)
         check("run with BOTH -f and prompt-string -> nonzero error",
               proc.returncode != 0 and "not both" in proc.stderr,
               "nonzero + 'not both'", f"{proc.returncode}: {proc.stderr!r}")
@@ -3704,24 +3713,24 @@ def test_run_subcommand():
         sys.exit(1)
         """)
         env = path_with(bins)
-        proc = _run_cli(["run", "codex", "p"], env=env, timeout=30)
+        proc = _run_cli(["run", "sol", "p"], env=env, timeout=30)
         check("run ok=False -> nonzero exit, error to stderr (non-json)",
               proc.returncode != 0 and "boom" in proc.stderr,
               "nonzero + error on stderr", f"{proc.returncode}: out={proc.stdout!r} err={proc.stderr!r}")
         # same failure with --json -> exit 0, ok=False in the JSON.
-        proc = _run_cli(["run", "codex", "p", "--json"], env=env, timeout=30)
+        proc = _run_cli(["run", "sol", "p", "--json"], env=env, timeout=30)
         ok_json = False
         try:
             obj = json.loads(proc.stdout)
             ok_json = (obj["ok"] is False and bool(obj["error"])
-                       and obj["name"] == "codex"
-                       and obj["model"] == "gpt-5.6-sol"
+                       and obj["name"] == "sol"
+                       and obj["model"] == "gpt-6-sol"
                        and obj["channel"] == "codex")
         except Exception:
             ok_json = False
         check("run --json on failed provider stamps model and channel provenance",
               proc.returncode == 0 and ok_json,
-              "exit0 + ok=False + model=gpt-5.6-sol + channel=codex",
+              "exit0 + ok=False + model=gpt-6-sol + channel=codex",
               f"{proc.returncode}: {proc.stdout!r}")
 
     # -------------------------------------------------------------------------
@@ -3758,26 +3767,26 @@ def test_run_subcommand():
         rd = cwd / ".crew" / "reviews" / "S"
         rd.mkdir(parents=True)
         (rd / "prompt-seat.txt").write_text("SHARED-PROMPT")
-        proc = _run_cli(["run", "codex", "--session-id", "S", "--json"],
+        proc = _run_cli(["run", "sol", "--session-id", "S", "--json"],
                         env=env, cwd=str(cwd), timeout=30)
-        derived = rd / "codex.json"
+        derived = rd / "sol.json"
         ok_json = False
         if derived.exists():
             try:
                 obj = json.loads(derived.read_text())
                 ok_json = (set(obj.keys())
                            == {"name", "model", "ok", "output", "error", "elapsed", "channel"}
-                           and obj["name"] == "codex"
+                           and obj["name"] == "sol"
                            and "SHARED-PROMPT" in obj["output"])
             except Exception:
                 ok_json = False
         check("run --session-id derives BOTH -f (prompt-seat.txt) and -o (<seat>.json)",
               proc.returncode == 0 and ok_json and proc.stdout.strip() == "",
-              "exit0 + derived codex.json six-field core + channel + empty stdout",
+              "exit0 + derived sol.json six-field core + channel + empty stdout",
               f"{proc.returncode}: exists={derived.exists()} out={proc.stdout!r}")
 
     # Case 2: explicit -o OVERRIDES output derivation — writes <X>, NOT the
-    # derived .crew/reviews/S/codex.json.
+    # derived .crew/reviews/S/sol.json.
     with tempfile.TemporaryDirectory() as td:
         cwd = Path(td)
         env = _sid_env(cwd)
@@ -3785,15 +3794,15 @@ def test_run_subcommand():
         rd.mkdir(parents=True)
         (rd / "prompt-seat.txt").write_text("SHARED-PROMPT")
         x = cwd / "explicit-out.json"
-        proc = _run_cli(["run", "codex", "--session-id", "S", "-o", str(x), "--json"],
+        proc = _run_cli(["run", "sol", "--session-id", "S", "-o", str(x), "--json"],
                         env=env, cwd=str(cwd), timeout=30)
         check("run --session-id + explicit -o overrides (writes -o, not <seat>.json)",
-              proc.returncode == 0 and x.exists() and not (rd / "codex.json").exists(),
-              "exit0 + -o written + codex.json absent",
-              f"{proc.returncode}: x={x.exists()} derived={(rd / 'codex.json').exists()}")
+              proc.returncode == 0 and x.exists() and not (rd / "sol.json").exists(),
+              "exit0 + -o written + sol.json absent",
+              f"{proc.returncode}: x={x.exists()} derived={(rd / 'sol.json').exists()}")
 
     # Case 3: explicit -f OVERRIDES input derivation (reads <Y>), still derives -o
-    # to .crew/reviews/S/codex.json.
+    # to .crew/reviews/S/sol.json.
     with tempfile.TemporaryDirectory() as td:
         cwd = Path(td)
         env = _sid_env(cwd)
@@ -3802,9 +3811,9 @@ def test_run_subcommand():
         (rd / "prompt-seat.txt").write_text("SHARED-PROMPT")
         y = cwd / "explicit-in.txt"
         y.write_text("OVERRIDE-INPUT")
-        proc = _run_cli(["run", "codex", "--session-id", "S", "-f", str(y), "--json"],
+        proc = _run_cli(["run", "sol", "--session-id", "S", "-f", str(y), "--json"],
                         env=env, cwd=str(cwd), timeout=30)
-        derived = rd / "codex.json"
+        derived = rd / "sol.json"
         read_y = False
         if derived.exists():
             try:
@@ -3815,7 +3824,7 @@ def test_run_subcommand():
                 read_y = False
         check("run --session-id + explicit -f overrides input (reads -f), still derives -o",
               proc.returncode == 0 and read_y,
-              "exit0 + derived codex.json from -f body",
+              "exit0 + derived sol.json from -f body",
               f"{proc.returncode}: exists={derived.exists()} out={proc.stdout!r}")
 
     # Case 4: path-traversal seat name is rejected by the EXISTING unknown-seat
@@ -3834,14 +3843,14 @@ def test_run_subcommand():
 
     # Case 5: literal placeholder session-id -> exit 2 with the placeholder message
     # (mirrors collect's <>/guard).
-    proc = _run_cli(["run", "codex", "--session-id", "<session-id>", "--json"], timeout=30)
+    proc = _run_cli(["run", "sol", "--session-id", "<session-id>", "--json"], timeout=30)
     check("run --session-id '<session-id>' (placeholder) -> exit 2 + placeholder message",
           proc.returncode == 2 and "unsubstituted placeholder" in proc.stderr,
           "exit2 + 'unsubstituted placeholder'", f"{proc.returncode}: {proc.stderr!r}")
 
     # Case 6: no --session-id AND no -f/prompt -> unchanged 'no prompt' error.
-    proc = _run_cli(["run", "codex"], timeout=30)
-    check("run codex (no --session-id, no source) -> unchanged 'no prompt' error",
+    proc = _run_cli(["run", "sol"], timeout=30)
+    check("run sol (no --session-id, no source) -> unchanged 'no prompt' error",
           proc.returncode != 0 and "no prompt" in proc.stderr,
           "nonzero + 'no prompt'", f"{proc.returncode}: {proc.stderr!r}")
 
@@ -3851,11 +3860,11 @@ def test_run_subcommand():
         cwd = Path(td)
         env = _sid_env(cwd)
         env["CLAUDE_SESSION_ID"] = "S"
-        proc = _run_cli(["run", "codex", "hi"], env=env, cwd=str(cwd), timeout=30)
-        derived = cwd / ".crew" / "reviews" / "S" / "codex.json"
+        proc = _run_cli(["run", "sol", "hi"], env=env, cwd=str(cwd), timeout=30)
+        derived = cwd / ".crew" / "reviews" / "S" / "sol.json"
         check("run with CLAUDE_SESSION_ID env but no --session-id -> no derive (stdout)",
               proc.returncode == 0 and "RAN:hi" in proc.stdout and not derived.exists(),
-              "exit0 + stdout output + codex.json absent",
+              "exit0 + stdout output + sol.json absent",
               f"{proc.returncode}: derived={derived.exists()} out={proc.stdout!r}")
 
     # Case 8: explicit --session-id "" (empty) does NOT derive even with env set —
@@ -3864,17 +3873,17 @@ def test_run_subcommand():
         cwd = Path(td)
         env = _sid_env(cwd)
         env["CLAUDE_SESSION_ID"] = "S"
-        proc = _run_cli(["run", "codex", "hi", "--session-id", "", "--json"],
+        proc = _run_cli(["run", "sol", "hi", "--session-id", "", "--json"],
                         env=env, cwd=str(cwd), timeout=30)
-        derived = cwd / ".crew" / "reviews" / "S" / "codex.json"
+        derived = cwd / ".crew" / "reviews" / "S" / "sol.json"
         on_stdout = False
         try:
-            on_stdout = json.loads(proc.stdout)["name"] == "codex"
+            on_stdout = json.loads(proc.stdout)["name"] == "sol"
         except Exception:
             on_stdout = False
         check("run --session-id '' (empty) does NOT derive (truthy gate) -> stdout",
               proc.returncode == 0 and on_stdout and not derived.exists(),
-              "exit0 + JSON on stdout + codex.json absent",
+              "exit0 + JSON on stdout + sol.json absent",
               f"{proc.returncode}: derived={derived.exists()} out={proc.stdout!r}")
 
     # Case 9: explicit --session-id "   " (whitespace-only) does NOT derive — the
@@ -3884,19 +3893,19 @@ def test_run_subcommand():
         cwd = Path(td)
         env = _sid_env(cwd)
         env["CLAUDE_SESSION_ID"] = "S"
-        proc = _run_cli(["run", "codex", "hi", "--session-id", "   ", "--json"],
+        proc = _run_cli(["run", "sol", "hi", "--session-id", "   ", "--json"],
                         env=env, cwd=str(cwd), timeout=30)
-        per_session = cwd / ".crew" / "reviews" / "S" / "codex.json"
-        flat = cwd / ".crew" / "reviews" / "codex.json"
+        per_session = cwd / ".crew" / "reviews" / "S" / "sol.json"
+        flat = cwd / ".crew" / "reviews" / "sol.json"
         on_stdout = False
         try:
-            on_stdout = json.loads(proc.stdout)["name"] == "codex"
+            on_stdout = json.loads(proc.stdout)["name"] == "sol"
         except Exception:
             on_stdout = False
         check("run --session-id '   ' (whitespace) does NOT derive (non-blank gate) -> stdout",
               proc.returncode == 0 and on_stdout
               and not per_session.exists() and not flat.exists(),
-              "exit0 + JSON on stdout + neither codex.json written",
+              "exit0 + JSON on stdout + neither sol.json written",
               f"{proc.returncode}: per_session={per_session.exists()} "
               f"flat={flat.exists()} out={proc.stdout!r}")
 
@@ -3937,7 +3946,7 @@ def test_council_subcommand():
         make_fake_bin(bins, "codex", codex_echo)
         env = path_with(bins)
         proc = _run_cli(
-            ["council", "Is X better than Y?", "--seats", "codex", "--json"],
+            ["council", "Is X better than Y?", "--seats", "sol", "--json"],
             env=env, timeout=30,
         )
         check("council direct question -> exit 0",
@@ -3949,7 +3958,7 @@ def test_council_subcommand():
                 isinstance(arr, list) and len(arr) == 1
                 and set(arr[0].keys())
                 == {"name", "model", "ok", "output", "error", "elapsed", "channel"}
-                and arr[0]["name"] == "codex" and arr[0]["ok"] is True
+                and arr[0]["name"] == "sol" and arr[0]["ok"] is True
                 and arr[0]["channel"] == "codex"
             )
         except Exception:
@@ -3983,7 +3992,7 @@ def test_council_subcommand():
         qf = d / "question.txt"
         qf.write_text("Should we adopt approach Z?")
         proc = _run_cli(
-            ["council", "-f", str(qf), "--seats", "codex", "--json"],
+            ["council", "-f", str(qf), "--seats", "sol", "--json"],
             env=env, timeout=30,
         )
         ok = False
@@ -4010,14 +4019,14 @@ def test_council_subcommand():
         # agy print_timeout via config; _run_cli has no cwd, so resolve the loader
         # via CLAUDE_PROJECT_DIR (env retired — no 8m hang on the agy fake).
         (Path(td) / ".crew").mkdir(parents=True, exist_ok=True)
-        (Path(td) / ".crew" / "config.toml").write_text('[seats.agy]\nprint_timeout = "1s"\n')
+        (Path(td) / ".crew" / "config.toml").write_text('[seats.gemini]\nprint_timeout = "1s"\n')
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
         # Pin the two fake subprocess seats EXPLICITLY via --seats so this exercises
         # the council fan-out deterministically, independent of the default panel
         # (CREW_MA_SEATS is retired — the flag is now the only override).
         proc = _run_cli(
-            ["council", "Pick one.", "--seats", "codex,agy", "--json", "--timeout", "5"],
+            ["council", "Pick one.", "--seats", "sol,gemini", "--json", "--timeout", "5"],
             env=env, timeout=60,
         )
         names = []
@@ -4026,8 +4035,8 @@ def test_council_subcommand():
             names = sorted(r["name"] for r in arr)
         except Exception:
             names = []
-        check("council pinned seats fan out (codex,agy)",
-              names == ["agy", "codex"], "['agy', 'codex']", str(names))
+        check("council pinned seats fan out (sol,gemini)",
+              names == ["gemini", "sol"], "['gemini', 'sol']", str(names))
 
     # one seat fails, the other still returns (graceful degradation).
     with tempfile.TemporaryDirectory() as td:
@@ -4041,11 +4050,11 @@ def test_council_subcommand():
         """)
         # agy print_timeout via config (CLAUDE_PROJECT_DIR; env retired).
         (Path(td) / ".crew").mkdir(parents=True, exist_ok=True)
-        (Path(td) / ".crew" / "config.toml").write_text('[seats.agy]\nprint_timeout = "1s"\n')
+        (Path(td) / ".crew" / "config.toml").write_text('[seats.gemini]\nprint_timeout = "1s"\n')
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
         proc = _run_cli(
-            ["council", "Q?", "--seats", "codex,agy", "--json", "--timeout", "5"],
+            ["council", "Q?", "--seats", "sol,gemini", "--json", "--timeout", "5"],
             env=env, timeout=60,
         )
         by_name = {}
@@ -4054,11 +4063,11 @@ def test_council_subcommand():
         except Exception:
             by_name = {}
         check("council one-seat-fails: codex still returns ok=True",
-              by_name.get("codex", {}).get("ok") is True,
-              "codex ok=True", str(by_name.get("codex")))
+              by_name.get("sol", {}).get("ok") is True,
+              "codex ok=True", str(by_name.get("sol")))
         check("council one-seat-fails: agy ok=False, didn't sink the council",
-              by_name.get("agy", {}).get("ok") is False,
-              "agy ok=False", str(by_name.get("agy")))
+              by_name.get("gemini", {}).get("ok") is False,
+              "agy ok=False", str(by_name.get("gemini")))
         check("council partial panel -> exit 0 (not all-failed)",
               proc.returncode == 0, "0", f"{proc.returncode}: {proc.stderr[:200]}")
 
@@ -4078,11 +4087,11 @@ def test_council_subcommand():
         """)
         # agy print_timeout via config (CLAUDE_PROJECT_DIR; env retired).
         (Path(td) / ".crew").mkdir(parents=True, exist_ok=True)
-        (Path(td) / ".crew" / "config.toml").write_text('[seats.agy]\nprint_timeout = "1s"\n')
+        (Path(td) / ".crew" / "config.toml").write_text('[seats.gemini]\nprint_timeout = "1s"\n')
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
         proc = _run_cli(
-            ["council", "Q?", "--seats", "codex,agy", "--json", "--timeout", "5"],
+            ["council", "Q?", "--seats", "sol,gemini", "--json", "--timeout", "5"],
             env=env, timeout=60,
         )
         check("council all-fail: no traceback",
@@ -4117,7 +4126,7 @@ def test_council_subcommand():
         env = path_with(bins)
         outf = d / "results.json"
         proc = _run_cli(
-            ["council", "Q?", "--seats", "codex", "--json", "--out", str(outf)],
+            ["council", "Q?", "--seats", "sol", "--json", "--out", str(outf)],
             env=env, timeout=30,
         )
         check("council --out: exit 0",
@@ -4128,7 +4137,7 @@ def test_council_subcommand():
         try:
             arr = json.loads(outf.read_text())
             wrote_ok = (isinstance(arr, list) and len(arr) == 1
-                        and arr[0]["name"] == "codex" and arr[0]["ok"] is True)
+                        and arr[0]["name"] == "sol" and arr[0]["ok"] is True)
         except Exception:
             wrote_ok = False
         check("council --out: six-field JSON array written to the file",
@@ -4150,7 +4159,7 @@ def test_debate_subcommand():
     log_section("debate subcommand (SCAFFOLD-ONLY — never runs subprocess seats internally)")
 
     # codex stub is present on PATH but must NEVER be invoked: debate is
-    # scaffold-only, so even `--seats codex` runs no seat. If cmd_debate ever
+    # scaffold-only, so even `--seats sol` runs no seat. If cmd_debate ever
     # regressed to internal fan-out this stub would write a non-empty
     # subprocess.json and the [] assertions below would fail.
     codex_echo = """
@@ -4166,7 +4175,7 @@ def test_debate_subcommand():
     sys.exit(0)
     """
 
-    # positional question + --slug + `--seats codex`: SCAFFOLD-ONLY. The dir +
+    # positional question + --slug + `--seats sol`: SCAFFOLD-ONLY. The dir +
     # question.md are scaffolded, subprocess.json is ALWAYS [], the printed
     # summary has `seats == []`, a stderr advisory is emitted, and exit is 0 —
     # NO codex seat is run (the split-brain internal `_fan_out` is gone).
@@ -4178,11 +4187,11 @@ def test_debate_subcommand():
         env = path_with(bins)
         base = d / "debates"
         proc = _run_cli(
-            ["debate", "Is X better than Y?", "--seats", "codex",
+            ["debate", "Is X better than Y?", "--seats", "sol",
              "--slug", "x-vs-y", "--base-dir", str(base)],
             env=env, timeout=30,
         )
-        check("debate --seats codex: exit 0 (scaffold-only, no seat run)",
+        check("debate --seats sol: exit 0 (scaffold-only, no seat run)",
               proc.returncode == 0, "0", f"{proc.returncode}: {proc.stderr[:200]}")
         info = {}
         try:
@@ -4199,7 +4208,7 @@ def test_debate_subcommand():
               bool(ddir) and (ddir / "question.md").exists()
               and "Is X better than Y?" in (ddir / "question.md").read_text(),
               "question.md holds the question", "?")
-        check("debate --seats codex: summary seats == [] (no seat executed)",
+        check("debate --seats sol: summary seats == [] (no seat executed)",
               info.get("seats") == [], "[]", repr(info.get("seats")))
         is_empty = False
         if ddir and (ddir / "subprocess.json").exists():
@@ -4207,13 +4216,13 @@ def test_debate_subcommand():
                 is_empty = json.loads((ddir / "subprocess.json").read_text()) == []
             except Exception:
                 is_empty = False
-        check("debate --seats codex: subprocess.json is [] (codex NEVER run)",
+        check("debate --seats sol: subprocess.json is [] (codex NEVER run)",
               is_empty, "[]", "?")
-        check("debate --seats codex: stderr advisory printed (no internal fan-out)",
+        check("debate --seats sol: stderr advisory printed (no internal fan-out)",
               "no longer runs subprocess seats internally" in proc.stderr,
               "advisory on stderr", repr(proc.stderr[:200]))
 
-    # -f + `--seats codex`: same scaffold-only contract via the question-file path
+    # -f + `--seats sol`: same scaffold-only contract via the question-file path
     # (auto-slug when --slug omitted). subprocess.json [] + advisory + no seat run.
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
@@ -4225,7 +4234,7 @@ def test_debate_subcommand():
         qf = d / "q.txt"
         qf.write_text("Should we adopt approach Zeta now?")
         proc = _run_cli(
-            ["debate", "-f", str(qf), "--seats", "codex", "--base-dir", str(base)],
+            ["debate", "-f", str(qf), "--seats", "sol", "--base-dir", str(base)],
             env=env, timeout=30,
         )
         ddir = None
@@ -4233,7 +4242,7 @@ def test_debate_subcommand():
             ddir = Path(json.loads(proc.stdout)["dir"])
         except Exception:
             ddir = None
-        check("debate -f --seats codex: reads question file and scaffolds the dir",
+        check("debate -f --seats sol: reads question file and scaffolds the dir",
               proc.returncode == 0 and bool(ddir) and ddir.exists()
               and (ddir / "question.md").exists(),
               "exit0 + dir + question.md", f"{proc.returncode}: {proc.stdout[:160]}")
@@ -4246,9 +4255,9 @@ def test_debate_subcommand():
                 ff_empty = json.loads((ddir / "subprocess.json").read_text()) == []
             except Exception:
                 ff_empty = False
-        check("debate -f --seats codex: subprocess.json is [] (codex NEVER run)",
+        check("debate -f --seats sol: subprocess.json is [] (codex NEVER run)",
               ff_empty, "[]", "?")
-        check("debate -f --seats codex: stderr advisory printed",
+        check("debate -f --seats sol: stderr advisory printed",
               "no longer runs subprocess seats internally" in proc.stderr,
               "advisory on stderr", repr(proc.stderr[:200]))
 
@@ -4264,7 +4273,7 @@ def test_debate_subcommand():
         staging.write_text("Traversal attempt?")
         proc = _run_cli(
             ["debate", "-f", str(staging), "--slug", "../../pwned",
-             "--seats", "codex", "--base-dir", str(base), "--consume"],
+             "--seats", "sol", "--base-dir", str(base), "--consume"],
             env=env, timeout=30,
         )
         ddir = None
@@ -4294,7 +4303,7 @@ def test_debate_subcommand():
         dirs = []
         for _ in range(2):
             proc = _run_cli(
-                ["debate", "Same question?", "--slug", "dup", "--seats", "codex",
+                ["debate", "Same question?", "--slug", "dup", "--seats", "sol",
                  "--base-dir", str(base)],
                 env=env, timeout=30,
             )
@@ -4388,7 +4397,7 @@ def test_debate_subcommand():
           "exit 2 + '--base-dir' in stderr",
           f"{proc.returncode}: {proc.stderr[:160]}")
 
-    # GUARD: cmd_debate must NEVER reach _fan_out, even with `--seats codex`.
+    # GUARD: cmd_debate must NEVER reach _fan_out, even with `--seats sol`.
     # We monkeypatch cli._fan_out to RAISE and call cmd_debate IN-PROCESS — if it
     # still calls _fan_out the exception would surface (nonzero / traceback);
     # instead it must scaffold-only and exit 0 with empty results. This in-process
@@ -4411,7 +4420,7 @@ def test_debate_subcommand():
         try:
             ns = _argparse.Namespace(
                 question="Guarded question?", file=None, slug="guard",
-                base_dir=str(base), seats="codex", timeout=None, consume=False,
+                base_dir=str(base), seats="sol", timeout=None, consume=False,
             )
             buf = _io.StringIO()
             try:
@@ -4426,7 +4435,7 @@ def test_debate_subcommand():
                 summary = json.loads(buf.getvalue())
             except Exception:
                 summary = {}
-            check("debate guard: cmd_debate NEVER calls _fan_out (--seats codex)",
+            check("debate guard: cmd_debate NEVER calls _fan_out (--seats sol)",
                   not raised, "no _fan_out call", "AssertionError raised" if raised else "ok")
             check("debate guard: cmd_debate exits 0 with empty results (scaffold-only)",
                   rc == 0 and summary.get("seats") == [],
@@ -4586,7 +4595,7 @@ def test_render_subcommand():
         d = rounds.ensure_run_dir("run-xyz", base_dir=td)
         rounds.write_round(d, 1, "codex: use redis\nagy: in-memory")
         proc = _run_cli(
-            ["render", "--mode", "discuss", "-q", "Redis?", "--seat-role", "codex",
+            ["render", "--mode", "discuss", "-q", "Redis?", "--seat-role", "sol",
              "--run-id", "run-xyz", "--round", "2", "--base-dir", td],
             timeout=30,
         )
@@ -4650,27 +4659,27 @@ def test_cursor():
     check("all cursor-* seats are registered",
           all(s in known_seat_names() for s in CURSOR_SEATS),
           "all present", str(known_seat_names()))
-    check("engine resolves a cursor seat (--seats cursor-glm,codex)",
-          cli._resolve_seats("cursor-glm,codex") == ["cursor-glm", "codex"],
-          "['cursor-glm', 'codex']", str(cli._resolve_seats("cursor-glm,codex")))
+    check("engine resolves a cursor seat (--seats cursor-glm,sol)",
+          cli._resolve_seats("cursor-glm,sol") == ["cursor-glm", "sol"],
+          "['cursor-glm', 'sol']", str(cli._resolve_seats("cursor-glm,sol")))
     # The 'cursor' GROUP token expands to every registered cursor-* seat
     # (registry-derived — grows with CURSOR_SEATS) and de-dupes.
     expanded = cli._resolve_seats("cursor")
     check("--seats cursor expands to all cursor-* seats",
           set(expanded) == set(CURSOR_SEATS) and len(expanded) == len(CURSOR_SEATS),
           "all cursor-* seats", str(expanded))
-    check("--seats cursor,codex adds codex; codex,cursor,cursor-gpt de-dupes",
-          "codex" in cli._resolve_seats("cursor,codex")
-          and cli._resolve_seats("codex,cursor,cursor-gpt").count("cursor-gpt") == 1,
-          "codex present + no dup", str(cli._resolve_seats("codex,cursor,cursor-gpt")))
+    check("--seats cursor,sol adds sol; sol,cursor,cursor-gpt de-dupes",
+          "sol" in cli._resolve_seats("cursor,sol")
+          and cli._resolve_seats("sol,cursor,cursor-gpt").count("cursor-gpt") == 1,
+          "sol present + no dup", str(cli._resolve_seats("sol,cursor,cursor-gpt")))
     # `cli.py seats` prints the resolved (group-expanded) subprocess list, one per
     # line — the helper an orchestrator uses to fan out PER-SEAT.
-    proc = _run_cli(["seats", "--seats", "codex,cursor"], timeout=30)
+    proc = _run_cli(["seats", "--seats", "sol,cursor"], timeout=30)
     lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
     check("cli.py seats expands the cursor group to concrete seats (one per line)",
-          proc.returncode == 0 and "codex" in lines
+          proc.returncode == 0 and "sol" in lines
           and all(s in lines for s in CURSOR_SEATS),
-          "codex + all cursor-* one per line", str(lines))
+          "sol + all cursor-* one per line", str(lines))
 
     # A single fake `agent` that answers --version with a bare date-stamp (NO
     # "cursor" string) AND, on the run invocation, captures argv + emits ANSI.
@@ -5103,7 +5112,7 @@ def test_from_dict_and_escaping():
     log_section("ProviderResult.from_dict (render-safety contract) + JSON escaping fix")
 
     # 1. round-trip: from_dict(to_dict(r)) == r for an ok and a failed result.
-    rok = ProviderResult(name="codex", model="gpt-5", ok=True,
+    rok = ProviderResult(name="sol", model="gpt-5", ok=True,
                          output="hello", error=None, elapsed=1.5)
     rfail = ProviderResult(name="cursor-glm", model=None, ok=False,
                           output="", error="boom", elapsed=0.0)
@@ -5208,9 +5217,9 @@ def test_from_dict_and_escaping():
         sys.exit(0)
         """)
         env = path_with(bins)
-        outf = d / "codex.json"
+        outf = d / "sol.json"
         proc = _run_cli(
-            ["run", "codex", "X", "--json", "-o", str(outf)], env=env, timeout=30)
+            ["run", "sol", "X", "--json", "-o", str(outf)], env=env, timeout=30)
         text = outf.read_text(encoding="utf-8") if outf.exists() else ""
         check("cmd_run --json -o writes literal non-ASCII char (no \\u escape)",
               proc.returncode == 0
@@ -5220,7 +5229,7 @@ def test_from_dict_and_escaping():
 
     # mirror via render.render_json over a non-ASCII result.
     rj = render.render_json([ProviderResult(
-        name="codex", model=None, ok=True,
+        name="sol", model=None, ok=True,
         output="x — y …", error=None, elapsed=0.0)])
     check("render_json emits literal non-ASCII char (no \\u escape)",
           "—" in rj and "…" in rj and "\\u" not in rj,
@@ -5435,15 +5444,15 @@ def test_config():
     VALID = textwrap.dedent("""
         default_panel = "lite"
 
-        [seats.codex]
+        [seats.sol]
         model = "gpt-5.5"
         reasoning_effort = "high"
 
-        [seats.codex-luna]
+        [seats.luna]
         model = "luna-config"
         reasoning_effort = "low"
 
-        [seats.agy]
+        [seats.gemini]
         model = "Gemini Config Model"
         print_timeout = "3m"
 
@@ -5459,39 +5468,39 @@ def test_config():
     with project(VALID):
         check("config valid: default_panel() -> 'lite'",
               config.default_panel() == "lite", "lite", str(config.default_panel()))
-        check("config valid: seat_spec('codex').model -> 'gpt-5.5'",
-              seats.seat_spec("codex").model == "gpt-5.5",
-              "gpt-5.5", str(seats.seat_spec("codex").model))
-        check("config valid: seat_spec('agy').model -> 'Gemini Config Model'",
-              seats.seat_spec("agy").model == "Gemini Config Model",
-              "Gemini Config Model", str(seats.seat_spec("agy").model))
+        check("config valid: seat_spec('sol').model -> 'gpt-5.5'",
+              seats.seat_spec("sol").model == "gpt-5.5",
+              "gpt-5.5", str(seats.seat_spec("sol").model))
+        check("config valid: seat_spec('gemini').model -> 'Gemini Config Model'",
+              seats.seat_spec("gemini").model == "Gemini Config Model",
+              "Gemini Config Model", str(seats.seat_spec("gemini").model))
         check("config valid: seat_spec('cursor-glm').model -> 'glm-config-max'",
               seats.seat_spec("cursor-glm").model == "glm-config-max",
               "glm-config-max", str(seats.seat_spec("cursor-glm").model))
-        check("config valid: seat_spec('codex').reasoning_effort -> 'high'",
-              seats.seat_spec("codex").reasoning_effort == "high",
-              "high", str(seats.seat_spec("codex").reasoning_effort))
+        check("config valid: seat_spec('sol').reasoning_effort -> 'high'",
+              seats.seat_spec("sol").reasoning_effort == "high",
+              "high", str(seats.seat_spec("sol").reasoning_effort))
         # Per-seat lookup: each codex seat reads ITS OWN table; the luna value
         # does not bleed into the bare codex seat (and vice versa).
-        check("config valid: seat_spec('codex-luna').reasoning_effort -> 'low'",
-              seats.seat_spec("codex-luna").reasoning_effort == "low",
-              "low", str(seats.seat_spec("codex-luna").reasoning_effort))
-        check("config valid: seat_spec('codex-luna').model -> 'luna-config'",
-              seats.seat_spec("codex-luna").model == "luna-config",
-              "luna-config", str(seats.seat_spec("codex-luna").model))
-        check("config valid: seat_spec('agy').print_timeout -> '3m'",
-              seats.seat_spec("agy").print_timeout == "3m",
-              "3m", str(seats.seat_spec("agy").print_timeout))
+        check("config valid: seat_spec('luna').reasoning_effort -> 'low'",
+              seats.seat_spec("luna").reasoning_effort == "low",
+              "low", str(seats.seat_spec("luna").reasoning_effort))
+        check("config valid: seat_spec('luna').model -> 'luna-config'",
+              seats.seat_spec("luna").model == "luna-config",
+              "luna-config", str(seats.seat_spec("luna").model))
+        check("config valid: seat_spec('gemini').print_timeout -> '3m'",
+              seats.seat_spec("gemini").print_timeout == "3m",
+              "3m", str(seats.seat_spec("gemini").print_timeout))
         check("config valid: default_timeout() -> 777",
               config.default_timeout() == 777, "777", str(config.default_timeout()))
         # A seat the config does not tune keeps its shipped pin and no per-provider
         # tune (cursor-gpt is opt-in, untouched here).
         check("config valid: an untuned seat keeps its shipped model, no tune",
               seats.seat_spec("cursor-gpt").model == "gpt-5.5-extra-high"
-              and seats.seat_spec("codex-terra").reasoning_effort is None,
+              and seats.seat_spec("terra").reasoning_effort is None,
               "shipped pin, tune None",
               f"{seats.seat_spec('cursor-gpt').model} / "
-              f"{seats.seat_spec('codex-terra').reasoning_effort}")
+              f"{seats.seat_spec('terra').reasoning_effort}")
 
     # 2. Missing file -> default_panel/default_timeout None (no crash, no warn); an
     #    untuned seat carries no per-provider tune.
@@ -5499,8 +5508,8 @@ def test_config():
         buf = io.StringIO()
         with redirect_stderr(buf):
             vals = (config.default_panel(), config.default_timeout(),
-                    seats.seat_spec("codex").reasoning_effort,
-                    seats.seat_spec("agy").print_timeout)
+                    seats.seat_spec("sol").reasoning_effort,
+                    seats.seat_spec("gemini").print_timeout)
         check("config missing file: getters/tunes None, no stderr noise",
               all(v is None for v in vals) and buf.getvalue() == "",
               "all None + silent", f"vals={vals} stderr={buf.getvalue()!r}")
@@ -5527,11 +5536,11 @@ def test_config():
     BAD = textwrap.dedent("""
         default_panel = "huge"
 
-        [seats.codex]
+        [seats.sol]
         reasoning_effort = 123
         model = "kept-codex-model"
 
-        [seats.agy]
+        [seats.gemini]
         print_timeout = ""
 
         [tuning]
@@ -5541,14 +5550,14 @@ def test_config():
         buf = io.StringIO()
         with redirect_stderr(buf):
             dp = config.default_panel()
-            re_ = seats.seat_spec("codex").reasoning_effort
-            pt = seats.seat_spec("agy").print_timeout
+            re_ = seats.seat_spec("sol").reasoning_effort
+            pt = seats.seat_spec("gemini").print_timeout
             tmo = config.default_timeout()
-            kept = seats.seat_spec("codex").model
+            kept = seats.seat_spec("sol").model
         check("config bad fields: each invalid field dropped (tune/getter -> None)",
               dp is None and re_ is None and pt is None and tmo is None,
               "all None", f"dp={dp} re={re_} pt={pt} tmo={tmo}")
-        check("config bad fields: a VALID sibling (seats.codex.model) still returns",
+        check("config bad fields: a VALID sibling (seats.sol.model) still returns",
               kept == "kept-codex-model", "kept-codex-model", str(kept))
         check("config bad fields: warnings go to stderr",
               "default_panel" in buf.getvalue() and "timeout" in buf.getvalue(),
@@ -5599,7 +5608,7 @@ def test_config():
     # ---- Precedence: per-repo BEATS global BEATS built-in (env retired) ----------
     from multiagent.cli import _resolve_timeout  # noqa: E402
 
-    def _codex_model(seat="codex"):
+    def _codex_model(seat="sol"):
         # The catalog now owns per-seat model resolution (config over the shipped
         # pin); this shim keeps the precedence assertions reading the same value
         # the deleted config.seat_model getter used to return.
@@ -5616,35 +5625,35 @@ def test_config():
         check("precedence: global [tuning].timeout (222) wins over builtin when no per-repo",
               _resolve_timeout(None) == 222, "222", str(_resolve_timeout(None)))
 
-    # 7c. per-repo [seats.codex].model beats global; global-only applies.
-    with crew_config(project="[seats.codex]\nmodel = \"codex-repo\"\n",
-                     glob="[seats.codex]\nmodel = \"codex-global\"\n"):
-        check("precedence: per-repo [seats.codex].model BEATS global",
+    # 7c. per-repo [seats.sol].model beats global; global-only applies.
+    with crew_config(project="[seats.sol]\nmodel = \"codex-repo\"\n",
+                     glob="[seats.sol]\nmodel = \"codex-global\"\n"):
+        check("precedence: per-repo [seats.sol].model BEATS global",
               _codex_model() == "codex-repo", "codex-repo", str(_codex_model()))
-    with crew_config(glob="[seats.codex]\nmodel = \"codex-global\"\n"):
-        check("precedence: global-only [seats.codex].model applies (no per-repo)",
+    with crew_config(glob="[seats.sol]\nmodel = \"codex-global\"\n"):
+        check("precedence: global-only [seats.sol].model applies (no per-repo)",
               _codex_model() == "codex-global", "codex-global", str(_codex_model()))
 
     # 7c2. No config in either layer -> _codex_model falls back to the seat's
     #      built-in CODEX_SEATS pin (per codex seat, not None).
     with crew_config():
-        check("no config: _codex_model() -> codex's built-in pin gpt-5.6-sol",
-              _codex_model() == "gpt-5.6-sol", "gpt-5.6-sol", str(_codex_model()))
-        check("no config: _codex_model('codex-luna') -> its pin gpt-5.6-luna",
-              _codex_model("codex-luna") == "gpt-5.6-luna",
-              "gpt-5.6-luna", str(_codex_model("codex-luna")))
-    # A [seats.codex-luna].model override beats the pin AND stays seat-scoped
-    # (the bare codex seat keeps its own pin).
-    with crew_config(project="[seats.codex-luna]\nmodel = \"luna-repo\"\n"):
-        check("[seats.codex-luna].model BEATS the built-in pin",
-              _codex_model("codex-luna") == "luna-repo",
-              "luna-repo", str(_codex_model("codex-luna")))
-        check("codex-luna config does NOT leak into the bare codex seat",
-              _codex_model() == "gpt-5.6-sol", "gpt-5.6-sol", str(_codex_model()))
+        check("no config: _codex_model() -> codex's built-in pin gpt-6-sol",
+              _codex_model() == "gpt-6-sol", "gpt-6-sol", str(_codex_model()))
+        check("no config: _codex_model('luna') -> its pin gpt-6-luna",
+              _codex_model("luna") == "gpt-6-luna",
+              "gpt-6-luna", str(_codex_model("luna")))
+    # A [seats.luna].model override beats the pin AND stays seat-scoped
+    # (the sol seat keeps its own pin).
+    with crew_config(project="[seats.luna]\nmodel = \"luna-repo\"\n"):
+        check("[seats.luna].model BEATS the built-in pin",
+              _codex_model("luna") == "luna-repo",
+              "luna-repo", str(_codex_model("luna")))
+        check("luna config does NOT leak into the sol seat",
+              _codex_model() == "gpt-6-sol", "gpt-6-sol", str(_codex_model()))
 
     # ---- Per-seat argv/resolution assertions (NO metered seat calls) ------------
     # 8. codex reasoning_effort from config flows into the -c argv; absent -> xhigh.
-    with project("[seats.codex]\nreasoning_effort = \"medium\"\n"):
+    with project("[seats.sol]\nreasoning_effort = \"medium\"\n"):
         with tempfile.TemporaryDirectory() as bd:
             d = Path(bd)
             cap = d / "capture.json"
@@ -5663,7 +5672,7 @@ def test_config():
             old_path = os.environ["PATH"]
             os.environ["PATH"] = str(d) + os.pathsep + old_path
             try:
-                get_provider("codex").run("PROMPT", timeout=15)
+                get_provider("sol").run("PROMPT", timeout=15)
             finally:
                 os.environ["PATH"] = old_path
             argv = json.loads(cap.read_text())
@@ -5697,9 +5706,9 @@ def test_config():
                   "model_reasoning_effort=xhigh" in argv, "xhigh in argv", str(argv))
 
     # 8c. Registry codex seats: the pinned --model lands in argv when no explicit
-    #     model is given, and [seats.codex-luna].reasoning_effort reaches ONLY the
-    #     luna seat (the bare codex seat keeps the xhigh default).
-    with project("[seats.codex-luna]\nreasoning_effort = \"low\"\n"):
+    #     model is given, and [seats.luna].reasoning_effort reaches ONLY the
+    #     luna seat (the sol seat keeps the xhigh default).
+    with project("[seats.luna]\nreasoning_effort = \"low\"\n"):
         with tempfile.TemporaryDirectory() as bd:
             d = Path(bd)
             cap = d / "capture.json"
@@ -5718,21 +5727,21 @@ def test_config():
             old_path = os.environ["PATH"]
             os.environ["PATH"] = str(d) + os.pathsep + old_path
             try:
-                get_provider("codex-luna").run("PROMPT", timeout=15)
+                get_provider("luna").run("PROMPT", timeout=15)
                 argv_luna = json.loads(cap.read_text())
-                get_provider("codex").run("PROMPT", timeout=15)
+                get_provider("sol").run("PROMPT", timeout=15)
                 argv_codex = json.loads(cap.read_text())
             finally:
                 os.environ["PATH"] = old_path
-            check("per-seat: codex-luna argv carries its pinned --model gpt-5.6-luna",
-                  "--model" in argv_luna and "gpt-5.6-luna" in argv_luna,
-                  "--model gpt-5.6-luna", str(argv_luna))
-            check("per-seat: [seats.codex-luna].reasoning_effort -> luna argv effort=low",
+            check("per-seat: luna argv carries its pinned --model gpt-6-luna",
+                  "--model" in argv_luna and "gpt-6-luna" in argv_luna,
+                  "--model gpt-6-luna", str(argv_luna))
+            check("per-seat: [seats.luna].reasoning_effort -> luna argv effort=low",
                   "model_reasoning_effort=low" in argv_luna, "low in argv", str(argv_luna))
-            check("per-seat: bare codex argv carries its pinned --model gpt-5.6-sol",
-                  "--model" in argv_codex and "gpt-5.6-sol" in argv_codex,
-                  "--model gpt-5.6-sol", str(argv_codex))
-            check("per-seat: luna effort does NOT leak into codex (stays xhigh)",
+            check("per-seat: sol argv carries its pinned --model gpt-6-sol",
+                  "--model" in argv_codex and "gpt-6-sol" in argv_codex,
+                  "--model gpt-6-sol", str(argv_codex))
+            check("per-seat: luna effort does NOT leak into sol (stays xhigh)",
                   "model_reasoning_effort=xhigh" in argv_codex,
                   "xhigh in argv", str(argv_codex))
             check("per-seat: codex hermetic flags identical across codex seats",
@@ -5776,7 +5785,7 @@ def test_config():
             os.environ.pop("CURSOR_CAPTURE", None)
 
     # 10. agy model + print_timeout from config reach the argv; per-repo BEATS global.
-    with project("[seats.agy]\nmodel = \"Agy Config Model\"\nprint_timeout = \"4m\"\n"):
+    with project("[seats.gemini]\nmodel = \"Agy Config Model\"\nprint_timeout = \"4m\"\n"):
         res, cap = _run_agy_with_fake("""
         import sys, json
         json.dump(sys.argv[1:], open(CAPTURE, "w"))
@@ -5786,8 +5795,8 @@ def test_config():
         check("per-seat: config agy model + print_timeout reach argv",
               cap is not None and "Agy Config Model" in cap and "4m" in cap,
               "model + 4m in argv", str(cap))
-    with crew_config(project="[seats.agy]\nmodel = \"Agy Repo\"\nprint_timeout = \"4m\"\n",
-                     glob="[seats.agy]\nmodel = \"Agy Global\"\nprint_timeout = \"9m\"\n"):
+    with crew_config(project="[seats.gemini]\nmodel = \"Agy Repo\"\nprint_timeout = \"4m\"\n",
+                     glob="[seats.gemini]\nmodel = \"Agy Global\"\nprint_timeout = \"9m\"\n"):
         res2, cap2 = _run_agy_with_fake("""
         import sys, json
         json.dump(sys.argv[1:], open(CAPTURE, "w"))
@@ -5838,7 +5847,7 @@ def test_config():
         obj = json.loads(proc.stdout)
         check("review-prep explicit --panel full OVERRIDES config default_panel=lite",
               proc.returncode == 0
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus", "sonnet"],
               "full overrides config", str(obj))
 
@@ -5861,7 +5870,7 @@ def test_config():
         obj = json.loads(proc.stdout) if proc.returncode == 0 else None
         check("review-prep invalid config default_panel -> built-in 'full' (no KeyError)",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus", "sonnet"],
               "full fallback on invalid", f"rc={proc.returncode} obj={obj}")
 
@@ -5876,29 +5885,29 @@ def test_global_roster_availability():
     with global_home('default_panel = "lite"\n'):
         check("global-only default_panel applies when no per-repo file",
               config.default_panel() == "lite", "lite", str(config.default_panel()))
-    with global_home('[seats.agy]\nmodel = "Global Agy"\n'):
-        check("global-only [seats.agy].model applies (via the catalog)",
-              seats.seat_spec("agy").model == "Global Agy",
-              "Global Agy", str(seats.seat_spec("agy").model))
+    with global_home('[seats.gemini]\nmodel = "Global Agy"\n'):
+        check("global-only [seats.gemini].model applies (via the catalog)",
+              seats.seat_spec("gemini").model == "Global Agy",
+              "Global Agy", str(seats.seat_spec("gemini").model))
 
     # --- panels() roster ------------------------------------------------------
     # Override a built-in preset AND define a custom one.
-    with project_config('[panels]\nfull = ["codex", "opus"]\nquick = ["codex"]\n'):
+    with project_config('[panels]\nfull = ["sol", "opus"]\nquick = ["sol"]\n'):
         p = config.panels()
         check("panels(): override builtin full + custom quick",
-              p == {"full": ["codex", "opus"], "quick": ["codex"]},
-              "{'full': ['codex','opus'], 'quick': ['codex']}", str(p))
+              p == {"full": ["sol", "opus"], "quick": ["sol"]},
+              "{'full': ['sol','opus'], 'quick': ['sol']}", str(p))
         # default_panel="quick" is now ACCEPTED (validates vs PANEL_PRESETS ∪ panels()).
-    with project_config('default_panel = "quick"\n[panels]\nquick = ["codex"]\n'):
+    with project_config('default_panel = "quick"\n[panels]\nquick = ["sol"]\n'):
         check("default_panel='quick' accepted (matches [panels] override, also a builtin name)",
               config.default_panel() == "quick", "quick", str(config.default_panel()))
     # Unknown seat in a roster list is dropped (warn once); the entry survives.
-    with project_config('[panels]\nmix = ["codex", "nope"]\n'):
+    with project_config('[panels]\nmix = ["sol", "nope"]\n'):
         buf = io.StringIO()
         with redirect_stderr(buf):
             p = config.panels()
         check("panels(): unknown roster seat dropped (entry kept)",
-              p == {"mix": ["codex"]}, "{'mix': ['codex']}", str(p))
+              p == {"mix": ["sol"]}, "{'mix': ['sol']}", str(p))
         check("panels(): unknown roster seat warns to stderr",
               "nope" in buf.getvalue(), "warn mentions 'nope'", repr(buf.getvalue()[:160]))
     # An entry whose EVERY element drops is omitted; all-dropped -> None.
@@ -5920,12 +5929,12 @@ def test_global_roster_availability():
     with project_config("", write_file=False):
         check("panels(): absent -> None", config.panels() is None, "None", str(config.panels()))
     # per-repo [panels] entry overrides global PER NAME; global-only names remain.
-    with crew_config(project='[panels]\nfull = ["codex"]\n',
+    with crew_config(project='[panels]\nfull = ["sol"]\n',
                      glob='[panels]\nfull = ["opus"]\nextra = ["sonnet"]\n'):
         p = config.panels()
         check("panels(): per-repo overrides global per name; global-only name remains",
-              p == {"full": ["codex"], "extra": ["sonnet"]},
-              "{'full': ['codex'], 'extra': ['sonnet']}", str(p))
+              p == {"full": ["sol"], "extra": ["sonnet"]},
+              "{'full': ['sol'], 'extra': ['sonnet']}", str(p))
 
     # --- seat availability (catalog `available` flag) -------------------------
     def avail(seat):
@@ -5975,25 +5984,25 @@ def test_panel_availability_consistency():
     #    `crew seats` (no --seats) AND review-prep.
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
-        _write_cfg(proj, '[panels]\nfull = ["codex", "opus"]\n')
+        _write_cfg(proj, '[panels]\nfull = ["sol", "opus"]\n')
         _write_plan(proj)
         env = _clean_env(td)
         seats_p = _run_dispatcher(["seats"], cwd=td, env=env, timeout=30)
         lines = [ln for ln in seats_p.stdout.splitlines() if ln.strip()]
         check("ad-hoc `crew seats` honors [panels].full override (codex only; opus is a Task seat)",
-              seats_p.returncode == 0 and lines == ["codex"], "['codex']", str(lines))
+              seats_p.returncode == 0 and lines == ["sol"], "['sol']", str(lines))
         rp = _run_dispatcher(["review-prep", "plan.md", "--session-id", "po"],
                              cwd=td, env=env, timeout=30)
         obj = json.loads(rp.stdout)
         check("review-prep honors [panels].full override (subprocess [codex], task [opus])",
-              obj["subprocess_seats"] == ["codex"] and obj["task_seats"] == ["opus"],
+              obj["subprocess_seats"] == ["sol"] and obj["task_seats"] == ["opus"],
               "subprocess [codex], task [opus]", str(obj))
 
     # 2. A custom [panels].quick resolves via --panel quick (choices removed) AND
     #    via default_panel="quick".
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
-        _write_cfg(proj, '[panels]\nquick = ["codex", "opus"]\n')
+        _write_cfg(proj, '[panels]\nquick = ["sol", "opus"]\n')
         _write_plan(proj)
         env = _clean_env(td)
         rp = _run_dispatcher(["review-prep", "plan.md", "--panel", "quick", "--session-id", "pq"],
@@ -6001,37 +6010,37 @@ def test_panel_availability_consistency():
         obj = json.loads(rp.stdout) if rp.returncode == 0 else None
         check("--panel quick resolves a custom [panels] preset (choices removed)",
               rp.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex"] and obj["task_seats"] == ["opus"],
+              and obj["subprocess_seats"] == ["sol"] and obj["task_seats"] == ["opus"],
               "subprocess [codex], task [opus]", f"rc={rp.returncode} obj={obj}")
         # debate path: `crew seats --debate --panel quick` resolves it too.
         ds = _run_dispatcher(["seats", "--debate", "--panel", "quick"],
                              cwd=td, env=env, timeout=30)
         dlines = [ln for ln in ds.stdout.splitlines() if ln.strip()]
         check("`crew seats --debate --panel quick` resolves the custom preset (subprocess + task)",
-              ds.returncode == 0 and dlines == ["codex", "opus"], "['codex','opus']", str(dlines))
+              ds.returncode == 0 and dlines == ["sol", "opus"], "['sol','opus']", str(dlines))
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
-        _write_cfg(proj, 'default_panel = "quick"\n[panels]\nquick = ["codex"]\n')
+        _write_cfg(proj, 'default_panel = "quick"\n[panels]\nquick = ["sol"]\n')
         _write_plan(proj)
         env = _clean_env(td)
         rp = _run_dispatcher(["review-prep", "plan.md", "--session-id", "pdq"],
                              cwd=td, env=env, timeout=30)
         obj = json.loads(rp.stdout)
         check("default_panel='quick' resolves with no flags",
-              obj["subprocess_seats"] == ["codex"] and obj["task_seats"] == [],
+              obj["subprocess_seats"] == ["sol"] and obj["task_seats"] == [],
               "subprocess [codex], task []", str(obj))
 
     # 3. Unknown --panel name falls back to a CONFIGURED [panels].full (not builtin).
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
-        _write_cfg(proj, '[panels]\nfull = ["codex"]\n')
+        _write_cfg(proj, '[panels]\nfull = ["sol"]\n')
         _write_plan(proj)
         env = _clean_env(td)
         rp = _run_dispatcher(["review-prep", "plan.md", "--panel", "bogus", "--session-id", "pb"],
                              cwd=td, env=env, timeout=30)
         obj = json.loads(rp.stdout)
         check("unknown --panel name falls back to the CONFIGURED [panels].full",
-              obj["subprocess_seats"] == ["codex"] and obj["task_seats"] == [],
+              obj["subprocess_seats"] == ["sol"] and obj["task_seats"] == [],
               "configured full [codex]", str(obj))
 
     # 4. Availability: available=false drops the seat from a DEFAULT panel silently
@@ -6044,13 +6053,13 @@ def test_panel_availability_consistency():
         seats_p = _run_dispatcher(["seats"], cwd=td, env=env, timeout=30)
         lines = [ln for ln in seats_p.stdout.splitlines() if ln.strip()]
         check("ad-hoc `crew seats` drops an available=false seat from the default panel",
-              "cursor-auto" not in lines and "codex" in lines and "agy" in lines,
+              "cursor-auto" not in lines and "sol" in lines and "gemini" in lines,
               "no cursor-auto", str(lines))
         rp = _run_dispatcher(["review-prep", "plan.md", "--session-id", "pa1"],
                              cwd=td, env=env, timeout=30)
         obj = json.loads(rp.stdout)
         check("review-prep drops an available=false seat from the default panel",
-              "cursor-auto" not in obj["subprocess_seats"] and "codex" in obj["subprocess_seats"],
+              "cursor-auto" not in obj["subprocess_seats"] and "sol" in obj["subprocess_seats"],
               "no cursor-auto", str(obj["subprocess_seats"]))
 
     # 5. Explicitly-named unavailable seat -> SKIPPED WITH a one-time stderr note.
@@ -6058,11 +6067,11 @@ def test_panel_availability_consistency():
         proj = Path(td)
         _write_cfg(proj, '[seats.cursor-auto]\navailable = false\n')
         env = _clean_env(td)
-        seats_p = _run_dispatcher(["seats", "--seats", "codex,cursor-auto"],
+        seats_p = _run_dispatcher(["seats", "--seats", "sol,cursor-auto"],
                                   cwd=td, env=env, timeout=30)
         lines = [ln for ln in seats_p.stdout.splitlines() if ln.strip()]
         check("explicit --seats <unavailable> skipped, the rest run",
-              lines == ["codex"], "['codex']", str(lines))
+              lines == ["sol"], "['sol']", str(lines))
         check("explicit --seats <unavailable> emits a one-time stderr skip-note",
               "unavailable" in seats_p.stderr.lower() and "cursor-auto" in seats_p.stderr,
               "stderr skip-note", repr(seats_p.stderr[:160]))
@@ -6092,7 +6101,7 @@ def test_panel_availability_consistency():
                              cwd=td, env=env, timeout=30)
         obj = json.loads(rp.stdout)
         check("--panel full drops its unavailable member from subprocess_seats",
-              "cursor-auto" not in obj["subprocess_seats"] and "codex" in obj["subprocess_seats"],
+              "cursor-auto" not in obj["subprocess_seats"] and "sol" in obj["subprocess_seats"],
               "no cursor-auto", str(obj["subprocess_seats"]))
         check("--panel full unavailable member -> one-time stderr skip-note",
               "unavailable" in rp.stderr.lower() and "cursor-auto" in rp.stderr,
@@ -6101,7 +6110,7 @@ def test_panel_availability_consistency():
     # 8. BLOCKING: review-prep availability is WHOLE-PANEL, not per-split.
     #    Disabling BOTH task seats in `full` empties the TASK split only — it must
     #    NOT trip the unfiltered-panel fallback (which would re-add opus/sonnet)
-    #    because the five subprocess seats remain. Expected: subprocess intact,
+    #    because the subprocess seats remain. Expected: subprocess intact,
     #    task_seats == [] (deliberately-disabled seat-KIND stays disabled).
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
@@ -6113,7 +6122,7 @@ def test_panel_availability_consistency():
         obj = json.loads(rp.stdout)
         check("review-prep disabling BOTH task seats in full -> task_seats == [] (no opus/sonnet restoration)",
               rp.returncode == 0
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == [],
               "subprocess intact, task []", str(obj))
         # The empty TASK split must NOT fire the all-unavailable whole-panel warn
@@ -6122,15 +6131,16 @@ def test_panel_availability_consistency():
               "all seats in the resolved panel" not in rp.stderr,
               "no whole-panel fallback warn", repr(rp.stderr[:200]))
 
-    # 8b. Symmetric: disabling ALL FIVE subprocess seats in `full` empties the
+    # 8b. Symmetric: disabling EVERY subprocess seat in `full` empties the
     #     SUBPROCESS split only — task seats remain, no fallback, review runs
     #     task-only (subprocess_seats == []).
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
         _write_cfg(proj,
-                   '[seats.codex]\navailable = false\n'
-                   '[seats.codex-luna]\navailable = false\n'
-                   '[seats.agy]\navailable = false\n'
+                   '[seats.astra]\navailable = false\n'
+                   '[seats.sol]\navailable = false\n'
+                   '[seats.luna]\navailable = false\n'
+                   '[seats.gemini]\navailable = false\n'
                    '[seats.cursor-auto]\navailable = false\n'
                    '[seats.cursor-composer]\navailable = false\n')
         _write_plan(proj)
@@ -6150,9 +6160,10 @@ def test_panel_availability_consistency():
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
         _write_cfg(proj,
-                   '[seats.codex]\navailable = false\n'
-                   '[seats.codex-luna]\navailable = false\n'
-                   '[seats.agy]\navailable = false\n'
+                   '[seats.astra]\navailable = false\n'
+                   '[seats.sol]\navailable = false\n'
+                   '[seats.luna]\navailable = false\n'
+                   '[seats.gemini]\navailable = false\n'
                    '[seats.cursor-auto]\navailable = false\n'
                    '[seats.cursor-composer]\navailable = false\n'
                    '[seats.opus]\navailable = false\n'
@@ -6164,7 +6175,7 @@ def test_panel_availability_consistency():
         obj = json.loads(rp.stdout)
         check("review-prep disabling EVERY seat -> whole-panel fallback restores the unfiltered panel",
               rp.returncode == 0
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus", "sonnet"],
               "unfiltered full restored", str(obj))
         check("review-prep all-unavailable -> the whole-panel fallback warn fires once",
@@ -6172,7 +6183,7 @@ def test_panel_availability_consistency():
               "all-unavailable warn", repr(rp.stderr[:200]))
 
     # 9b. BLOCKING regression: the opaque --task-seats override counts toward the
-    #     final panel being NON-empty. Disable ALL FIVE subprocess seats in `full`
+    #     final panel being NON-empty. Disable EVERY subprocess seat in `full`
     #     AND pass `--task-seats opus` (which sets task_raw=[] and supplies the
     #     panel via explicit_task_seats). The whole-panel emptiness check must see
     #     the override as the (non-empty) task panel and NOT restore the disabled
@@ -6181,9 +6192,10 @@ def test_panel_availability_consistency():
     with tempfile.TemporaryDirectory() as td:
         proj = Path(td)
         _write_cfg(proj,
-                   '[seats.codex]\navailable = false\n'
-                   '[seats.codex-luna]\navailable = false\n'
-                   '[seats.agy]\navailable = false\n'
+                   '[seats.astra]\navailable = false\n'
+                   '[seats.sol]\navailable = false\n'
+                   '[seats.luna]\navailable = false\n'
+                   '[seats.gemini]\navailable = false\n'
                    '[seats.cursor-auto]\navailable = false\n'
                    '[seats.cursor-composer]\navailable = false\n')
         _write_plan(proj)
@@ -6210,7 +6222,7 @@ def test_review_prep():
         tdp = Path(td)
         _write_plan(tdp)
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex,cursor",
+            ["review-prep", "plan.md", "--seats", "sol,cursor",
              "--session-id", "s1", "--task-seats", "opus,sonnet"],
             cwd=td, timeout=30)
         obj = None
@@ -6232,6 +6244,42 @@ def test_review_prep():
         check("review-prep stdout has no \\uXXXX escaping (ensure_ascii=False)",
               "\\u" not in proc.stdout, "no \\u", repr(proc.stdout[:160]))
 
+    # 1a. An explicit --seats entry that names no seat (e.g. a retired name) is
+    #     still dropped, but no longer silently: one stderr line names it.
+    with tempfile.TemporaryDirectory() as td:
+        _write_plan(Path(td))
+        proc = _run_dispatcher(
+            ["review-prep", "plan.md", "--seats", "sol,codex-luna",
+             "--session-id", "unk1"],
+            cwd=td, timeout=30)
+        obj = json.loads(proc.stdout) if proc.returncode == 0 else {}
+        listed = obj.get("subprocess_seats", []) + obj.get("task_seats", [])
+        check("review-prep warns on an unknown --seats entry, drops it, keeps the rest",
+              proc.returncode == 0 and "'codex-luna'" in proc.stderr
+              and "codex-luna" not in listed and "sol" in listed,
+              "rc=0, stderr names codex-luna, sol kept",
+              f"rc={proc.returncode} listed={listed} err={proc.stderr[:200]!r}")
+        proc = _run_dispatcher(
+            ["review-prep", "plan.md", "--seats", "sol,cursor,opus",
+             "--session-id", "unk2"],
+            cwd=td, timeout=30)
+        check("review-prep: known seats and a group token draw no unknown-seat warning",
+              proc.returncode == 0 and "--seats entry" not in proc.stderr,
+              "no --seats entry warning", f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+        # The ad-hoc resolver (seats/review/council) shares the same warning.
+        proc = _run_dispatcher(["seats", "--seats", "sol,codex-luna"], cwd=td, timeout=30)
+        check("seats warns on an unknown --seats entry, drops it, keeps sol",
+              proc.returncode == 0 and "'codex-luna'" in proc.stderr
+              and proc.stdout.split() == ["sol"],
+              "rc=0, stderr names codex-luna, stdout ['sol']",
+              f"rc={proc.returncode} out={proc.stdout!r} err={proc.stderr[:200]!r}")
+        # opus resolves native on a Claude host (so not in this external list),
+        # external elsewhere; either way it is a known seat, never "unknown".
+        proc = _run_dispatcher(["seats", "--seats", "sol,cursor,opus"], cwd=td, timeout=30)
+        check("seats: known seats, a native seat, and a group token draw no unknown-seat warning",
+              proc.returncode == 0 and "--seats entry" not in proc.stderr,
+              "no --seats entry warning", f"rc={proc.returncode} err={proc.stderr[:200]!r}")
+
     # 1b. session_segment is the SANITIZED session dir segment the run dir was
     #     built from — the value the recipes reconstruct shell paths with, never
     #     the raw session id. Assert it equals review_runs.session_segment(id),
@@ -6244,7 +6292,7 @@ def test_review_prep():
         _write_plan(tdp)
         # Plain id: session_segment == the id (idempotent), a clean-case control.
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--session-id", "seg1"],
+            ["review-prep", "plan.md", "--seats", "sol", "--session-id", "seg1"],
             cwd=td, timeout=30)
         obj = json.loads(proc.stdout)
         check("review-prep JSON exposes session_segment == session_segment(id) (plain id)",
@@ -6257,7 +6305,7 @@ def test_review_prep():
         raw_id = "../ev!l/x"
         expected_seg = _rr_seg.session_segment(raw_id)
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--session-id", raw_id],
+            ["review-prep", "plan.md", "--seats", "sol", "--session-id", raw_id],
             cwd=td, timeout=30)
         obj = json.loads(proc.stdout)
         seg = obj.get("session_segment")
@@ -6275,7 +6323,7 @@ def test_review_prep():
         _write_plan(tdp)
         # group `cursor` expands; native Claude seats stay out of subprocess_seats.
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex,cursor,opus,sonnet",
+            ["review-prep", "plan.md", "--seats", "sol,cursor,opus,sonnet",
              "--session-id", "s2", "--task-seats", "opus,sonnet"],
             cwd=td, timeout=30)
         obj = json.loads(proc.stdout)
@@ -6284,14 +6332,14 @@ def test_review_prep():
         _cursor = set(_seatcat.group_tokens()["cursor"])
         check("review-prep subprocess_seats are host-resolved external seats (no opus/sonnet)",
               proc.returncode == 0 and "opus" not in subs and "sonnet" not in subs
-              and "codex" in subs and any(s in _cursor for s in subs),
+              and "sol" in subs and any(s in _cursor for s in subs),
               "host-resolved external seats only", str(subs))
         check("review-prep task_seats echoes --task-seats verbatim",
               obj["task_seats"] == ["opus", "sonnet"], "['opus','sonnet']",
               str(obj["task_seats"]))
         # nonsense labels echo unchanged — NEVER registry-filtered.
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--session-id", "s2b", "--task-seats", "foo,bar"],
             cwd=td, timeout=30)
         obj = json.loads(proc.stdout)
@@ -6299,7 +6347,7 @@ def test_review_prep():
               obj["task_seats"] == ["foo", "bar"], "['foo','bar']", str(obj["task_seats"]))
         # omitted --task-seats -> [].
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--session-id", "s2c"],
+            ["review-prep", "plan.md", "--seats", "sol", "--session-id", "s2c"],
             cwd=td, timeout=30)
         obj = json.loads(proc.stdout)
         check("review-prep omitted --task-seats -> []",
@@ -6339,7 +6387,7 @@ def test_review_prep():
         tdp = Path(td)
         _write_plan(tdp)
         prep = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--session-id", "pa"], cwd=td, timeout=30)
         obj = json.loads(prep.stdout)
         prep_f = tdp / obj["prompt_path"]
@@ -6360,7 +6408,7 @@ def test_review_prep():
         tdp = Path(td)
         _write_plan(tdp)
         prep = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--session-id", "pa", "--inline-diff"], cwd=td, timeout=30)
         stage = _run_dispatcher(
             ["render", "plan.md", "--mode", "review", "--stage",
@@ -6382,7 +6430,7 @@ def test_review_prep():
         _init_repo(tda)                                   # commits a.txt=hello
         (Path(tda) / "a.txt").write_text("hello\nchanged\n")
         prep = _run_dispatcher(
-            ["review-prep", "working-tree", "--seats", "codex", "--session-id", "wa"],
+            ["review-prep", "working-tree", "--seats", "sol", "--session-id", "wa"],
             cwd=tda, timeout=30)
         obj = json.loads(prep.stdout) if prep.returncode == 0 else {}
         prep_f = Path(tda) / obj.get("prompt_path", "missing")
@@ -6417,7 +6465,7 @@ def test_review_prep():
         """)
         env = path_with(bins)
         proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--session-id", "s4",
+            ["review-prep", "plan.md", "--seats", "sol", "--session-id", "s4",
              "--task-seats", "opus,sonnet"], cwd=td, env=env, timeout=30)
         obj = json.loads(proc.stdout) if proc.returncode == 0 else {}
         run_d = tdp / obj.get("run_dir", "?")
@@ -6445,13 +6493,13 @@ def test_review_prep():
         tdp = Path(td)
         _write_plan(tdp)
         ph = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--session-id", "<session-id>"], cwd=td, timeout=30)
         check("review-prep rejects an unsubstituted <session-id> placeholder (nonzero)",
               ph.returncode != 0 and "placeholder" in ph.stderr.lower(),
               "nonzero + placeholder", f"rc={ph.returncode} err={ph.stderr[:150]}")
         trav = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--session-id", "../../x"], cwd=td, timeout=30)
         # traversal id sanitizes/collapses to .crew/reviews/x (contained), not a
         # raise; the run dir nests under the CONTAINED session dir.
@@ -6516,7 +6564,7 @@ def test_review_prep():
         proc, obj = _prep(["--panel", "full", "--session-id", "pf"], td)
         check("review-prep --panel full -> default subprocess subset + task_seats/models",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus", "sonnet"]
               and obj["task_seat_models"] == {"opus": "opus", "sonnet": "sonnet"},
               "full preset split", str(obj))
@@ -6565,10 +6613,10 @@ def test_review_prep():
     #     unknown name — a removal regression guard.
     with tempfile.TemporaryDirectory() as td:
         _write_plan(Path(td))
-        proc, obj = _prep(["--seats", "codex,opus,opus-4.6", "--session-id", "ms"], td)
-        check("review-prep --seats codex,opus,opus-4.6: the REMOVED opus-4.6 seat is dropped",
+        proc, obj = _prep(["--seats", "sol,opus,opus-4.6", "--session-id", "ms"], td)
+        check("review-prep --seats sol,opus,opus-4.6: the REMOVED opus-4.6 seat is dropped",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex"]
+              and obj["subprocess_seats"] == ["sol"]
               and obj["task_seats"] == ["opus"]
               and obj["task_seat_models"] == {"opus": "opus"},
               "opus-4.6 dropped from both lists", str(obj))
@@ -6577,10 +6625,10 @@ def test_review_prep():
     #      name (a first-class alias — no MODEL_OVERRIDES entry).
     with tempfile.TemporaryDirectory() as td:
         _write_plan(Path(td))
-        proc, obj = _prep(["--seats", "codex,fable", "--session-id", "fs"], td)
-        check("review-prep --seats codex,fable: fable is a task seat pinned model='fable'",
+        proc, obj = _prep(["--seats", "sol,fable", "--session-id", "fs"], td)
+        check("review-prep --seats sol,fable: fable is a task seat pinned model='fable'",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex"]
+              and obj["subprocess_seats"] == ["sol"]
               and obj["task_seats"] == ["fable"]
               and obj["task_seat_models"] == {"fable": "fable"},
               "fable task seat, own-name pin", str(obj))
@@ -6589,10 +6637,10 @@ def test_review_prep():
     #     _resolve_seats's drop behavior); exit 0.
     with tempfile.TemporaryDirectory() as td:
         _write_plan(Path(td))
-        proc, obj = _prep(["--seats", "codex,opus,bogus", "--session-id", "us"], td)
-        check("review-prep --seats codex,opus,bogus drops 'bogus' from BOTH lists (exit 0)",
+        proc, obj = _prep(["--seats", "sol,opus,bogus", "--session-id", "us"], td)
+        check("review-prep --seats sol,opus,bogus drops 'bogus' from BOTH lists (exit 0)",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex"]
+              and obj["subprocess_seats"] == ["sol"]
               and obj["task_seats"] == ["opus"]
               and obj["task_seat_models"] == {"opus": "opus"}
               and "bogus" not in obj["subprocess_seats"]
@@ -6613,7 +6661,7 @@ def test_review_prep():
         bo_prefix = str(Path(td).resolve() / ".crew" / "reviews" / "bo" / "run-")
         check("review-prep both --panel and --seats omitted + no config -> built-in 'full' (subprocess AND task seats)",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus", "sonnet"]
               and obj["task_seat_models"] == {"opus": "opus", "sonnet": "sonnet"}
               and obj["prompt_path"].startswith(bo_prefix)
@@ -6628,16 +6676,16 @@ def test_review_prep():
         proc, obj = _prep(["--panel", "full", "--task-seats", "opus", "--session-id", "ov1"], td)
         check("review-prep --panel full --task-seats opus -> task list overridden to ['opus']",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+              and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
               and obj["task_seats"] == ["opus"]
               and obj["task_seat_models"] == {"opus": "opus"},
               "task-seats override", str(obj))
     with tempfile.TemporaryDirectory() as td:
         _write_plan(Path(td))
-        proc, obj = _prep(["--panel", "full", "--seats", "codex", "--session-id", "ov2"], td)
-        check("review-prep --panel full --seats codex -> subprocess overridden, task still full preset",
+        proc, obj = _prep(["--panel", "full", "--seats", "sol", "--session-id", "ov2"], td)
+        check("review-prep --panel full --seats sol -> subprocess overridden, task still full preset",
               proc.returncode == 0 and obj is not None
-              and obj["subprocess_seats"] == ["codex"]
+              and obj["subprocess_seats"] == ["sol"]
               and obj["task_seats"] == ["opus", "sonnet"]
               and obj["task_seat_models"] == {"opus": "opus", "sonnet": "sonnet"},
               "seats override subprocess, panel supplies task", str(obj))
@@ -6684,7 +6732,7 @@ def test_debate_panel_resolver():
             lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
             return proc.returncode, lines
 
-    FULL = ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer", "opus", "sonnet"]
+    FULL = ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer", "opus", "sonnet"]
 
     # 1. [debate].panel="full" BEATS default_panel="lite" -> debate resolves full.
     rc, lines = resolve("default_panel = \"lite\"\n\n[debate]\npanel = \"full\"\n")
@@ -6712,9 +6760,9 @@ def test_debate_panel_resolver():
           f"rc={rc} {lines}")
 
     # 4b. Explicit --seats BEATS [debate].panel (explicit wins; keeps Task seats).
-    rc, lines = resolve("[debate]\npanel = \"full\"\n", ["--seats", "codex,opus"])
-    check("seats --debate --seats codex,opus BEATS [debate].panel (explicit wins)",
-          rc == 0 and lines == ["codex", "opus"], "['codex', 'opus']",
+    rc, lines = resolve("[debate]\npanel = \"full\"\n", ["--seats", "sol,opus"])
+    check("seats --debate --seats sol,opus BEATS [debate].panel (explicit wins)",
+          rc == 0 and lines == ["sol", "opus"], "['sol', 'opus']",
           f"rc={rc} {lines}")
 
     # 5. Resolved seat list for each tier is correct (solo + cursor expansion).
@@ -6739,13 +6787,13 @@ def test_debate_panel_resolver():
     rc, lines = resolve(None, ["--seats", "cursor-../../x"])
     check("seats --debate --seats cursor-../../x -> REJECTED (nonzero, no stdout)",
           rc != 0 and lines == [], "rc!=0 and []", f"rc={rc} {lines}")
-    rc, lines = resolve(None, ["--seats", "codex,bogusseat"])
-    check("seats --debate --seats codex,bogusseat (unknown name) -> REJECTED",
+    rc, lines = resolve(None, ["--seats", "sol,bogusseat"])
+    check("seats --debate --seats sol,bogusseat (unknown name) -> REJECTED",
           rc != 0 and lines == [], "rc!=0 and []", f"rc={rc} {lines}")
     # A valid subset incl. a task seat still succeeds and KEEPS opus.
-    rc, lines = resolve(None, ["--seats", "codex,opus"])
-    check("seats --debate --seats codex,opus (valid subset) -> KEEPS opus",
-          rc == 0 and lines == ["codex", "opus"], "['codex', 'opus']",
+    rc, lines = resolve(None, ["--seats", "sol,opus"])
+    check("seats --debate --seats sol,opus (valid subset) -> KEEPS opus",
+          rc == 0 and lines == ["sol", "opus"], "['sol', 'opus']",
           f"rc={rc} {lines}")
 
     # 7b. The REMOVED opus-4.6 seat (its claude-opus-4-6 pin is rejected by the
@@ -6828,13 +6876,13 @@ def test_debate_panel_resolver():
     rc, payload, _ = resolve_json(None)
     check("seats --debate --json: built-in full -> exact review-prep shape + split",
           rc == 0 and payload == {
-              "subprocess_seats": ["codex", "codex-luna", "agy",
+              "subprocess_seats": ["astra", "sol", "luna", "gemini",
                                    "cursor-auto", "cursor-composer"],
               "task_seats": ["opus", "sonnet"],
               "task_seat_models": {"opus": "opus", "sonnet": "sonnet"},
               "host": "claude",
               "seat_channels": {
-                  "codex": "codex", "codex-luna": "codex", "agy": "agy",
+                  "astra": "codex", "sol": "codex", "luna": "codex", "gemini": "agy",
                   "cursor-auto": "cursor", "cursor-composer": "cursor",
                   "opus": "claude", "sonnet": "claude",
               },
@@ -6868,9 +6916,9 @@ def test_debate_panel_resolver():
 
     # An explicit --seats keeps its Task seats in the split, each pinned from the
     # catalog (the load-bearing fix: a catalog [seats.opus].model would appear HERE).
-    rc, payload, _ = resolve_json(None, ["--seats", "codex,opus,sonnet,fable"])
-    check("seats --debate --json --seats codex,opus,sonnet,fable -> Task seats split + pinned",
-          rc == 0 and payload["subprocess_seats"] == ["codex"]
+    rc, payload, _ = resolve_json(None, ["--seats", "sol,opus,sonnet,fable"])
+    check("seats --debate --json --seats sol,opus,sonnet,fable -> Task seats split + pinned",
+          rc == 0 and payload["subprocess_seats"] == ["sol"]
           and payload["task_seats"] == ["opus", "sonnet", "fable"]
           and payload["task_seat_models"] == {
               "opus": "opus", "sonnet": "sonnet", "fable": "fable"},
@@ -6948,24 +6996,24 @@ def test_panel_catalog():
         # actually fans out when nobody names a panel.
         task_names = set(seats.task_seats())
         subprocess_subset = [n for n in panels["full"] if n not in task_names]
-        builtin_five = cli._resolve_seats(None)
+        builtin_subprocess = cli._resolve_seats(None)
         check("full's subprocess subset == _resolve_seats(None) (sequence)",
-              subprocess_subset == builtin_five,
-              str(builtin_five), str(subprocess_subset))
+              subprocess_subset == builtin_subprocess,
+              str(builtin_subprocess), str(subprocess_subset))
 
         # INDEPENDENT-literal drift pins: the built-in panel + premium-off set are
         # DERIVED from the catalog's opt_in flags, so pin both against a
         # hand-literal so a derivation-logic bug (wrong order / wrong filter) fails
         # NAMING it, not just when it drifts in lockstep with the panels literal.
         catalog = seats.merged_catalog()
-        check("_resolve_seats(None) == the built-in five (order pinned)",
-              builtin_five
-              == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"],
-              "['codex', 'codex-luna', 'agy', 'cursor-auto', 'cursor-composer']",
-              str(builtin_five))
+        check("_resolve_seats(None) == the built-in subprocess seats (order pinned)",
+              builtin_subprocess
+              == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"],
+              "['astra', 'sol', 'luna', 'gemini', 'cursor-auto', 'cursor-composer']",
+              str(builtin_subprocess))
         check("premium_off_seats() == the opt-in SET (no dupes/drops)",
               set(seats.premium_off_seats())
-              == {"cursor-glm", "cursor-gpt", "cursor-gemini", "cursor-grok", "codex-terra"}
+              == {"cursor-glm", "cursor-gpt", "cursor-gemini", "cursor-grok", "terra"}
               and len(seats.premium_off_seats()) == 5,
               "5 opt-in seats", str(seats.premium_off_seats()))
         # opt_in agreement: the derived sets tie back to the one flag.
@@ -6976,11 +7024,11 @@ def test_panel_catalog():
         check("premium_off_seats() == {subprocess seats with opt_in=True}",
               set(seats.premium_off_seats()) == _sub_opt,
               "opt_in True set", str(sorted(set(seats.premium_off_seats()))))
-        check("the built-in five minus agy == {subprocess seats with opt_in=False}",
-              set(builtin_five) - {"agy"}
+        check("the built-in subprocess seats minus gemini == {subprocess seats with opt_in=False}",
+              set(builtin_subprocess) - {"gemini"}
               == {n for n, s in catalog.items()
-                  if s.kind.model_rule == "free" and not s.opt_in and n != "agy"},
-              "opt_in False set", str(sorted(set(builtin_five) - {"agy"})))
+                  if s.kind.model_rule == "free" and not s.opt_in and n != "gemini"},
+              "opt_in False set", str(sorted(set(builtin_subprocess) - {"gemini"})))
 
         # The other panels, verbatim. cursor is the literal group TOKEN, NOT an
         # expanded cursor-* list (the token is expanded at resolution in cli.py).
@@ -6991,9 +7039,9 @@ def test_panel_catalog():
               panels["solo"] == ["opus"], "['opus']", str(panels["solo"]))
         check("cursor == ['cursor'] (literal group token, unexpanded)",
               panels["cursor"] == ["cursor"], "['cursor']", str(panels["cursor"]))
-        check("quick panel is codex+sonnet",
-              panels["quick"] == ["codex", "sonnet"],
-              "['codex', 'sonnet']", str(panels["quick"]))
+        check("quick panel is astra+sol+sonnet",
+              panels["quick"] == ["astra", "sol", "sonnet"],
+              "['astra', 'sol', 'sonnet']", str(panels["quick"]))
 
     # NO-PROVIDER-IMPORT, enforced STRUCTURALLY in a CLEAN subprocess: importing
     # seats must NOT pull in multiagent.providers / build the registry. (A clean
@@ -7029,7 +7077,7 @@ def test_catalog_cache_reset():
         config._reset_cache_for_tests()  # every cache cold
         try:
             catalog = seats.merged_catalog()   # THE cold entry point
-            built = "codex" in catalog and "opus" in catalog
+            built = "sol" in catalog and "opus" in catalog
         except RecursionError:
             built = False
         check("merged_catalog() builds on a fully-cold cache (no recursion)",
@@ -7039,18 +7087,18 @@ def test_catalog_cache_reset():
         config._reset_cache_for_tests()
         try:
             resolved = cli._resolve_seats(None)
-            ok = resolved == ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+            ok = resolved == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
         except RecursionError:
             ok = False
         check("_resolve_seats(None) resolves on a cold cache (no recursion)",
-              ok, "built-in five", str(locals().get("resolved", "RecursionError")))
+              ok, "built-in subprocess seats", str(locals().get("resolved", "RecursionError")))
 
     # --- One reset clears ALL SIX caches (AC 24). Warm every cache, then reset,
     # and assert each is back to its unloaded/None sentinel.
     with crew_config():
         seats.merged_catalog()          # warms catalog + premium-off + registry
         seats.premium_off_seats()
-        providers.get_provider("codex")
+        providers.get_provider("sol")
         seats._warn_once("probe", "warm the loader warn guard")
         config.default_panel()          # warms config caches + config._warned via nothing
         # Confirm they are warm before the reset.
@@ -7148,7 +7196,7 @@ def test_catalog_call_graph_invariant():
             setattr(mod, attr, _spy(mod, attr, orig))
         try:
             catalog = seats.merged_catalog()   # THE cold entry point, under the spies
-            built = "codex" in catalog and "opus" in catalog
+            built = "sol" in catalog and "opus" in catalog
         finally:
             for (mod, attr), orig in originals.items():
                 setattr(mod, attr, orig)
@@ -7201,7 +7249,7 @@ def test_review_prep_never_clears_task_seat_file():
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         _write_plan(tdp)
-        prep = ["review-prep", "plan.md", "--seats", "codex",
+        prep = ["review-prep", "plan.md", "--seats", "sol",
                 "--task-seats", "opus,sonnet", "--session-id", "S"]
 
         first = _run_dispatcher(prep, cwd=td, timeout=30)
@@ -7209,7 +7257,7 @@ def test_review_prep_never_clears_task_seat_file():
         run_d = tdp / first_obj["run_dir"]
         opus_f = run_d / "opus.json"
         sonnet_f = run_d / "sonnet.json"
-        codex_f = run_d / "codex.json"
+        codex_f = run_d / "sol.json"
 
         failed = _run_dispatcher(
             ["persist-seat", "opus", "--session-id", "S",
@@ -7245,14 +7293,14 @@ def test_review_prep_never_clears_task_seat_file():
               f"exists={sonnet_f.exists()}")
 
         codex_f.write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": False, "output": "",
+            {"name": "sol", "model": "m", "ok": False, "output": "",
              "error": "seat blew up", "elapsed": 1.0,
              "run_id": first_obj["run_id"],
              "target_sha256": first_obj["target_sha256"]}), encoding="utf-8")
         fourth = _run_dispatcher(prep, cwd=td, timeout=30)
         check("re-prep still clears a stale subprocess result",
               fourth.returncode == 0 and not codex_f.exists(),
-              "codex.json is cleared", f"rc={fourth.returncode} exists={codex_f.exists()}")
+              "sol.json is cleared", f"rc={fourth.returncode} exists={codex_f.exists()}")
 
 
 def test_build_md_executor_fork_sentinels():
@@ -7864,7 +7912,7 @@ def test_persist_seat_doc_sync():
 # ONE seat-name charset, defined ONCE, serves ALL roster matching (parse,
 # ratchet, run-tokenizer). There is no other matching mechanism. The lookaround
 # form (below) is used for counting: NEVER \b, because regex \b treats "-" as a
-# boundary, so \bcodex\b matches inside "codex-luna" and a 3-name line would
+# boundary, so \bgemini\b matches inside "cursor-gemini" and a 3-name line would
 # count as 4 (the repo's earlier BSD-grep hyphen lesson). re.escape keeps a
 # future dotted seat name literal.
 import re as _roster_re  # noqa: E402
@@ -8202,18 +8250,18 @@ def _roster_drill(root: Path):
     CASES = [
         ("seat swap on README default line", "README.md",
          lambda t: mutate_roster_line(t, "default",
-             lambda l: l.replace("`codex-luna`", "`cursor-zzz`", 1))),
+             lambda l: l.replace("`luna`", "`cursor-zzz`", 1))),
         ("stale name on scripts/CLAUDE.md opt-in line",
          "plugins/crew/scripts/CLAUDE.md",
          lambda t: mutate_roster_line(t, "opt-in",
              lambda l: l.rstrip() + ", `cursor-stale`")),
         ("fake 4-name line in build.md", "plugins/crew/commands/build.md",
-         lambda t: append_line(t, "Panel seats: codex, codex-luna, agy, cursor-auto")),
+         lambda t: append_line(t, "Panel seats: sol, luna, gemini, cursor-auto")),
         ("unanchored wrapped 3-current+1-stale run", "plugins/crew/commands/review.md",
-         lambda t: append_line(t, "`codex`, `agy`, `sonnet`, `stale-seat`")),
+         lambda t: append_line(t, "`sol`, `gemini`, `sonnet`, `stale-seat`")),
         ("labeled+punctuated 3-current+1-stale run",
          "plugins/crew/commands/measure-twice.md",
-         lambda t: append_line(t, "Seats: codex, agy, sonnet, stale-seat.")),
+         lambda t: append_line(t, "Seats: sol, gemini, sonnet, stale-seat.")),
         ("wrapped (none) on an anchored roster line", "README.md",
          lambda t: mutate_roster_line(t, "opt-in",
              lambda l: l.split(":", 1)[0] + ": `(none)`")),
@@ -8224,16 +8272,16 @@ def _roster_drill(root: Path):
              lambda l: l.replace("`, `", "`,`", 1))),
         ("unbalanced-backtick wrapper on README default line", "README.md",
          lambda t: mutate_roster_line(t, "default",
-             lambda l: l.replace("`codex`", "`codex", 1))),
+             lambda l: l.replace("`sol`", "`sol", 1))),
         # Provider-family rule: 2 same-provider seats on a NON-anchored prose line,
         # one per separator, each BELOW every old-ratchet threshold so ONLY the
         # family rule catches it (a 2-name line never reaches the >=4 / len>=3 gates).
         ("family rule ' + ' separator (2 codex)", "plugins/crew/commands/review.md",
-         lambda t: append_line(t, "The codex + codex-luna seats agree here.")),
+         lambda t: append_line(t, "The sol + luna seats agree here.")),
         ("family rule '/' separator (2 cursor)", "plugins/crew/commands/build.md",
          lambda t: append_line(t, "cursor-auto/cursor-composer routing note.")),
         ("family rule ', ' separator (2 codex)", "plugins/crew/commands/measure-twice.md",
-         lambda t: append_line(t, "codex, codex-luna together on this line.")),
+         lambda t: append_line(t, "sol, luna together on this line.")),
     ]
 
     scan_files = _roster_scan_files(root)
@@ -8426,7 +8474,7 @@ def _seed_dispatch_record(
     session_id: str = "S",
     chain: str = "build-executor",
     conversation_id: str = "existing-thread",
-    seat: str = "codex",
+    seat: str = "sol",
     provider: str = "codex",
     model: str | None = None,
 ) -> object:
@@ -8490,7 +8538,7 @@ def test_dispatch_chain():
             real_classify = continuations.classify_continuation
 
             class _ChainProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -8506,7 +8554,7 @@ def test_dispatch_chain():
                     )
                     phase = "resume" if continuation and continuation.conversation_id else "fresh"
                     return ProviderResult(
-                        name="codex",
+                        name="sol",
                         model="o3",
                         ok=True,
                         output="BODY",
@@ -8532,7 +8580,7 @@ def test_dispatch_chain():
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     rc1 = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
                 first = json.loads(out_path.read_text())
@@ -8540,7 +8588,7 @@ def test_dispatch_chain():
 
                 with contextlib.redirect_stdout(out):
                     rc2 = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
                 second = json.loads(out_path.read_text())
@@ -8551,7 +8599,7 @@ def test_dispatch_chain():
                 ):
                     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(store_err):
                         rc3 = cli.cmd_dispatch(_dispatch_ns(
-                            seat="codex", task="x", json=True, out=str(out_path),
+                            seat="sol", task="x", json=True, out=str(out_path),
                             session_id="S", chain="build-executor",
                         ))
                 failed_store = json.loads(out_path.read_text())
@@ -8624,7 +8672,7 @@ def test_dispatch_chain():
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, chain="build-executor",
+                    seat="sol", task="x", json=True, chain="build-executor",
                 ))
         finally:
             if env_saved is None:
@@ -8674,7 +8722,7 @@ def test_dispatch_chain_failure_invariants():
         calls = []
 
         class _TombstoneFailure(Provider):
-            name = "codex"
+            name = "sol"
             supports_workspace_write = True
             supports_continuation = True
 
@@ -8692,7 +8740,7 @@ def test_dispatch_chain_failure_invariants():
                      continuations, "invalidate", side_effect=OSError("locked"),
                  ), contextlib.redirect_stderr(err):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, out=str(repo / "out.json"),
+                    seat="sol", task="x", json=True, out=str(repo / "out.json"),
                     session_id="S", chain="build-executor",
                 ))
             after = continuations.load_record("S", "build-executor")
@@ -8713,7 +8761,7 @@ def test_dispatch_chain_failure_invariants():
         observed = []
 
         class _Unsupported(Provider):
-            name = "agy"
+            name = "gemini"
             supports_workspace_write = True
             supports_continuation = False
 
@@ -8728,18 +8776,18 @@ def test_dispatch_chain_failure_invariants():
                     ) is None,
                 })
                 return ProviderResult(
-                    name="agy", model=None, ok=True, output="AGY BODY",
+                    name="gemini", model=None, ok=True, output="AGY BODY",
                     error=None, elapsed=0.1,
                 )
 
-        prior = _seed_dispatch_record(repo, seat="agy", provider="agy")
+        prior = _seed_dispatch_record(repo, seat="gemini", provider="agy")
         out_path = repo / "out.json"
         try:
             with mock.patch("multiagent.cli.get_provider", return_value=_Unsupported()):
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="agy", task="x", json=True, out=str(out_path),
+                        seat="gemini", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
             envelope = json.loads(out_path.read_text())
@@ -8764,7 +8812,7 @@ def test_dispatch_chain_failure_invariants():
         prior = _seed_dispatch_record(repo)
 
         class _Unavailable(Provider):
-            name = "codex"
+            name = "sol"
             supports_workspace_write = True
             supports_continuation = True
 
@@ -8779,7 +8827,7 @@ def test_dispatch_chain_failure_invariants():
             with mock.patch("multiagent.cli.get_provider", return_value=_Unavailable()):
                 with contextlib.redirect_stdout(io.StringIO()):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
             envelope = json.loads(out_path.read_text())
@@ -8833,15 +8881,15 @@ def test_dispatch_chain_e2e_fake_clis():
             fake = f"CAPTURE = {str(capture)!r}\n" + _CODEX_CONTINUATION_FAKE
             make_fake_bin(bins, "codex", fake)
             first, first_env = _run_dispatch(
-                repo, bins, ["--seat", "codex", "--chain", "build-executor", "task"],
+                repo, bins, ["--seat", "sol", "--chain", "build-executor", "task"],
                 session="S",
             )
-            first_call = read_capture("codex", capture, first)
+            first_call = read_capture("sol", capture, first)
             second, second_env = _run_dispatch(
-                repo, bins, ["--seat", "codex", "--chain", "build-executor", "task"],
+                repo, bins, ["--seat", "sol", "--chain", "build-executor", "task"],
                 session="S",
             )
-            second_call = read_capture("codex", capture, second)
+            second_call = read_capture("sol", capture, second)
             base = repo / ".crew" / "reviews"
             record_path = continuations.chain_dir(
                 "S", "build-executor", base=base,
@@ -8957,12 +9005,12 @@ def test_dispatch_chain_e2e_fake_clis():
             )
             agy_proc, agy_env = _run_dispatch(
                 repo, bins,
-                ["--seat", "agy", "--chain", "build-executor", "task"],
+                ["--seat", "gemini", "--chain", "build-executor", "task"],
                 session="S",
             )
             codex_proc, codex_env = _run_dispatch(
                 repo, bins,
-                ["--seat", "codex", "--chain", "build-executor", "task"],
+                ["--seat", "sol", "--chain", "build-executor", "task"],
                 session="S",
             )
             codex_call = json.loads(codex_capture.read_text())
@@ -9002,7 +9050,7 @@ def test_dispatch_chain_classifier_precedence():
     import unittest.mock as mock
 
     record = continuations.ContinuationRecord(
-        chain="build-executor", loop_instance_id="loop-1", seat="codex",
+        chain="build-executor", loop_instance_id="loop-1", seat="sol",
         provider="codex", model="o3", workspace="/repo", head="head",
         branch="main", index_tree="tree", conversation_id="thread-1",
         created_at="2026-01-01T00:00:00+00:00",
@@ -9128,7 +9176,7 @@ def test_dispatch_chain_classifier_precedence():
             )
 
             class _MismatchedProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9137,7 +9185,7 @@ def test_dispatch_chain_classifier_precedence():
 
                 def run(self, *args, **kwargs):
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="BODY",
+                        name="sol", model="o3", ok=True, output="BODY",
                         error=None, elapsed=0.1,
                         continuation=ContinuationOutcome(
                             capability="supported", phase="resume",
@@ -9151,7 +9199,7 @@ def test_dispatch_chain_classifier_precedence():
                 cli, "get_provider", return_value=_MismatchedProvider(),
             ), contextlib.redirect_stdout(io.StringIO()):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, out=str(out_path),
+                    seat="sol", task="x", json=True, out=str(out_path),
                     session_id="S", chain="build-executor",
                 ))
             envelope = json.loads(out_path.read_text())
@@ -9233,7 +9281,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
             )
 
             class _FreshProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9242,7 +9290,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
 
                 def run(self, *args, **kwargs):
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="BODY",
+                        name="sol", model="o3", ok=True, output="BODY",
                         error=None, elapsed=0.1,
                         continuation=ContinuationOutcome(
                             capability="supported", phase="fresh",
@@ -9255,7 +9303,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
             with mock.patch.object(cli, "get_provider", return_value=_FreshProvider()), \
                  contextlib.redirect_stdout(io.StringIO()):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, out=str(out_path),
+                    seat="sol", task="x", json=True, out=str(out_path),
                     session_id="S", chain="build-executor",
                 ))
             envelope = json.loads(out_path.read_text())
@@ -9282,7 +9330,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
             _seed_dispatch_record(repo, conversation_id="old-thread")
 
             class _ResumeMismatchProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9291,7 +9339,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
 
                 def run(self, *args, **kwargs):
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="BODY",
+                        name="sol", model="o3", ok=True, output="BODY",
                         error=None, elapsed=0.1,
                         continuation=ContinuationOutcome(
                             capability="supported", phase="resume",
@@ -9305,7 +9353,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
                 cli, "get_provider", return_value=_ResumeMismatchProvider(),
             ), contextlib.redirect_stdout(io.StringIO()):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, out=str(out_path),
+                    seat="sol", task="x", json=True, out=str(out_path),
                     session_id="S", chain="build-executor",
                 ))
             envelope = json.loads(out_path.read_text())
@@ -9331,7 +9379,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
             )
 
             class _UnavailableProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9346,7 +9394,7 @@ def test_dispatch_chain_reset_reason_binding_persist():
                 cli, "get_provider", return_value=_UnavailableProvider(),
             ), contextlib.redirect_stdout(io.StringIO()):
                 rc = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=True, out=str(out_path),
+                    seat="sol", task="x", json=True, out=str(out_path),
                     session_id="S", chain="build-executor",
                 ))
             envelope = json.loads(out_path.read_text())
@@ -9392,7 +9440,7 @@ def test_dispatch_chain_snapshot_probes():
                 calls = []
 
                 class _Provider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -9402,7 +9450,7 @@ def test_dispatch_chain_snapshot_probes():
                     def run(self, *args, **kwargs):
                         calls.append(kwargs)
                         return ProviderResult(
-                            name="codex", model="o3", ok=True, output="BODY",
+                            name="sol", model="o3", ok=True, output="BODY",
                             error=None, elapsed=0.1,
                             continuation=ContinuationOutcome(
                                 capability="supported", phase="fresh",
@@ -9427,7 +9475,7 @@ def test_dispatch_chain_snapshot_probes():
                         )
                     with contextlib.redirect_stderr(err):
                         rc = cli.cmd_dispatch(_dispatch_ns(
-                            seat="codex", task="x", json=True, out=str(out_path),
+                            seat="sol", task="x", json=True, out=str(out_path),
                             session_id="S", chain="build-executor",
                         ))
                 after = continuations.load_record("S", "build-executor")
@@ -9469,7 +9517,7 @@ def test_dispatch_chain_snapshot_probes():
                 calls = []
 
                 class _Provider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -9479,7 +9527,7 @@ def test_dispatch_chain_snapshot_probes():
                     def run(self, *args, **kwargs):
                         calls.append(kwargs)
                         return ProviderResult(
-                            name="codex", model="o3", ok=True, output="BODY",
+                            name="sol", model="o3", ok=True, output="BODY",
                             error=None, elapsed=0.1,
                             continuation=ContinuationOutcome(
                                 capability="supported", phase="fresh",
@@ -9503,7 +9551,7 @@ def test_dispatch_chain_snapshot_probes():
                         )
                     with contextlib.redirect_stdout(io.StringIO()):
                         rc = cli.cmd_dispatch(_dispatch_ns(
-                            seat="codex", task="x", json=True, out=str(out_path),
+                            seat="sol", task="x", json=True, out=str(out_path),
                             session_id="S", chain="build-executor",
                         ))
                 envelope = json.loads(out_path.read_text())
@@ -9561,7 +9609,7 @@ def test_dispatch_chain_safety_and_output():
                 calls = []
 
                 class _StoreProvider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -9571,7 +9619,7 @@ def test_dispatch_chain_safety_and_output():
                     def run(self, *args, **kwargs):
                         calls.append(kwargs)
                         return ProviderResult(
-                            name="codex", model="o3", ok=True,
+                            name="sol", model="o3", ok=True,
                             output="PROVIDER BODY", error=None, elapsed=0.25,
                             continuation=ContinuationOutcome(
                                 capability="supported", phase=phase,
@@ -9587,7 +9635,7 @@ def test_dispatch_chain_safety_and_output():
                          continuations, "save_record", side_effect=OSError("store failed"),
                      ), contextlib.redirect_stderr(err):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
                 envelope = json.loads(out_path.read_text())
@@ -9631,7 +9679,7 @@ def test_dispatch_chain_safety_and_output():
             observed = []
 
             class _InterruptingProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9648,7 +9696,7 @@ def test_dispatch_chain_safety_and_output():
             with mock.patch.object(cli, "get_provider", return_value=_InterruptingProvider()):
                 try:
                     cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True,
+                        seat="sol", task="x", json=True,
                         out=str(repo / "interrupt.json"), session_id="S",
                         chain="build-executor",
                     ))
@@ -9686,7 +9734,7 @@ def test_dispatch_chain_safety_and_output():
             state_path = repo / ".crew" / "build-state-S.json"
 
             class _RacingProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9701,7 +9749,7 @@ def test_dispatch_chain_safety_and_output():
                     state["loop_instance_id"] = "loop-2"
                     state_path.write_text(json.dumps(state))
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="EDITED BODY",
+                        name="sol", model="o3", ok=True, output="EDITED BODY",
                         error=None, elapsed=0.1,
                         continuation=ContinuationOutcome(
                             capability="supported", phase="resume",
@@ -9714,7 +9762,7 @@ def test_dispatch_chain_safety_and_output():
             with mock.patch.object(cli, "get_provider", return_value=_RacingProvider()):
                 with contextlib.redirect_stdout(io.StringIO()):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
             envelope = json.loads(out_path.read_text())
@@ -9750,7 +9798,7 @@ def test_dispatch_chain_safety_and_output():
             calls = []
 
             class _ContendedProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -9760,7 +9808,7 @@ def test_dispatch_chain_safety_and_output():
                 def run(self, *args, **kwargs):
                     calls.append(kwargs)
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="BODY",
+                        name="sol", model="o3", ok=True, output="BODY",
                         error=None, elapsed=0.1,
                     )
 
@@ -9773,7 +9821,7 @@ def test_dispatch_chain_safety_and_output():
                          continuations, "DEFAULT_CHAIN_LOCK_TIMEOUT_SECONDS", 0.05,
                      ), contextlib.redirect_stderr(err):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True,
+                        seat="sol", task="x", json=True,
                         out=str(repo / "contended.json"), session_id="S",
                         chain="build-executor",
                     ))
@@ -9809,7 +9857,7 @@ def test_dispatch_chain_safety_and_output():
                 calls = []
 
                 class _NeverProvider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -9828,7 +9876,7 @@ def test_dispatch_chain_safety_and_output():
                     continuations, "_continuation_paths", side_effect=setup_error,
                 ), contextlib.redirect_stderr(err):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
                 check(
@@ -9864,7 +9912,7 @@ def test_dispatch_chain_safety_and_output():
             os.environ["CLAUDE_WORKING_DIRECTORY"] = str(repo)
             try:
                 class _HumanProvider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -9873,7 +9921,7 @@ def test_dispatch_chain_safety_and_output():
 
                     def run(self, *args, **kwargs):
                         return ProviderResult(
-                            name="codex", model="o3", ok=ok,
+                            name="sol", model="o3", ok=ok,
                             output="HUMAN BODY" if ok else "",
                             error=None if ok else "provider failed", elapsed=0.1,
                             continuation=ContinuationOutcome(
@@ -9893,10 +9941,10 @@ def test_dispatch_chain_safety_and_output():
                      ), \
                      contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=False,
+                        seat="sol", task="x", json=False,
                         session_id="S", chain="build-executor",
                     ))
-                human_path = repo / ".crew" / "reviews" / "S" / "dispatch-codex.json"
+                human_path = repo / ".crew" / "reviews" / "S" / "dispatch-sol.json"
                 stream = human_path.read_text() if ok else stderr.getvalue()
                 lines = stream.splitlines()
                 status_line = f"continuation: {expected_status}"
@@ -9962,7 +10010,7 @@ def test_dispatch_chain_gates_and_regression():
         env["CLAUDE_WORKING_DIRECTORY"] = str(repo)
         env["CLAUDE_SESSION_ID"] = "environment-session"
         missing = _run_cli(
-            ["dispatch", "--seat", "codex", "--chain", "build-executor",
+            ["dispatch", "--seat", "sol", "--chain", "build-executor",
              "task", "--json"], env=env, cwd=str(repo), timeout=30,
         )
         check(
@@ -9975,7 +10023,7 @@ def test_dispatch_chain_gates_and_regression():
             f"calls={calls.read_text() if calls.exists() else ''!r}",
         )
         explicit = _run_cli(
-            ["dispatch", "--seat", "codex", "--chain", "build-executor",
+            ["dispatch", "--seat", "sol", "--chain", "build-executor",
              "task", "--json", "--session-id", "S"],
             env=env, cwd=str(repo), timeout=30,
         )
@@ -9989,7 +10037,7 @@ def test_dispatch_chain_gates_and_regression():
         )
         before_invalid = len(call_lines)
         invalid = _run_cli(
-            ["dispatch", "--seat", "codex", "--chain", "../unsafe", "task",
+            ["dispatch", "--seat", "sol", "--chain", "../unsafe", "task",
              "--json", "--session-id", "S"],
             env=env, cwd=str(repo), timeout=30,
         )
@@ -10032,7 +10080,7 @@ def test_dispatch_chain_gates_and_regression():
                 calls = []
 
                 class _NeverProvider(Provider):
-                    name = "codex"
+                    name = "sol"
                     supports_workspace_write = True
                     supports_continuation = True
 
@@ -10048,7 +10096,7 @@ def test_dispatch_chain_gates_and_regression():
                 with mock.patch.object(cli, "get_provider", return_value=_NeverProvider()), \
                      contextlib.redirect_stderr(err):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                         session_id="S", chain="build-executor",
                     ))
                 check(
@@ -10080,7 +10128,7 @@ def test_dispatch_chain_gates_and_regression():
             calls = []
 
             class _LegacyProvider(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 supports_continuation = True
 
@@ -10090,7 +10138,7 @@ def test_dispatch_chain_gates_and_regression():
                 def run(self, *args, **kwargs):
                     calls.append((args, kwargs))
                     return ProviderResult(
-                        name="codex", model="o3", ok=True, output="LEGACY BODY",
+                        name="sol", model="o3", ok=True, output="LEGACY BODY",
                         error=None, elapsed=0.1,
                     )
 
@@ -10106,7 +10154,7 @@ def test_dispatch_chain_gates_and_regression():
                 "dispatch_options": None,
             }
             golden_envelope = {
-                "seat": "codex",
+                "seat": "sol",
                 "model": "o3",
                 "ok": True,
                 "output": "LEGACY BODY",
@@ -10136,7 +10184,7 @@ def test_dispatch_chain_gates_and_regression():
                  ):
                 with contextlib.redirect_stdout(io.StringIO()):
                     rc = cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True, out=str(out_path),
+                        seat="sol", task="x", json=True, out=str(out_path),
                     ))
             envelope = json.loads(out_path.read_text())
             exact_fields = [
@@ -10163,7 +10211,7 @@ def test_dispatch_chain_gates_and_regression():
             with mock.patch.object(cli, "get_provider", return_value=_LegacyProvider()), \
                  contextlib.redirect_stdout(human):
                 rc_human = cli.cmd_dispatch(_dispatch_ns(
-                    seat="codex", task="x", json=False,
+                    seat="sol", task="x", json=False,
                 ))
             check(
                 "unchained human dispatch prints no continuation status line",
@@ -10182,7 +10230,7 @@ def test_dispatch_chain_gates_and_regression():
                     cli, "get_provider", return_value=_UnchainedOSErrorProvider(),
                 ), contextlib.redirect_stderr(unchained_stderr):
                     cli.cmd_dispatch(_dispatch_ns(
-                        seat="codex", task="x", json=True,
+                        seat="sol", task="x", json=True,
                     ))
             except OSError as exc:
                 unchained_error = exc
@@ -10231,7 +10279,7 @@ def test_dispatch():
     # --- Task 2: supports_workspace_write fail-closed default + explicit True ---
     check("Provider ABC default supports_workspace_write is False (fail-CLOSED)",
           Provider.supports_workspace_write is False, "False", str(Provider.supports_workspace_write))
-    for s in ("codex", "agy", "cursor-auto"):
+    for s in ("sol", "gemini", "cursor-auto"):
         check(f"{s} provider opts into supports_workspace_write=True",
               get_provider(s).supports_workspace_write is True,
               "True", str(get_provider(s).supports_workspace_write))
@@ -10330,9 +10378,9 @@ def test_dispatch():
 
     # --- Task 3: config.dispatch_seat validation ---
     log_section("dispatch — config.dispatch_seat() validation")
-    with project_config('[dispatch]\nseat = "agy"\n'):
-        check("[dispatch].seat=agy -> 'agy'", config.dispatch_seat() == "agy",
-              "agy", repr(config.dispatch_seat()))
+    with project_config('[dispatch]\nseat = "gemini"\n'):
+        check("[dispatch].seat=gemini -> 'gemini'", config.dispatch_seat() == "gemini",
+              "gemini", repr(config.dispatch_seat()))
     with project_config('[dispatch]\nseat = "opus"\n'):
         check("[dispatch].seat=opus -> 'opus'", config.dispatch_seat() == "opus",
               "opus", repr(config.dispatch_seat()))
@@ -10340,9 +10388,9 @@ def test_dispatch():
         with project_config(f'[dispatch]\nseat = "{bad}"\n'):
             check(f"[dispatch].seat={bad} (task/unknown/group) -> None (warn once)",
                   config.dispatch_seat() is None, "None", repr(config.dispatch_seat()))
-    with crew_config(project='[dispatch]\nseat = "agy"\n', glob='[dispatch]\nseat = "codex"\n'):
-        check("[dispatch].seat per-repo (agy) wins over global (codex)",
-              config.dispatch_seat() == "agy", "agy", repr(config.dispatch_seat()))
+    with crew_config(project='[dispatch]\nseat = "gemini"\n', glob='[dispatch]\nseat = "sol"\n'):
+        check("[dispatch].seat per-repo (gemini) wins over global (sol)",
+              config.dispatch_seat() == "gemini", "gemini", repr(config.dispatch_seat()))
 
     # --- Task 4: git tri-state helpers + full envelope scenarios ---
     log_section("dispatch — git guard helpers + envelope scenarios")
@@ -10423,8 +10471,8 @@ def test_dispatch():
         make_fake_bin(bins, "codex", _fake_codex())
         repo = Path(td) / "r1"; repo.mkdir(); _init_repo(str(repo))
         proc, env = _run_dispatch(repo, bins, ["make a file"])
-        check("dispatch noop: exit 0, ok=true, seat=codex, all *_changed typed false",
-              proc.returncode == 0 and env and env["ok"] is True and env["seat"] == "codex"
+        check("dispatch noop: exit 0, ok=true, seat=luna, all *_changed typed false",
+              proc.returncode == 0 and env and env["ok"] is True and env["seat"] == "luna"
               and env["head_moved"] is False and env["staged_changed"] is False
               and env["branch_changed"] is False
               and isinstance(env["head_moved"], bool) and isinstance(env["staged_changed"], bool)
@@ -10537,21 +10585,21 @@ def test_dispatch():
                         env=env_d, cwd=str(repo), timeout=30)
         last = [l for l in proc.stdout.splitlines() if l.strip()][-1]
         check("dispatch --session-id derives + PRINTS dispatch-<seat>.json path (== written file)",
-              proc.returncode == 0 and last.endswith("dispatch-codex.json")
+              proc.returncode == 0 and last.endswith("dispatch-luna.json")
               and (repo / last).exists()
-              and json.loads((repo / last).read_text())["seat"] == "codex",
-              "printed path == written dispatch-codex.json", f"{proc.returncode}: {last!r}")
+              and json.loads((repo / last).read_text())["seat"] == "luna",
+              "printed path == written dispatch-luna.json", f"{proc.returncode}: {last!r}")
 
         # (9) Default-seat routing via [dispatch].seat config -> agy.
         make_fake_bin(bins, "agy",
             "import sys\nsys.stdin.read() if False else None\nprint('AGY OK WORK')\n")
         repo = Path(td) / "r9"; repo.mkdir(); _init_repo(str(repo))
         proj = Path(td) / "proj"; (proj / ".crew").mkdir(parents=True)
-        (proj / ".crew" / "config.toml").write_text('[dispatch]\nseat = "agy"\n')
+        (proj / ".crew" / "config.toml").write_text('[dispatch]\nseat = "gemini"\n')
         home = Path(td) / "home"; home.mkdir()
         proc, env = _run_dispatch(repo, bins, ["x"], project_dir=proj, home=str(home))
-        check("dispatch [dispatch].seat=agy routes (no --seat) -> envelope seat=agy",
-              env and env["seat"] == "agy", "seat=agy", str(env))
+        check("dispatch [dispatch].seat=gemini routes (no --seat) -> envelope seat=gemini",
+              env and env["seat"] == "gemini", "seat=gemini", str(env))
 
         # (9b) HERMETICITY REGRESSION (billable-leak incident): a REAL
         #      ~/.crew-config.toml in the parent process's HOME must NEVER leak
@@ -10572,9 +10620,9 @@ def test_dispatch():
             else:
                 os.environ["HOME"] = saved_home
         check("dispatch ignores the PARENT process's real ~/.crew-config.toml "
-              "(no home= -> neutral HOME -> builtin codex, NOT cursor-glm)",
-              env and env["seat"] == "codex" and env["ok"] is True,
-              "seat=codex ok=true (fake bin ran)", str(env))
+              "(no home= -> neutral HOME -> builtin luna, NOT cursor-glm)",
+              env and env["seat"] == "luna" and env["ok"] is True,
+              "seat=luna ok=true (fake bin ran)", str(env))
 
         # (10) DETACH (checkout <sha>, same commit) -> branch_changed=true via the
         #      '<detached>' sentinel, head_moved=false (BLOCKING-1: a None branch
@@ -10707,14 +10755,14 @@ def test_dispatch():
 
             # Unavailable-but-known-writable seat -> skipped ok=false envelope, exit 0, path printed.
             class _Unavail(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 def is_available(self): return (False, "codex not found on PATH")
                 def run(self, *a, **k): raise AssertionError("seat ran despite unavailable")
             out = io.StringIO()
             with mock.patch("multiagent.cli.get_provider", return_value=_Unavail()):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=True,
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=True,
                                                         session_id="usess"))
             lines = [l for l in out.getvalue().splitlines() if l.strip()]
             envj = json.loads(Path(lines[-1]).read_text())
@@ -10722,7 +10770,7 @@ def test_dispatch():
                   rc == 0 and envj["ok"] is False and "skipped" in (envj["error"] or "")
                   and envj["head_moved"] is False and envj["staged_changed"] is False
                   and envj["branch_changed"] is False
-                  and lines[-1].endswith("dispatch-codex.json"),
+                  and lines[-1].endswith("dispatch-sol.json"),
                   "exit0 ok=false skipped path-printed", f"rc={rc} {envj}")
 
             # Non-writable channel -> fail fast exit 2, seat never probed/run.
@@ -10735,7 +10783,7 @@ def test_dispatch():
             err = io.StringIO()
             try:
                 with contextlib.redirect_stderr(err):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=True))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=True))
             finally:
                 channels.set_capabilities(None)
             check("dispatch non-writable seat -> exit 2, fails fast (no is_available/run)",
@@ -10744,31 +10792,31 @@ def test_dispatch():
 
             # Null-model human header omits the (…) parens.
             class _OkNullModel(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 def is_available(self): return (True, "")
                 def run(self, *a, **k):
-                    return ProviderResult(name="codex", model=None, ok=True,
+                    return ProviderResult(name="sol", model=None, ok=True,
                                           output="BODY", error=None, elapsed=0.1)
             out = io.StringIO()
             with mock.patch("multiagent.cli.get_provider", return_value=_OkNullModel()):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             head = out.getvalue().splitlines()[0]
-            check("dispatch human header null model -> 'dispatch: codex' (no parens)",
-                  rc == 0 and head == "dispatch: codex", "dispatch: codex", repr(head))
+            check("dispatch human header null model -> 'dispatch: sol' (no parens)",
+                  rc == 0 and head == "dispatch: sol", "dispatch: sol", repr(head))
 
             class _OkModel(_OkNullModel):
                 def run(self, *a, **k):
-                    return ProviderResult(name="codex", model="gpt-x", ok=True,
+                    return ProviderResult(name="sol", model="gpt-x", ok=True,
                                           output="BODY", error=None, elapsed=0.1)
             out = io.StringIO()
             with mock.patch("multiagent.cli.get_provider", return_value=_OkModel()):
                 with contextlib.redirect_stdout(out):
-                    cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             head = out.getvalue().splitlines()[0]
-            check("dispatch human header with model -> 'dispatch: codex (gpt-x)'",
-                  head == "dispatch: codex (gpt-x)", "dispatch: codex (gpt-x)", repr(head))
+            check("dispatch human header with model -> 'dispatch: sol (gpt-x)'",
+                  head == "dispatch: sol (gpt-x)", "dispatch: sol (gpt-x)", repr(head))
 
             # BLOCKING-1: human-mode warnings appear LAST and in the fixed D4
             # relative order HEAD -> staged -> branch. The staged warning ALWAYS
@@ -10778,11 +10826,11 @@ def test_dispatch():
             # with git status") so it is non-misleading on a pure commit too.
             STAGED_MARK = "staged/index content changed"
             class _OkBody(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 def is_available(self): return (True, "")
                 def run(self, *a, **k):
-                    return ProviderResult(name="codex", model=None, ok=True,
+                    return ProviderResult(name="sol", model=None, ok=True,
                                           output="BODY", error=None, elapsed=0.1)
             # Slice A: head_moved + staged + branch ALL change (the
             # commit-then-additional-stage shape) -> ALL THREE warn, in the fixed
@@ -10793,7 +10841,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s2"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "tmp"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             warn_idx = [i for i, l in enumerate(wlines) if l.startswith("WARNING:")]
             body_idx = next(i for i, l in enumerate(wlines) if l == "BODY")
@@ -10813,7 +10861,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s2"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "tmp"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             warn_idx = [i for i, l in enumerate(wlines) if l.startswith("WARNING:")]
             check("dispatch human warnings: independent stage-only DOES warn, staged->branch order",
@@ -10831,7 +10879,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s2"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "main"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             staged_line = next((l for l in wlines if STAGED_MARK in l), "")
             check("dispatch human: pure commit warns HEAD AND surfaces staged (worded non-misleadingly) (BLOCKING-1a)",
@@ -10851,7 +10899,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s3"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "main"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             check("dispatch human: commit-then-extra-stage surfaces the staged warning (BLOCKING-1b)",
                   rc == 0 and any("moved HEAD" in l for l in wlines)
@@ -10867,7 +10915,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s1"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=[cli._DETACHED, "main"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             bwarn = next((l for l in wlines if "changed branch" in l), "")
             check("dispatch human: detached-before recovery uses 'git checkout --detach <head_before>' (BLOCKING-2)",
@@ -10885,7 +10933,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s1"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=[cli._DETACHED, "main"]):
                 with contextlib.redirect_stdout(out):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             wlines = out.getvalue().splitlines()
             bwarn = next((l for l in wlines if "changed branch" in l), "")
             check("dispatch human: detached-before recovery null-guards head_before (no literal '--detach None') (MINOR-1)",
@@ -10896,17 +10944,17 @@ def test_dispatch():
             # MINOR-2: human-mode failure with -o still WRITES the envelope file
             # (parity with the JSON path) and keeps exit 1.
             class _Fail(Provider):
-                name = "codex"
+                name = "sol"
                 supports_workspace_write = True
                 def is_available(self): return (True, "")
                 def run(self, *a, **k):
-                    return ProviderResult(name="codex", model=None, ok=False,
+                    return ProviderResult(name="sol", model=None, ok=False,
                                           output="", error="seat blew up", elapsed=0.1)
             ofile = str(repo / "fail-envelope.json")
             err = io.StringIO()
             with mock.patch("multiagent.cli.get_provider", return_value=_Fail()):
                 with contextlib.redirect_stderr(err):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False, out=ofile))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False, out=ofile))
             wrote = Path(ofile).exists()
             envf = json.loads(Path(ofile).read_text()) if wrote else None
             check("dispatch human-mode failure with -o WRITES the envelope file, exit 1 (MINOR-2 parity)",
@@ -10925,7 +10973,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s2"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "main"]):
                 with contextlib.redirect_stderr(err):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             fail_out = err.getvalue()
             check("dispatch FAILURE path prints HEAD + staged guard warnings, not just the error (1.1)",
                   rc == 1 and "seat blew up" in fail_out
@@ -10944,7 +10992,7 @@ def test_dispatch():
                  mock.patch("multiagent.cli._git_staged", side_effect=["s1", "s1"]), \
                  mock.patch("multiagent.cli._git_branch", side_effect=["main", "main"]):
                 with contextlib.redirect_stderr(err):
-                    rc = cli.cmd_dispatch(_dispatch_ns(seat="codex", task="x", json=False))
+                    rc = cli.cmd_dispatch(_dispatch_ns(seat="sol", task="x", json=False))
             clean_out = err.getvalue()
             check("dispatch FAILURE path with no guard trip prints NO warnings (1.1 non-vacuity)",
                   rc == 1 and "seat blew up" in clean_out
@@ -11134,8 +11182,8 @@ def test_dispatch_options():
           res == {} and "provider kind" in err and "agy, claude-code, codex, cursor" in err,
           "kind-not-seat warn naming kinds", f"{res} err={err!r}")
 
-    res, err, _ = _opts("codex", project='[dispatch.codex-luna]\nprofile = "x"\n')
-    check("seat-name table [dispatch.codex-luna] warns: keyed by kind, NOT seat name",
+    res, err, _ = _opts("codex", project='[dispatch.luna]\nprofile = "x"\n')
+    check("seat-name table [dispatch.luna] warns: keyed by kind, NOT seat name",
           res == {} and "not seat name" in err and "agy, claude-code, codex, cursor" in err,
           "kind-not-seat warn", f"{res} err={err!r}")
 
@@ -11172,14 +11220,14 @@ def test_dispatch_options():
           "both warn keys present", str(warned))
 
     # Coexistence with [dispatch].seat: both getters read their own keys, no cross-warn.
-    with crew_config(project='[dispatch]\nseat = "codex"\n\n[dispatch.codex]\nprofile = "x"\n'):
+    with crew_config(project='[dispatch]\nseat = "sol"\n\n[dispatch.codex]\nprofile = "x"\n'):
         err_io = StringIO()
         with contextlib.redirect_stderr(err_io):
             seat_res = config.dispatch_seat()
             res = config.dispatch_provider_options("codex")
         err = err_io.getvalue()
     check("coexistence: [dispatch].seat AND [dispatch.codex] resolve side by side, no warns",
-          seat_res == "codex" and res == {"profile": "x"} and not err
+          seat_res == "sol" and res == {"profile": "x"} and not err
           and "seat" not in err,
           "seat=codex + {'profile': 'x'}, silent", f"{seat_res} {res} err={err!r}")
 
@@ -11327,9 +11375,9 @@ def test_dispatch_options():
         "staged_before", "staged_after", "staged_changed",
         "branch_before", "branch_after", "branch_changed", "guard_warnings",
     }
-    # codex-luna is the ALIAS-seat proof: a seat named codex-luna reads
+    # luna is the ALIAS-seat proof: a seat named luna reads
     # [dispatch.codex] via its provider KIND (seat_spec().provider).
-    for seat_name, prof in (("codex", "pp"), ("codex-luna", "pl")):
+    for seat_name, prof in (("sol", "pp"), ("luna", "pl")):
         with crew_config(project=f'[dispatch.codex]\nprofile = "{prof}"\n') as proj:
             d = proj / "bins"
             d.mkdir()
@@ -11438,17 +11486,17 @@ def test_dispatch_options():
         'default_panel = "full"\n'
         "\n"
         "[dispatch]\n"
-        'seat = "codex"\n'
+        'seat = "sol"\n'
         "\n"
         "[dispatch.codex]\n"
         'profile = "p"\n'
     )
     with crew_config(glob=seeded_global):
         rc, out, err = _run_parsed(["scaffold-config", "--repo", "--out", "-",
-                                    "--dispatch-seat", "agy"])
+                                    "--dispatch-seat", "gemini"])
         parsed = _toml.loads(out)
         check("seeded --repo: --dispatch-seat edit lands under [dispatch] proper (section-distinct)",
-              rc == 0 and parsed.get("dispatch", {}).get("seat") == "agy",
+              rc == 0 and parsed.get("dispatch", {}).get("seat") == "gemini",
               "dispatch.seat == agy", str(parsed.get("dispatch")))
         check("seeded --repo: the real [dispatch.codex] table survives byte-verbatim",
               parsed["dispatch"]["codex"]["profile"] == "p"
@@ -11727,7 +11775,7 @@ def test_repair_seat_name_form():
 
         # Mint a real run (plan target needs no git repo), codex as the member.
         prep = _run_cli(
-            ["review-prep", "plan.md", "--seats", "codex", "--task-seats", "",
+            ["review-prep", "plan.md", "--seats", "sol", "--task-seats", "",
              "--session-id", "S"], env=env, cwd=td, timeout=30)
         check("prep for repair-seat test exits 0", prep.returncode == 0,
               "0", f"{prep.returncode}: {prep.stderr[:200]}")
@@ -11736,23 +11784,23 @@ def test_repair_seat_name_form():
         run_dir = Path(obj["run_dir"])
 
         # A landed-but-non-parsing seat result in the run dir.
-        raw = ProviderResult(name="codex", model="m", ok=True,
+        raw = ProviderResult(name="sol", model="m", ok=True,
                              output="freeform prose, no schema",
                              error=None, elapsed=1.0)
         raw.run_id = run_id
         raw.target_sha256 = obj["target_sha256"]
-        _write_seat_json(run_dir, "codex", raw)
+        _write_seat_json(run_dir, "sol", raw)
 
         # A reformat that parses (a committed compliant fixture's output).
-        fix = _fixture_result("compliant", "codex")
+        fix = _fixture_result("compliant", "sol")
         reform = tdp / "reform.txt"
         reform.write_text(fix.output, encoding="utf-8")
 
-        # NAME form: engine derives <run_dir>/codex.json itself.
+        # NAME form: engine derives <run_dir>/sol.json itself.
         proc = _run_cli(
-            ["repair-seat", "codex", "--session-id", "S", "--run-id", run_id,
+            ["repair-seat", "sol", "--session-id", "S", "--run-id", run_id,
              "-f", str(reform)], env=env, cwd=td, timeout=30)
-        seat_file = run_dir / "codex.json"
+        seat_file = run_dir / "sol.json"
         data = json.loads(seat_file.read_text()) if seat_file.is_file() else {}
         check("repair-seat NAME form derives the run dir seat file and repairs it",
               proc.returncode == 0
@@ -11765,7 +11813,7 @@ def test_repair_seat_name_form():
         # Mutual exclusion: both forms -> exit 2, nothing changed.
         before = seat_file.read_bytes()
         proc = _run_cli(
-            ["repair-seat", "codex", "--seat", str(seat_file), "-f", str(reform)],
+            ["repair-seat", "sol", "--seat", str(seat_file), "-f", str(reform)],
             env=env, cwd=td, timeout=30)
         check("repair-seat NAME + --seat together exits 2, bytes untouched",
               proc.returncode == 2 and "not both" in proc.stderr
@@ -11871,14 +11919,14 @@ def test_doctor():
         if payload is not None:
             sub = payload.get("subprocess", {})
             check("doctor: codex detected available (present on PATH)",
-                  sub.get("codex", {}).get("available") is True, "codex true", str(sub.get("codex")))
-            check("doctor: codex-luna tracks the shared codex binary (available)",
-                  sub.get("codex-luna", {}).get("available") is True,
-                  "codex-luna true", str(sub.get("codex-luna")))
+                  sub.get("sol", {}).get("available") is True, "codex true", str(sub.get("sol")))
+            check("doctor: luna tracks the shared codex binary (available)",
+                  sub.get("luna", {}).get("available") is True,
+                  "luna true", str(sub.get("luna")))
             check("doctor: agy detected ABSENT with a PATH diag",
-                  sub.get("agy", {}).get("available") is False
-                  and "PATH" in (sub.get("agy", {}).get("diag") or ""),
-                  "agy false + diag", str(sub.get("agy")))
+                  sub.get("gemini", {}).get("available") is False
+                  and "PATH" in (sub.get("gemini", {}).get("diag") or ""),
+                  "agy false + diag", str(sub.get("gemini")))
             _cursor = set(_seats.group_tokens()["cursor"])
             check("doctor: every cursor-* seat present (probe fanned)",
                   all(sub.get(s, {}).get("available") is True
@@ -12093,7 +12141,7 @@ def test_probe():
         # 2. Absent CLI (codex not on the isolated PATH) -> status skipped, but
         # since EVERY probed seat was skipped, exit 2 (all-skipped must NOT read
         # as a healthy green). The JSON still records the skipped status.
-        proc = _run_cli(["probe", "codex"], env=env_empty, timeout=30)
+        proc = _run_cli(["probe", "sol"], env=env_empty, timeout=30)
         check("probe all-skipped -> exit 2", proc.returncode == 2, "2",
               f"{proc.returncode}: {proc.stderr[:200]}")
         try:
@@ -12104,8 +12152,8 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe absent CLI -> codex status skipped",
-                  payload.get("codex", {}).get("status") == "skipped",
-                  "skipped", str(payload.get("codex")))
+                  payload.get("sol", {}).get("status") == "skipped",
+                  "skipped", str(payload.get("sol")))
 
         # 3. Fake codex that prints PROBE-OK -> status pass, exit 0.
         bins_pass = d / "bin-pass"; bins_pass.mkdir()
@@ -12122,7 +12170,7 @@ def test_probe():
         sys.exit(0)
         """)
         env_pass = isol_env(bins_pass)
-        proc = _run_cli(["probe", "codex"], env=env_pass, timeout=30)
+        proc = _run_cli(["probe", "sol"], env=env_pass, timeout=30)
         check("probe pass -> exit 0", proc.returncode == 0, "0",
               f"{proc.returncode}: {proc.stderr[:200]}")
         # 6. stderr contains "BILLABLE" before any provider ran.
@@ -12136,8 +12184,8 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe pass -> codex status pass",
-                  payload.get("codex", {}).get("status") == "pass",
-                  "pass", str(payload.get("codex")))
+                  payload.get("sol", {}).get("status") == "pass",
+                  "pass", str(payload.get("sol")))
         proc = _run_cli(["probe", "--all"], env=env_pass, timeout=30)
         try:
             all_payload = json.loads(proc.stdout)
@@ -12146,9 +12194,9 @@ def test_probe():
             check("probe --all stdout parses as JSON", False, "valid json",
                   f"{exc}: {proc.stdout[:200]}")
         expected_engine = [
-            "agy", "codex", "codex-luna", "codex-terra", "cursor-auto",
-            "cursor-composer", "cursor-gemini", "cursor-glm", "cursor-gpt",
-            "cursor-grok",
+            "astra", "cursor-auto", "cursor-composer", "cursor-gemini",
+            "cursor-glm", "cursor-gpt", "cursor-grok", "gemini", "luna",
+            "sol", "terra",
         ]
         if all_payload is not None:
             check("probe --all filters native Claude seats and keeps engine seats in sorted order",
@@ -12165,7 +12213,7 @@ def test_probe():
         # 7b. Mixed pass + skipped (codex present via env_pass, agy absent on the
         # isolated PATH) -> exit 0. A skipped seat alongside a real pass is still
         # healthy; only ALL-skipped (test 2) or any fail/degraded flips nonzero.
-        proc = _run_cli(["probe", "codex", "agy"], env=env_pass, timeout=30)
+        proc = _run_cli(["probe", "sol", "gemini"], env=env_pass, timeout=30)
         check("probe pass+skipped -> exit 0", proc.returncode == 0, "0",
               f"{proc.returncode}: {proc.stderr[:200]}")
         try:
@@ -12176,10 +12224,10 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe pass+skipped -> codex pass, agy skipped",
-                  payload.get("codex", {}).get("status") == "pass"
-                  and payload.get("agy", {}).get("status") == "skipped",
+                  payload.get("sol", {}).get("status") == "pass"
+                  and payload.get("gemini", {}).get("status") == "skipped",
                   "codex=pass agy=skipped",
-                  f"codex={payload.get('codex')} agy={payload.get('agy')}")
+                  f"codex={payload.get('sol')} agy={payload.get('gemini')}")
 
         # 4. Fake codex that prints unrelated prose -> status degraded, exit 1.
         bins_degraded = d / "bin-degraded"; bins_degraded.mkdir()
@@ -12196,7 +12244,7 @@ def test_probe():
         sys.exit(0)
         """)
         env_degraded = isol_env(bins_degraded)
-        proc = _run_cli(["probe", "codex"], env=env_degraded, timeout=30)
+        proc = _run_cli(["probe", "sol"], env=env_degraded, timeout=30)
         check("probe degraded -> exit 1", proc.returncode == 1, "1",
               f"{proc.returncode}: {proc.stderr[:200]}")
         check("probe degraded -> BILLABLE warning on stderr",
@@ -12209,8 +12257,8 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe degraded -> codex status degraded",
-                  payload.get("codex", {}).get("status") == "degraded",
-                  "degraded", str(payload.get("codex")))
+                  payload.get("sol", {}).get("status") == "degraded",
+                  "degraded", str(payload.get("sol")))
 
         # 5. Fake codex that exits nonzero with no output -> status fail, exit 1.
         bins_fail = d / "bin-fail"; bins_fail.mkdir()
@@ -12221,7 +12269,7 @@ def test_probe():
         sys.exit(1)
         """)
         env_fail = isol_env(bins_fail)
-        proc = _run_cli(["probe", "codex"], env=env_fail, timeout=30)
+        proc = _run_cli(["probe", "sol"], env=env_fail, timeout=30)
         check("probe fail -> exit 1", proc.returncode == 1, "1",
               f"{proc.returncode}: {proc.stderr[:200]}")
         check("probe fail -> BILLABLE warning on stderr",
@@ -12234,8 +12282,8 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe fail -> codex status fail",
-                  payload.get("codex", {}).get("status") == "fail",
-                  "fail", str(payload.get("codex")))
+                  payload.get("sol", {}).get("status") == "fail",
+                  "fail", str(payload.get("sol")))
 
         # 10. Fake codex that echoes the probe prompt verbatim (CONTAINS
         # "single line: PROBE-OK" but no line strips to exactly "PROBE-OK")
@@ -12255,7 +12303,7 @@ def test_probe():
         sys.exit(0)
         """)
         env_echo = isol_env(bins_echo)
-        proc = _run_cli(["probe", "codex"], env=env_echo, timeout=30)
+        proc = _run_cli(["probe", "sol"], env=env_echo, timeout=30)
         check("probe echoed-prompt -> exit 1 (no exact PROBE-OK line)",
               proc.returncode == 1, "1", f"{proc.returncode}: {proc.stderr[:200]}")
         try:
@@ -12266,14 +12314,14 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if payload is not None:
             check("probe echoed-prompt -> codex status degraded",
-                  payload.get("codex", {}).get("status") == "degraded",
-                  "degraded", str(payload.get("codex")))
+                  payload.get("sol", {}).get("status") == "degraded",
+                  "degraded", str(payload.get("sol")))
 
         # 11. -o write-branch coverage (mirrors test_doctor's -o branch): the
         # passing fake -> the file exists, parses as JSON, codex status pass;
         # stdout still carries the JSON per the existing contract.
         out_path_probe = d / "explicit-probe.json"
-        proc = _run_cli(["probe", "codex", "-o", str(out_path_probe)],
+        proc = _run_cli(["probe", "sol", "-o", str(out_path_probe)],
                          env=env_pass, timeout=30)
         check("probe -o -> exit 0", proc.returncode == 0, "0",
               f"{proc.returncode}: {proc.stderr[:200]}")
@@ -12282,8 +12330,8 @@ def test_probe():
         if out_path_probe.is_file():
             file_payload = json.loads(out_path_probe.read_text(encoding="utf-8"))
             check("probe -o file parses as JSON with codex status pass",
-                  file_payload.get("codex", {}).get("status") == "pass",
-                  "pass", str(file_payload.get("codex")))
+                  file_payload.get("sol", {}).get("status") == "pass",
+                  "pass", str(file_payload.get("sol")))
         try:
             stdout_payload = json.loads(proc.stdout)
         except Exception as exc:
@@ -12292,8 +12340,8 @@ def test_probe():
                   f"{exc}: {proc.stdout[:200]}")
         if stdout_payload is not None:
             check("probe -o stdout carries codex status pass",
-                  stdout_payload.get("codex", {}).get("status") == "pass",
-                  "pass", str(stdout_payload.get("codex")))
+                  stdout_payload.get("sol", {}).get("status") == "pass",
+                  "pass", str(stdout_payload.get("sol")))
 
         env_codex = dict(env_empty)
         env_codex["CREW_HOST"] = "codex"
@@ -12344,7 +12392,7 @@ def test_probe():
         """)
         env_marker = isol_env(bins_marker)
         proc = _run_cli(
-            ["probe", "codex", "--session-id", "<session-id>"],
+            ["probe", "sol", "--session-id", "<session-id>"],
             env=env_marker, timeout=30,
         )
         check("probe placeholder session-id -> exit 2",
@@ -12394,7 +12442,7 @@ def test_scaffold_config():
     # --- fresh global template: --out - is PURE TOML, note on stderr ----------
     with crew_config() as proj:
         rc, out, err = run(["scaffold-config", "--out", "-",
-                            "--default-panel", "lite", "--dispatch-seat", "agy"])
+                            "--default-panel", "lite", "--dispatch-seat", "gemini"])
         check("scaffold --out - exits 0", rc == 0, "0", str(rc))
         parsed = None
         try:
@@ -12431,8 +12479,8 @@ def test_scaffold_config():
             check("bare (no --detection) OMITS every per-seat available line",
                   all("available" not in tbl for tbl in seats_tbl.values()),
                   "no available keys", str({k: v for k, v in seats_tbl.items() if 'available' in v}))
-            check("fresh template carries a [seats.codex-luna] block (default seat)",
-                  "codex-luna" in seats_tbl, "codex-luna table present", str(sorted(seats_tbl)))
+            check("fresh template carries a [seats.luna] block (default seat)",
+                  "luna" in seats_tbl, "luna table present", str(sorted(seats_tbl)))
 
         # round-trip through the real loader: getters read the values, ZERO warnings.
         config.global_config_path().write_text(out)
@@ -12440,15 +12488,15 @@ def test_scaffold_config():
         check("round-trip: default_panel() reads the baked value",
               config.default_panel() == "lite", "lite", str(config.default_panel()))
         check("round-trip: dispatch_seat() reads the baked value",
-              config.dispatch_seat() == "agy", "agy", str(config.dispatch_seat()))
+              config.dispatch_seat() == "gemini", "gemini", str(config.dispatch_seat()))
         check("round-trip: ZERO config warnings on the emitted template",
               not config._warned, "no warnings", str(config._warned))
 
     # --- detection present: detected-absent + premium -> available=false ------
     with crew_config() as proj:
         det = Path(proj) / "doctor.json"
-        write_det(det, absent=["agy"],
-                  present=["codex", "codex-luna", "codex-terra",
+        write_det(det, absent=["gemini"],
+                  present=["astra", "sol", "luna", "terra",
                            "cursor-auto", "cursor-composer",
                            "cursor-glm", "cursor-gpt", "cursor-gemini",
                            "cursor-grok"])
@@ -12456,22 +12504,22 @@ def test_scaffold_config():
                             "--disable-seat", "opus"])
         parsed = _toml.loads(out)
         seats_tbl = parsed.get("seats", {})
-        check("detection: detected-absent agy -> available=false",
-              seats_tbl.get("agy", {}).get("available") is False, "agy false", str(seats_tbl.get("agy")))
-        check("detection: detected-present codex -> available OMITTED",
-              "available" not in seats_tbl.get("codex", {}), "codex no available", str(seats_tbl.get("codex")))
-        check("detection: detected-present codex-luna -> available OMITTED (default seat, not opt-in)",
-              "available" not in seats_tbl.get("codex-luna", {}),
-              "codex-luna no available", str(seats_tbl.get("codex-luna")))
+        check("detection: detected-absent gemini -> available=false",
+              seats_tbl.get("gemini", {}).get("available") is False, "gemini false", str(seats_tbl.get("gemini")))
+        check("detection: detected-present sol -> available OMITTED",
+              "available" not in seats_tbl.get("sol", {}), "sol no available", str(seats_tbl.get("sol")))
+        check("detection: detected-present luna -> available OMITTED (default seat, not opt-in)",
+              "available" not in seats_tbl.get("luna", {}),
+              "luna no available", str(seats_tbl.get("luna")))
         check("detection: premium cursor-glm -> available=false (cost-safe)",
               seats_tbl.get("cursor-glm", {}).get("available") is False,
               "glm false", str(seats_tbl.get("cursor-glm")))
         check("detection: premium cursor-grok -> available=false (cost-safe)",
               seats_tbl.get("cursor-grok", {}).get("available") is False,
               "grok false", str(seats_tbl.get("cursor-grok")))
-        check("detection: opt-in codex-terra -> available=false (even when CLI present)",
-              seats_tbl.get("codex-terra", {}).get("available") is False,
-              "codex-terra false", str(seats_tbl.get("codex-terra")))
+        check("detection: opt-in terra -> available=false (even when CLI present)",
+              seats_tbl.get("terra", {}).get("available") is False,
+              "terra false", str(seats_tbl.get("terra")))
         check("detection: --disable-seat opus (TASK seat) -> [seats.opus].available=false",
               seats_tbl.get("opus", {}).get("available") is False, "opus false", str(seats_tbl.get("opus")))
         # the opus-disabled output loads clean via the real loader.
@@ -12521,6 +12569,22 @@ def test_scaffold_config():
             check(f"reject {label}: nonzero + stderr + no file",
                   rc != 0 and err.strip() and not target.exists(),
                   "nonzero, stderr, no file", f"rc={rc} err={err[:60]} exists={target.exists()}")
+
+    # --- a channel group token scaffolds: scaffold validates against the SAME set
+    #     the loader reads default_panel with, so what one accepts the other does.
+    for tok in ("codex", "agy"):
+        with crew_config() as proj:
+            rc, out, err = run(["scaffold-config", "--out", "-", "--default-panel", tok])
+            baked = _toml.loads(out).get("default_panel") if rc == 0 else None
+            check(f"scaffold --default-panel {tok} (group token) exits 0 and bakes it",
+                  rc == 0 and baked == tok, f"rc=0 default_panel={tok}",
+                  f"rc={rc} baked={baked} err={err[:120]}")
+            if rc == 0:
+                config.global_config_path().write_text(out)
+                config._reset_cache_for_tests()
+                check(f"scaffold --default-panel {tok} round-trips through the loader, no warnings",
+                      config.default_panel() == tok and not config._warned,
+                      tok, f"{config.default_panel()} warned={config._warned}")
 
     # --- fail-fast: GIVEN-but-bad --detection (distinct from absent-flag) ------
     with crew_config() as proj:
@@ -12578,30 +12642,30 @@ def test_scaffold_config():
     multi_global = (
         '# tuned global\n'
         'default_panel = "lite"\n\n'
-        '[seats.codex]\n'
+        '[seats.sol]\n'
         'model = "gpt-x"\n\n'
-        '[seats.agy]\n'
+        '[seats.gemini]\n'
         'model = "Gemini 3.1 Pro (High)"\n'
     )
     with crew_config(glob=multi_global) as proj:
         rc, out, err = run(["scaffold-config", "--repo", "--out", "-",
-                            "--default-panel", "full", "--dispatch-seat", "codex",
-                            "--disable-seat", "codex"])
+                            "--default-panel", "full", "--dispatch-seat", "sol",
+                            "--disable-seat", "sol"])
         parsed = _toml.loads(out)
         check("D3 case1: default_panel replaced in place (lite -> full)",
               parsed.get("default_panel") == "full", "full", str(parsed.get("default_panel")))
-        check("D3 case2: codex.available inserted into existing [seats.codex] header",
-              parsed["seats"]["codex"].get("available") is False
-              and parsed["seats"]["codex"].get("model") == "gpt-x",
-              "codex false + model kept", str(parsed["seats"].get("codex")))
-        check("D3 section-scoping: [seats.agy].model UNTOUCHED (not hit by codex edit)",
-              parsed["seats"]["agy"].get("model") == "Gemini 3.1 Pro (High)"
-              and "available" not in parsed["seats"]["agy"],
-              "agy model intact, no available", str(parsed["seats"].get("agy")))
+        check("D3 case2: codex.available inserted into existing [seats.sol] header",
+              parsed["seats"]["sol"].get("available") is False
+              and parsed["seats"]["sol"].get("model") == "gpt-x",
+              "codex false + model kept", str(parsed["seats"].get("sol")))
+        check("D3 section-scoping: [seats.gemini].model UNTOUCHED (not hit by codex edit)",
+              parsed["seats"]["gemini"].get("model") == "Gemini 3.1 Pro (High)"
+              and "available" not in parsed["seats"]["gemini"],
+              "agy model intact, no available", str(parsed["seats"].get("gemini")))
         check("D3: comment '# tuned global' preserved verbatim",
               "# tuned global" in out, "comment present", "missing")
         check("D3 case3: [dispatch] appended (absent in base) -> seat lands",
-              parsed.get("dispatch", {}).get("seat") == "codex", "codex", str(parsed.get("dispatch")))
+              parsed.get("dispatch", {}).get("seat") == "sol", "sol", str(parsed.get("dispatch")))
 
     # absent-key-in-existing-header (--add-seat lands available=true) +
     # absent-in-every-form (--add-seat cursor-composer appends a new table).
@@ -12638,7 +12702,7 @@ def test_scaffold_config():
               "inserted in position", f"dp@{dp_idx} disp@{disp_idx}")
 
     # Case-4 position-0 edge: base starts DIRECTLY with a header, no leading comment.
-    pos0_global = "[seats.codex]\nmodel = \"x\"\n"
+    pos0_global = "[seats.sol]\nmodel = \"x\"\n"
     with crew_config(glob=pos0_global) as proj:
         rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--default-panel", "lite"])
         parsed = _toml.loads(out)
@@ -12648,10 +12712,10 @@ def test_scaffold_config():
               "position 0", out.split("\n")[0])
 
     # multiline-string base -> whole-seed pre-gate leaves it VERBATIM (byte-identical).
-    multiline_global = 'default_panel = "lite"\n\n[seats.codex]\nmodel = """multi\nline"""\n'
+    multiline_global = 'default_panel = "lite"\n\n[seats.sol]\nmodel = """multi\nline"""\n'
     with crew_config(glob=multiline_global) as proj:
         rc, out, err = run(["scaffold-config", "--repo", "--out", "-",
-                            "--default-panel", "full", "--disable-seat", "codex"])
+                            "--default-panel", "full", "--disable-seat", "sol"])
         check("D3 pre-gate: multiline-string base left VERBATIM (no line edits)",
               out.rstrip("\n") == multiline_global.rstrip("\n")
               and "could not safely apply override" in err,
@@ -12659,25 +12723,25 @@ def test_scaffold_config():
         # still loads (it was loadable to begin with).
         _toml.loads(out)
 
-    # inline-table base -> leave codex verbatim + note, NO duplicate, still loads.
-    inline_global = '[seats]\ncodex = { reasoning_effort = "xhigh" }\n'
+    # inline-table base -> leave sol verbatim + note, NO duplicate, still loads.
+    inline_global = '[seats]\nsol = { reasoning_effort = "xhigh" }\n'
     with crew_config(glob=inline_global) as proj:
-        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "codex"])
-        check("D3 case5: inline-table codex -> stderr note, no duplicate [seats.codex], loads",
-              "could not safely apply override 'codex'" in err
-              and out.count("[seats.codex]") == 0,
-              "leave + note, no dup", f"err={err[:60]} dup={out.count('[seats.codex]')}")
+        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "sol"])
+        check("D3 case5: inline-table sol -> stderr note, no duplicate [seats.sol], loads",
+              "could not safely apply override 'sol'" in err
+              and out.count("[seats.sol]") == 0,
+              "leave + note, no dup", f"err={err[:60]} dup={out.count('[seats.sol]')}")
         loaded = _toml.loads(out)  # must NOT raise TOMLDecodeError
-        check("D3 case5: inline-table output keeps codex inline (override NOT applied)",
-              loaded["seats"]["codex"] == {"reasoning_effort": "xhigh"},
-              "codex inline intact", str(loaded["seats"].get("codex")))
+        check("D3 case5: inline-table output keeps sol inline (override NOT applied)",
+              loaded["seats"]["sol"] == {"reasoning_effort": "xhigh"},
+              "sol inline intact", str(loaded["seats"].get("sol")))
 
     # dotted-key base -> leave + note, still loads, no duplicate.
-    dotted_global = 'seats.agy.print_timeout = "30s"\n'
+    dotted_global = 'seats.gemini.print_timeout = "30s"\n'
     with crew_config(glob=dotted_global) as proj:
-        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "agy"])
+        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "gemini"])
         check("D3 case5: dotted-key agy -> stderr note + loads (no duplicate)",
-              "could not safely apply override 'agy'" in err,
+              "could not safely apply override 'gemini'" in err,
               "leave + note", f"err={err[:60]}")
         _toml.loads(out)  # must NOT raise
 
@@ -12697,7 +12761,7 @@ def test_scaffold_config():
     # idempotency: two runs, identical inputs + unchanged global -> byte-identical.
     with crew_config(glob=multi_global) as proj:
         argv = ["scaffold-config", "--repo", "--out", "-", "--default-panel", "full",
-                "--dispatch-seat", "codex", "--disable-seat", "codex"]
+                "--dispatch-seat", "sol", "--disable-seat", "sol"]
         _, out1, _ = run(argv)
         _, out2, _ = run(argv)
         check("D3 idempotency: identical inputs -> byte-identical output",
@@ -12718,18 +12782,18 @@ def test_scaffold_config():
     # codex's exact repro: trailing inline comment on the header.
     commented_header_global = (
         'default_panel = "full"\n\n'
-        '[seats.codex] # my note\n'
+        '[seats.sol] # my note\n'
         'model = "gpt-x"\n'
     )
     with crew_config(glob=commented_header_global) as proj:
-        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "codex"])
-        check("header-recog: '[seats.codex] # note' -> NO duplicate [seats.codex]",
-              out.count("[seats.codex]") == 1, "1 header", str(out.count("[seats.codex]")))
+        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "sol"])
+        check("header-recog: '[seats.sol] # note' -> NO duplicate [seats.sol]",
+              out.count("[seats.sol]") == 1, "1 header", str(out.count("[seats.sol]")))
         loaded = loads_clean(out)
         check("header-recog: commented-header output LOADS (no TOMLDecodeError)",
-              loaded.get("seats", {}).get("codex", {}).get("available") is False
-              and loaded["seats"]["codex"].get("model") == "gpt-x",
-              "in-place disable + model kept", str(loaded.get("seats", {}).get("codex")))
+              loaded.get("seats", {}).get("sol", {}).get("available") is False
+              and loaded["seats"]["sol"].get("model") == "gpt-x",
+              "in-place disable + model kept", str(loaded.get("seats", {}).get("sol")))
 
     # quoted dotted component: [seats."cursor-glm"].
     quoted_header_global = (
@@ -12747,36 +12811,36 @@ def test_scaffold_config():
               and loaded["seats"]["cursor-glm"].get("model") == "glm-5.2-max",
               "glm true + model kept", str(loaded["seats"].get("cursor-glm")))
 
-    # internal-whitespace header: [ seats.agy ].
+    # internal-whitespace header: [ seats.gemini ].
     ws_header_global = (
         'default_panel = "full"\n\n'
-        '[ seats.agy ]\n'
+        '[ seats.gemini ]\n'
         'model = "Gemini 3.1 Pro (High)"\n'
     )
     with crew_config(glob=ws_header_global) as proj:
-        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "agy"])
-        check("header-recog: '[ seats.agy ]' internal-whitespace header recognized",
-              out.count("seats.agy") == 1, "1 occurrence", str(out.count("seats.agy")))
+        rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "gemini"])
+        check("header-recog: '[ seats.gemini ]' internal-whitespace header recognized",
+              out.count("seats.gemini") == 1, "1 occurrence", str(out.count("seats.gemini")))
         loaded = loads_clean(out)
         check("header-recog: whitespace-header output LOADS + disable applied in place",
-              loaded["seats"]["agy"].get("available") is False
-              and loaded["seats"]["agy"].get("model") == "Gemini 3.1 Pro (High)",
-              "agy false + model kept", str(loaded["seats"].get("agy")))
+              loaded["seats"]["gemini"].get("available") is False
+              and loaded["seats"]["gemini"].get("model") == "Gemini 3.1 Pro (High)",
+              "agy false + model kept", str(loaded["seats"].get("gemini")))
 
     # --- parse-guard BACKSTOP: an edit that would break the base is discarded --
     # Monkeypatch the recognizer to MISS a header (simulating any form the regex
-    # still slips) so a disable would APPEND a duplicate [seats.codex] -> invalid.
+    # still slips) so a disable would APPEND a duplicate [seats.sol] -> invalid.
     # The backstop must catch it and hand back the VERBATIM base + a note.
     guard_global = (
         'default_panel = "full"\n\n'
-        '[seats.codex]\n'
+        '[seats.sol]\n'
         'model = "gpt-x"\n'
     )
     with crew_config(glob=guard_global) as proj:
         orig_header_name = cli._header_name
         cli._header_name = lambda line: None  # blind the recognizer entirely
         try:
-            rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "codex"])
+            rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--disable-seat", "sol"])
         finally:
             cli._header_name = orig_header_name
         check("parse-guard: blinded recognizer would dup -> output FALLS BACK to verbatim base",
@@ -12785,15 +12849,15 @@ def test_scaffold_config():
               "verbatim + note", f"changed={out.rstrip()!=guard_global.rstrip()} err={err[:60]}")
         loaded = loads_clean(out)  # the verbatim fallback ALWAYS loads
         check("parse-guard: fallback output LOADS (no TOMLDecodeError)",
-              "codex" in loaded.get("seats", {}), "loads", str(loaded.get("seats")))
+              "sol" in loaded.get("seats", {}), "loads", str(loaded.get("seats")))
 
     # --- MINOR: contradictory --add-seat X --disable-seat X -> validation error
     with crew_config() as proj:
         target = Path(proj) / "c.toml"
         rc, out, err = run(["scaffold-config", "--out", str(target),
-                            "--add-seat", "codex", "--disable-seat", "codex"])
-        check("contradictory --add-seat/--disable-seat codex -> nonzero + stderr, no file",
-              rc != 0 and "codex" in err and not target.exists(),
+                            "--add-seat", "sol", "--disable-seat", "sol"])
+        check("contradictory --add-seat/--disable-seat sol -> nonzero + stderr, no file",
+              rc != 0 and "sol" in err and not target.exists(),
               "nonzero, stderr, no file", f"rc={rc} err={err[:60]} exists={target.exists()}")
 
     # --- MINOR: --repo + existing global + NO --detection -> skipped note ------
@@ -12808,16 +12872,16 @@ def test_scaffold_config():
     # --- MINOR: --repo + global + VALID --detection -> parsed, NOT auto-applied
     with crew_config(glob=multi_global) as proj:
         det = Path(proj) / "doctor.json"
-        write_det(det, absent=["agy"], present=["codex"])
+        write_det(det, absent=["gemini"], present=["sol"])
         rc, out, err = run(["scaffold-config", "--repo", "--out", "-", "--detection", str(det),
-                            "--disable-seat", "codex"])
+                            "--disable-seat", "sol"])
         parsed = _toml.loads(out)  # loads clean
         check("--repo + global + valid --detection: detected-absent agy NOT auto-applied",
-              "available" not in parsed.get("seats", {}).get("agy", {"available": "x"}),
-              "agy untouched by detection", str(parsed.get("seats", {}).get("agy")))
-        check("--repo + global + valid --detection: only explicit --disable-seat codex lands",
-              parsed["seats"]["codex"].get("available") is False,
-              "codex false (explicit)", str(parsed["seats"].get("codex")))
+              "available" not in parsed.get("seats", {}).get("gemini", {"available": "x"}),
+              "agy untouched by detection", str(parsed.get("seats", {}).get("gemini")))
+        check("--repo + global + valid --detection: only explicit --disable-seat sol lands",
+              parsed["seats"]["sol"].get("available") is False,
+              "codex false (explicit)", str(parsed["seats"].get("sol")))
         check("--repo + global + valid --detection: no 'detection skipped' note (flag present)",
               "detection skipped" not in err, "no skip note", err[:80])
 
@@ -12843,7 +12907,7 @@ def test_findings_parser():
 
     # COMPLIANT block [compliant fixture] -> exact findings/criteria/verdict +
     # findings_parsed=True.
-    codex = _fixture_result("compliant", "codex")
+    codex = _fixture_result("compliant", "sol")
     p = findings.parse_seat(codex)
     check("compliant codex: findings_parsed=True, verdict APPROVED, confidence",
           p.findings_parsed and p.verdict == "APPROVED" and p.confidence == "medium",
@@ -12875,7 +12939,7 @@ def test_findings_parser():
           "REVISE + Correctness FAIL", f"v={pp.verdict} c={pp.criteria}")
 
     # REAL-PROSE block [real-prose fixture] -> findings_parsed=False, no metadata.
-    rcodex = _fixture_result("real-prose", "codex")
+    rcodex = _fixture_result("real-prose", "sol")
     pr = findings.parse_seat(rcodex)
     check("real-prose codex: findings_parsed=False, NO metadata (no ## headers)",
           pr.findings_parsed is False and pr.verdict is None
@@ -12883,7 +12947,7 @@ def test_findings_parser():
           "not parsed, no metadata",
           f"parsed={pr.findings_parsed} v={pr.verdict} c={pr.criteria}")
     # never raises on a failed/empty seat.
-    ragy = _fixture_result("real-prose", "agy")
+    ragy = _fixture_result("real-prose", "gemini")
     pa = findings.parse_seat(ragy)
     check("real-prose agy (empty/failed): not parsed, no findings, no raise",
           pa.findings_parsed is False and pa.findings == [],
@@ -13094,7 +13158,7 @@ def test_collect_grouped():
                                           encoding="utf-8")
         return rd
 
-    six = ["codex", "agy", "cursor-auto", "cursor-composer", "opus", "sonnet"]
+    six = ["sol", "gemini", "cursor-auto", "cursor-composer", "opus", "sonnet"]
 
     # --group + --full: writes both; --full byte-equals render_panel; grouped smaller.
     with tempfile.TemporaryDirectory() as td:
@@ -13129,7 +13193,7 @@ def test_collect_grouped():
               "path-only stdout (anchored)", repr(proc.stdout))
         check("grouped digest: shared finding present ONCE as 6/6 with all seats",
               grouped.count("6/6 [MINOR]") == 1
-              and "codex, agy, cursor-auto, cursor-composer, opus, sonnet" in grouped,
+              and "sol, gemini, cursor-auto, cursor-composer, opus, sonnet" in grouped,
               "one 6/6 row", grouped[:80])
         check("grouped digest: a Task-seat-only finding surfaces as ⚠ SINGLETON",
               "⚠ SINGLETON 1/6 [BLOCKING]" in grouped and "(opus)" in grouped,
@@ -13147,7 +13211,7 @@ def test_collect_grouped():
     # denominator vs roster: 6 ran, one partial -> header "6 ran, 5 findings-parsed",
     # partial in roster + RAW, groups /5, excluded from denominator.
     with tempfile.TemporaryDirectory() as td:
-        seats = ["codex", "agy", "cursor-auto", "cursor-composer", "opus", "partial"]
+        seats = ["sol", "gemini", "cursor-auto", "cursor-composer", "opus", "partial"]
         stage(td, seats)
         proc = _run_dispatcher(
             ["collect", "--session-id", "sess", "--seats", ",".join(seats),
@@ -13166,7 +13230,7 @@ def test_collect_grouped():
 
     # zero-compliant [real-prose fixture]: grouped == render_panel + "\n".
     with tempfile.TemporaryDirectory() as td:
-        rseats = ["codex", "agy"]
+        rseats = ["sol", "gemini"]
         stage(td, rseats, kind="real-prose")
         proc = _run_dispatcher(
             ["collect", "--session-id", "sess", "--seats", ",".join(rseats),
@@ -13194,32 +13258,32 @@ def test_collect_grouped():
 
     # seat order: VERDICTS roster follows --seats order, full names.
     with tempfile.TemporaryDirectory() as td:
-        order = ["sonnet", "codex", "opus"]
+        order = ["sonnet", "sol", "opus"]
         stage(td, order)
         _run_dispatcher(
             ["collect", "--session-id", "sess", "--seats", ",".join(order),
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         roster = [ln for ln in dig.splitlines() if ln.startswith("- sonnet")
-                  or ln.startswith("- codex") or ln.startswith("- opus")]
-        check("seat order: VERDICTS roster follows --seats order (sonnet, codex, opus)",
-              roster[0].startswith("- sonnet") and roster[1].startswith("- codex")
+                  or ln.startswith("- sol") or ln.startswith("- opus")]
+        check("seat order: VERDICTS roster follows --seats order (sonnet, sol, opus)",
+              roster[0].startswith("- sonnet") and roster[1].startswith("- sol")
               and roster[2].startswith("- opus"), "roster order", str(roster))
 
     # dotted Task seat (BLOCKING-B): opus-46 passes charset guard + labels opus-46;
     # raw dot opus-4.6 is REJECTED.
     with tempfile.TemporaryDirectory() as td:
-        rd = stage(td, ["codex", "opus"])
+        rd = stage(td, ["sol", "opus"])
         (rd / "opus-46.json").write_text((rd / "opus.json").read_text(), encoding="utf-8")
         proc = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus-46",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus-46",
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
-        check("dotted seat: collect --seats codex,opus-46 succeeds + labels opus-46",
+        check("dotted seat: collect --seats sol,opus-46 succeeds + labels opus-46",
               proc.returncode == 0 and "- opus-46  " in dig, "opus-46 labeled",
               f"rc={proc.returncode}")
         proc2 = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus-4.6",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus-4.6",
              "--group", "-o", "x.md"], cwd=td, timeout=30)
         check("dotted seat: a RAW dot (opus-4.6) is rejected by the charset guard",
               proc2.returncode == 2, "exit 2", f"rc={proc2.returncode}")
@@ -13232,17 +13296,17 @@ def test_collect_grouped():
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         check("mixed seat-kinds: subprocess + Task seats share the 6/6 group",
-              "6/6 [MINOR]" in dig and "opus" in dig and "codex" in dig,
+              "6/6 [MINOR]" in dig and "opus" in dig and "sol" in dig,
               "shared group across kinds", "?")
 
     # Task seat with no usable block -> SKIPPED, excluded from denominator.
     with tempfile.TemporaryDirectory() as td:
-        rd = stage(td, ["codex", "opus"])
+        rd = stage(td, ["sol", "opus"])
         skipped = ProviderResult(name="sonnet", model=None, ok=False, output="",
                                  error="skipped: no result", elapsed=0.0)
         (rd / "sonnet.json").write_text(json.dumps(skipped.to_dict()), encoding="utf-8")
         _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus,sonnet",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus,sonnet",
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         # A SKIPPED seat never RAN -> excluded from the ran-count R (and from RAW),
@@ -13261,18 +13325,18 @@ def test_collect_grouped():
     with tempfile.TemporaryDirectory() as td:
         rd = Path(td) / ".crew" / "reviews" / "sess"
         rd.mkdir(parents=True)
-        sub_block = ProviderResult(name="codex", model=None, ok=True, error=None, elapsed=0.0,
+        sub_block = ProviderResult(name="sol", model=None, ok=True, error=None, elapsed=0.0,
             output="## VERDICT\nREVISE\n## FINDINGS\n- [BLOCKING] x.py:1 — subprocess lone dissent\n")
         task_block = ProviderResult(name="opus", model=None, ok=True, error=None, elapsed=0.0,
             output="## VERDICT\nAPPROVED\n## FINDINGS\n- [MINOR] y.py:1 — task lone dissent\n")
-        (rd / "codex.json").write_text(json.dumps(sub_block.to_dict()), encoding="utf-8")
+        (rd / "sol.json").write_text(json.dumps(sub_block.to_dict()), encoding="utf-8")
         (rd / "opus.json").write_text(json.dumps(task_block.to_dict()), encoding="utf-8")
         _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus",
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         check("singleton seat-kind-blind: subprocess BLOCKING + Task MINOR both ⚠ SINGLETON",
-              dig.count("⚠ SINGLETON") == 2 and "(codex)" in dig and "(opus)" in dig,
+              dig.count("⚠ SINGLETON") == 2 and "(sol)" in dig and "(opus)" in dig,
               "two singletons", "?")
 
     # BUG-CLASS end-to-end: a MIXED tagged+prose seat loses NOTHING — both the
@@ -13280,15 +13344,15 @@ def test_collect_grouped():
     with tempfile.TemporaryDirectory() as td:
         rd = Path(td) / ".crew" / "reviews" / "sess"
         rd.mkdir(parents=True)
-        mixed = ProviderResult(name="codex", model=None, ok=True, error=None, elapsed=0.0,
+        mixed = ProviderResult(name="sol", model=None, ok=True, error=None, elapsed=0.0,
             output="## FINDINGS\n- [BLOCKING] a.py:1 — tagged finding here\n"
                    "the error handling in bar.py is ALSO weak and untagged\n")
         compliant = ProviderResult(name="opus", model=None, ok=True, error=None, elapsed=0.0,
             output="## VERDICT\nAPPROVED\n## FINDINGS\n- [MINOR] z.py:1 — minor nit\n")
-        (rd / "codex.json").write_text(json.dumps(mixed.to_dict()), encoding="utf-8")
+        (rd / "sol.json").write_text(json.dumps(mixed.to_dict()), encoding="utf-8")
         (rd / "opus.json").write_text(json.dumps(compliant.to_dict()), encoding="utf-8")
         _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus",
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         raw_section = dig.split("## RAW / UNPARSED SEATS", 1)[1]
@@ -13299,9 +13363,9 @@ def test_collect_grouped():
 
     # --group with --full sibling AND a --full WITHOUT --group warning.
     with tempfile.TemporaryDirectory() as td:
-        stage(td, ["codex", "opus"])
+        stage(td, ["sol", "opus"])
         proc = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,opus",
+            ["collect", "--session-id", "sess", "--seats", "sol,opus",
              "--full", ".crew/reviews/sess/panel-full.md"], cwd=td, timeout=30)
         check("collect --full WITHOUT --group: warns on stderr, writes no sibling",
               proc.returncode == 0 and "warning" in proc.stderr.lower()
@@ -13311,9 +13375,9 @@ def test_collect_grouped():
 
     # --report-unparsed: identifies the partial (non-compliant) seat only.
     with tempfile.TemporaryDirectory() as td:
-        stage(td, ["codex", "partial", "opus"])
+        stage(td, ["sol", "partial", "opus"])
         proc = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial,opus",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial,opus",
              "--report-unparsed"], cwd=td, timeout=30)
         check("--report-unparsed: lists ONLY the non-compliant seat (partial)",
               proc.returncode == 0 and proc.stdout.strip() == "partial",
@@ -13324,7 +13388,7 @@ def test_collect_grouped():
         # combining query mode with digest-shaping flags warns loudly on stderr
         # (stdout still carries ONLY the seat names — nothing is written).
         wproc = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial,opus",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial,opus",
              "--report-unparsed", "--group",
              "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         check("--report-unparsed + --group/-o: stderr warns, stdout names only, "
@@ -13339,7 +13403,7 @@ def test_collect_grouped():
     # ORIGINAL output is PRESERVED byte-intact; a repaired (now-compliant) seat
     # groups normally.
     with tempfile.TemporaryDirectory() as td:
-        rd = stage(td, ["codex", "partial"])
+        rd = stage(td, ["sol", "partial"])
         repl = ("## VERDICT\nREVISE\n## FINDINGS\n"
                 "- [BLOCKING] cli.py:1600 — collect drops prose. WHY: no fallback. FIX: raw.\n"
                 "## CONFIDENCE\nmedium\n")
@@ -13365,7 +13429,7 @@ def test_collect_grouped():
               "round-trip", "?")
         # the repaired seat now parses + groups (grouping reads repaired_output).
         chk = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial",
              "--report-unparsed"], cwd=td, timeout=30)
         check("repair-seat: repaired seat is now findings-parsed (report-unparsed empty)",
               chk.stdout.strip() == "", "no unparsed left", repr(chk.stdout))
@@ -13387,8 +13451,8 @@ def test_collect_grouped():
         seat = ProviderResult(name="partial", model="gpt-5", ok=True,
                               output=original_out, error=None, elapsed=1.0)
         (rd / "partial.json").write_text(json.dumps(seat.to_dict()), encoding="utf-8")
-        codex_seat = _fixture_result("compliant", "codex")
-        (rd / "codex.json").write_text(json.dumps(codex_seat.to_dict()), encoding="utf-8")
+        codex_seat = _fixture_result("compliant", "sol")
+        (rd / "sol.json").write_text(json.dumps(codex_seat.to_dict()), encoding="utf-8")
         # a LOSSY-but-VALID repair: parses, but keeps only ONE of the two findings.
         lossy = ("## VERDICT\nREVISE\n## FINDINGS\n"
                  "- [BLOCKING] auth.py:10 — token is logged in plaintext\n"
@@ -13405,7 +13469,7 @@ def test_collect_grouped():
               "original preserved, repaired stored", f"rc={rproc.returncode}")
         # grouped digest uses the repaired (lossy) text; --full uses the original.
         _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial",
              "--group", "-o", ".crew/reviews/sess/panel.md",
              "--full", ".crew/reviews/sess/panel-full.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
@@ -13425,7 +13489,7 @@ def test_collect_grouped():
               and "retry loop never backs off" in full,
               "dropped finding survives in --full", "?")
         # and --full renders the ORIGINAL, not the repaired text.
-        results = [_fixture_result("compliant", "codex"),
+        results = [_fixture_result("compliant", "sol"),
                    ProviderResult.from_dict(after)]
         check("repair-seat (lossy): --full byte-equals render_panel over ORIGINAL output",
               full == render.render_panel(results) + "\n",
@@ -13434,7 +13498,7 @@ def test_collect_grouped():
     # repair-seat FAITHFUL repair (parses, same findings): grouped uses it, --full
     # still shows the original, the new field round-trips.
     with tempfile.TemporaryDirectory() as td:
-        rd = stage(td, ["codex", "partial"])
+        rd = stage(td, ["sol", "partial"])
         original_out = json.loads((rd / "partial.json").read_text())["output"]
         faithful = ("## VERDICT\nREVISE\n## CRITERIA\n- Correctness: FAIL\n"
                     "## FINDINGS\n- [BLOCKING] cli.py:1600 — collect can drop "
@@ -13450,7 +13514,7 @@ def test_collect_grouped():
               fproc.returncode == 0 and after["output"] == original_out
               and after["repaired_output"] == faithful, "faithful stored", "?")
         _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial",
              "--group", "-o", ".crew/reviews/sess/panel.md",
              "--full", ".crew/reviews/sess/panel-full.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
@@ -13469,7 +13533,7 @@ def test_collect_grouped():
     # overwritten by a degraded haiku rewrite). RAW/full shows the seat's GENUINE
     # review verbatim; the bad replacement text must NOT appear anywhere.
     with tempfile.TemporaryDirectory() as td:
-        rd = stage(td, ["codex", "partial"])
+        rd = stage(td, ["sol", "partial"])
         original = json.loads((rd / "partial.json").read_text())["output"]
         bad = Path(td) / "bad.txt"
         bad.write_text("still just prose, no schema headers at all\n", encoding="utf-8")
@@ -13487,7 +13551,7 @@ def test_collect_grouped():
               after == original and "still just prose" not in after,
               "original preserved", repr(after[:60]))
         proc = _run_dispatcher(
-            ["collect", "--session-id", "sess", "--seats", "codex,partial",
+            ["collect", "--session-id", "sess", "--seats", "sol,partial",
              "--group", "-o", ".crew/reviews/sess/panel.md"], cwd=td, timeout=30)
         dig = (Path(td) / ".crew/reviews/sess/panel.md").read_text()
         check("repair-seat: STILL-non-compliant after repair -> RAW shows ORIGINAL, "
@@ -13718,14 +13782,14 @@ def test_persist_seat():
         check("overwrite: second persist replaces stale text",
               data.get("output") == "SECOND", "SECOND", str(data.get("output")))
 
-    # 7. Integration: persist "sonnet" + a fixture codex.json, then grouped collect
+    # 7. Integration: persist "sonnet" + a fixture sol.json, then grouped collect
     #    -> exit 0 and "- sonnet" in the VERDICTS roster (persisted seat flows
     #    through the SAME grouped collect).
     with tempfile.TemporaryDirectory() as td:
         rd = Path(td) / ".crew" / "reviews" / "S"
         rd.mkdir(parents=True, exist_ok=True)
-        (rd / "codex.json").write_text(
-            (FIXTURES_DIR / "compliant" / "codex.json").read_text(encoding="utf-8"),
+        (rd / "sol.json").write_text(
+            (FIXTURES_DIR / "compliant" / "sol.json").read_text(encoding="utf-8"),
             encoding="utf-8")
         sonnet_text = _fixture_result("compliant", "sonnet").output
         src = Path(td) / "sonnet.txt"
@@ -13734,7 +13798,7 @@ def test_persist_seat():
             ["persist-seat", "sonnet", "--session-id", "S", "--model", "sonnet",
              "-f", str(src)], cwd=td, timeout=30)
         cp = _run_dispatcher(
-            ["collect", "--session-id", "S", "--seats", "codex,sonnet", "--group",
+            ["collect", "--session-id", "S", "--seats", "sol,sonnet", "--group",
              "-o", ".crew/reviews/S/panel.md"], cwd=td, timeout=30)
         dig = (rd / "panel.md").read_text(encoding="utf-8") if (rd / "panel.md").exists() else ""
         check("integration: persist + grouped collect exit 0",
@@ -13841,7 +13905,7 @@ def test_persist_seat_scribe_gate_inputs():
         tdp = Path(td)
         _write_plan(tdp)
         prep = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--task-seats", "opus,sonnet", "--session-id", "S"],
             cwd=td, timeout=30)
         o = json.loads(prep.stdout) if prep.returncode == 0 else {}
@@ -13913,7 +13977,7 @@ def test_persist_seat_verify():
         tdp = Path(td)
         _write_plan(tdp)
         prep = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--task-seats", "opus,sonnet", "--session-id", "S"],
             cwd=td, timeout=30)
         prep_data = json.loads(prep.stdout) if prep.returncode == 0 else {}
@@ -14262,7 +14326,7 @@ def test_process_group_reaping():
                   "grandchild PID dead", f"gc_pid={gc_pid} reaped={reaped}")
 
     # codex / cursor pass the caller timeout straight through.
-    _run_case("codex", "codex",
+    _run_case("sol", "codex",
               lambda t: CodexProvider().run("PROMPT", timeout=t), timeout=2)
     _run_case("cursor", "agent",
               lambda t: CursorProvider("cursor-test", "some-model").run("PROMPT", timeout=t),
@@ -14272,9 +14336,9 @@ def test_process_group_reaping():
     # so the config's print_timeout reaches the seat (a bare AgyProvider() no
     # longer reads config).
     from multiagent.providers import get_provider as _get_provider  # noqa: E402
-    _run_case("agy", "agy",
-              lambda t: _get_provider("agy").run("PROMPT", timeout=t),
-              timeout=1, config_toml='[seats.agy]\nprint_timeout = "1s"\n')
+    _run_case("gemini", "agy",
+              lambda t: _get_provider("gemini").run("PROMPT", timeout=t),
+              timeout=1, config_toml='[seats.gemini]\nprint_timeout = "1s"\n')
 
 
 # =============================================================================
@@ -14285,7 +14349,7 @@ _ROSTER_FIXTURES = TESTS_DIR / "fixtures" / "seat-roster"
 
 # The built-in subprocess panel: what a bare `crew seats` must print, and what
 # _resolve_seats(None) must return, on a machine with no crew config at all.
-_BUILTIN_FIVE = ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"]
+_BUILTIN_SUBPROCESS = ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
 
 # Fixed in BOTH the committed capture and the verify below: review-prep's
 # prompt_path embeds the session segment, so a run under a different id could
@@ -14335,10 +14399,11 @@ def test_seat_roster_drift_guard():
     # rather than derived from the same dicts it checks, so a change to how the
     # roster is assembled fails HERE, naming the seat that moved.
     expected_subprocess = [
-        ("codex",           "CodexProvider",  "gpt-5.6-sol",           False),
-        ("codex-luna",      "CodexProvider",  "gpt-5.6-luna",          False),
-        ("codex-terra",     "CodexProvider",  "gpt-5.6-terra",         True),
-        ("agy",             "AgyProvider",    "Gemini 3.1 Pro (High)", False),
+        ("astra",           "CodexProvider",  "gpt-6-astra",           False),
+        ("sol",             "CodexProvider",  "gpt-6-sol",             False),
+        ("luna",            "CodexProvider",  "gpt-6-luna",            False),
+        ("terra",           "CodexProvider",  "gpt-5.6-terra",         True),
+        ("gemini",          "AgyProvider",    "Gemini 3.1 Pro (High)", False),
         ("cursor-gpt",      "CursorProvider", "gpt-5.5-extra-high",    True),
         ("cursor-gemini",   "CursorProvider", "gemini-3.1-pro",        True),
         ("cursor-glm",      "CursorProvider", "glm-5.2-max",           True),
@@ -14385,9 +14450,9 @@ def test_seat_roster_drift_guard():
 
     # --- 3. All five presets, verbatim ---------------------------------------
     expected_presets = {
-        "full": ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer",
+        "full": ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer",
                  "opus", "sonnet"],
-        "quick": ["codex", "sonnet"],
+        "quick": ["astra", "sol", "sonnet"],
         "lite": ["opus", "sonnet"],
         "solo": ["opus"],
         "cursor": ["cursor"],  # the literal group token, unexpanded
@@ -14405,23 +14470,23 @@ def test_seat_roster_drift_guard():
     # is the behavior.
     with crew_config():
         resolved = cli._resolve_seats(None)
-    check("_resolve_seats(None) == the built-in five (isolated config)",
-          resolved == _BUILTIN_FIVE, str(_BUILTIN_FIVE), str(resolved))
+    check("_resolve_seats(None) == the built-in subprocess seats (isolated config)",
+          resolved == _BUILTIN_SUBPROCESS, str(_BUILTIN_SUBPROCESS), str(resolved))
     check("no opt-in premium seat rides the default panel",
-          not ({"codex-terra", "cursor-gpt", "cursor-gemini", "cursor-glm",
-                "cursor-grok", "fable"} & set(resolved)) and "agy" in resolved,
-          "no opt-in seat, agy present", str(resolved))
+          not ({"terra", "cursor-gpt", "cursor-gemini", "cursor-glm",
+                "cursor-grok", "fable"} & set(resolved)) and "gemini" in resolved,
+          "no opt-in seat, gemini present", str(resolved))
 
     # The isolation above is what makes those two assertions mean anything: with
     # a config present, the SAME call answers with the configured roster instead.
     # Proving that here keeps the isolation from being mistaken for boilerplate
     # and quietly dropped.
     with crew_config(glob='default_panel = "personal"\n'
-                          '[panels]\npersonal = ["codex", "codex-terra", "opus"]\n'):
+                          '[panels]\npersonal = ["sol", "terra", "opus"]\n'):
         configured = cli._resolve_seats(None)
     check("a global config REDEFINES that same resolution (isolation is load-bearing)",
-          configured == ["codex", "codex-terra"] and configured != _BUILTIN_FIVE,
-          "['codex', 'codex-terra']", str(configured))
+          configured == ["sol", "terra"] and configured != _BUILTIN_SUBPROCESS,
+          "['sol', 'terra']", str(configured))
 
     # --- 4b. The cursor GROUP token expands to the SORTED cursor seats --------
     # The fan-out order for `--seats cursor` is stable by name (not by catalog
@@ -14496,11 +14561,73 @@ def test_seat_roster_drift_guard():
           f"{sorted(det['subprocess'])} / {sorted(det['task'])}")
 
 
+def test_channel_group_tokens():
+    """Every external channel name is a group token: no seat is named after a
+    channel, so `codex`, `agy` and `cursor` each expand to that channel's seats,
+    work as a panel name, and are refused as a seat table name."""
+    log_section("channel group tokens (codex / agy / cursor)")
+    import io  # noqa: E402
+    from contextlib import redirect_stderr  # noqa: E402
+    from multiagent import cli, config, seats  # noqa: E402
+
+    with crew_config():
+        groups = seats.group_tokens()
+        check("group tokens == the three external channels",
+              set(groups) == {"codex", "agy", "cursor"}
+              and seats.group_token_names() == {"codex", "agy", "cursor"},
+              "{codex, agy, cursor}", str(sorted(groups)))
+        check("--seats codex expands to every codex seat, sorted (opt-in terra included)",
+              cli._expand_seat_groups(["codex"]) == ["astra", "luna", "sol", "terra"],
+              "['astra', 'luna', 'sol', 'terra']", str(cli._expand_seat_groups(["codex"])))
+        check("--seats agy expands to the gemini seat",
+              cli._expand_seat_groups(["agy"]) == ["gemini"],
+              "['gemini']", str(cli._expand_seat_groups(["agy"])))
+
+        cli._warned.discard("unknown-panel:codex")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            panel = cli._panel_seat_list("codex")
+        check("--panel codex resolves to the codex group, not the `full` fallback",
+              panel == ["codex"] and "falling back" not in err.getvalue(),
+              "['codex'], no fallback warn", f"{panel} err={err.getvalue()!r}")
+        check("--panel agy (debate resolver) resolves to the gemini seat only",
+              cli._resolve_debate_seats("agy", None) == ["gemini"],
+              "['gemini']", str(cli._resolve_debate_seats("agy", None)))
+        check("explicit debate --seats codex,opus expands the token, keeps opus",
+              cli._resolve_debate_seats(None, "codex,opus")
+              == ["astra", "luna", "sol", "terra", "opus"],
+              "codex seats + opus", str(cli._resolve_debate_seats(None, "codex,opus")))
+
+    with crew_config(project='default_panel = "codex"\n'):
+        check("default_panel accepts a channel group token",
+              config.default_panel() == "codex", "codex", str(config.default_panel()))
+
+    for name in ("codex", "agy"):
+        err = io.StringIO()
+        with crew_config(glob=f'[seats.{name}]\nvia = ["{name}"]\nmodel = "m"\n'), \
+                redirect_stderr(err):
+            catalog = seats.merged_catalog()
+        check(f"a [seats.{name}] table is refused as reserved (a channel group token)",
+              name not in catalog and "group token" in err.getvalue(),
+              "seat absent + reserved warn", f"present={name in catalog} err={err.getvalue()!r}")
+
+    rerouted = "".join(f'[seats.{n}]\nvia = ["cursor"]\n'
+                       for n in ("astra", "sol", "luna", "terra"))
+    with crew_config(glob=rerouted):
+        cli._warned.discard("empty-group:codex")
+        err = io.StringIO()
+        with redirect_stderr(err):
+            expanded = cli._expand_seat_groups(["codex"])
+        check("a group whose channel carries no seat expands to nothing with a note",
+              expanded == [] and "matches no seat" in err.getvalue(),
+              "[] + one-line note", f"{expanded} err={err.getvalue()!r}")
+
+
 def test_config_declared_seats():
     """A seat that exists NOWHERE in the Python source registers, on EVERY
     provider kind, from a config file alone (the headline capability).
 
-    Every seat here has a FRESH name: a shipped name (codex, agy) would be a TUNE
+    Every seat here has a FRESH name: a shipped name (sol, gemini) would be a TUNE
     of an existing seat, not a declaration. demo-cursor is deliberately NOT named
     cursor-* so its group membership can only come from the provider KIND, never a
     startswith("cursor-") prefix (a cursor-demo name would pass vacuously)."""
@@ -14516,14 +14643,14 @@ def test_config_declared_seats():
 
     declared = (
         '[seats.demo-cursor]\nprovider = "cursor"\nmodel = "composer-2.5"\n\n'
-        '[seats.codex-demo]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n'
+        '[seats.codex-demo]\nprovider = "codex"\nmodel = "gpt-6-sol"\n'
         'reasoning_effort = "high"\n\n'
         '[seats.agy-demo]\nprovider = "agy"\nmodel = "Gemini 3.1 Pro (High)"\n'
         'print_timeout = "3m"\n\n'
         '[seats.opus-demo]\nprovider = "claude-code"\nmodel = "haiku"\n'
     )
     names = ("demo-cursor", "codex-demo", "agy-demo", "opus-demo")
-    models = {"demo-cursor": "composer-2.5", "codex-demo": "gpt-5.6-sol",
+    models = {"demo-cursor": "composer-2.5", "codex-demo": "gpt-6-sol",
               "agy-demo": "Gemini 3.1 Pro (High)", "opus-demo": "haiku"}
 
     with global_home(declared):
@@ -14615,8 +14742,8 @@ def test_config_declared_seats():
         check("codex-demo reasoning_effort ROUTES to argv "
               "(-c model_reasoning_effort=high) and its model too",
               "model_reasoning_effort=high" in cargs
-              and "--model" in cargs and "gpt-5.6-sol" in cargs,
-              "model_reasoning_effort=high + --model gpt-5.6-sol", str(cargs))
+              and "--model" in cargs and "gpt-6-sol" in cargs,
+              "model_reasoning_effort=high + --model gpt-6-sol", str(cargs))
         aargs, _ = _capture_argv("agy-demo", "agy")
         check("agy-demo print_timeout ROUTES to argv (--print-timeout 3m)",
               "--print-timeout" in aargs and "3m" in aargs,
@@ -14696,11 +14823,11 @@ def test_config_declared_negative():
     # A wrong-TYPE provider. On a SHIPPED seat the bad key is dropped and the seat
     # keeps its shipped provider (field-level). On a DECLARED seat that same bad
     # type leaves it with no provider at all, so the whole seat drops (seat-level).
-    cat, warn, full = load(glob='[seats.codex]\nprovider = 123\n')
+    cat, warn, full = load(glob='[seats.sol]\nprovider = 123\n')
     check("shipped seat + bad-type provider: KEY dropped, seat SURVIVES as codex",
-          "codex" in cat and cat["codex"].provider == "codex" and "codex" in full
+          "sol" in cat and cat["sol"].provider == "codex" and "sol" in full
           and "provider" in warn,
-          "codex survives, full unchanged, warn", str(cat.get("codex")))
+          "codex survives, full unchanged, warn", str(cat.get("sol")))
     cat, warn, full = load(glob='[seats.brandnew]\nprovider = 123\n')
     check("declared seat + SAME bad-type provider: WHOLE SEAT dropped (seat-level)",
           "brandnew" not in cat, "absent", "present")
@@ -14709,14 +14836,14 @@ def test_config_declared_negative():
     # (repo/global over shipped) for provider like any other key, so a config
     # layer can repurpose a shipped seat's provider. The seat survives and stays
     # in full; only a wrong-TYPE or unknown-kind value is a drop.
-    cat, warn, full = load(glob='[seats.codex]\nprovider = "agy"\n')
-    check("shipped [seats.codex] provider='agy': per-key override, codex stays in full",
-          cat["codex"].provider == "agy" and "codex" in full,
-          "codex provider overridden to agy, still in full", str(cat.get("codex")))
+    cat, warn, full = load(glob='[seats.sol]\nprovider = "agy"\n')
+    check("shipped [seats.sol] provider='agy': per-key override, codex stays in full",
+          cat["sol"].provider == "agy" and "sol" in full,
+          "codex provider overridden to agy, still in full", str(cat.get("sol")))
 
     # --- wrong type on EVERY tune key of a SHIPPED seat: key dropped, shipped
     #     value kept, codex stays in full (field-level, one row per key). ---
-    base_codex = load()[0]["codex"]
+    base_codex = load()[0]["sol"]
     for body, key in (
         ("model = 123", "model"),
         ('opt_in = "yes"', "opt_in"),
@@ -14724,14 +14851,14 @@ def test_config_declared_negative():
         ("reasoning_effort = 5", "reasoning_effort"),
         ("print_timeout = true", "print_timeout"),
     ):
-        cat, warn, full = load(glob=f"[seats.codex]\n{body}\n")
-        kept = (cat["codex"].model == base_codex.model
-                and cat["codex"].opt_in is False
-                and cat["codex"].available is True)
+        cat, warn, full = load(glob=f"[seats.sol]\n{body}\n")
+        kept = (cat["sol"].model == base_codex.model
+                and cat["sol"].opt_in is False
+                and cat["sol"].available is True)
         check(f"shipped codex bad-type {key}: key dropped, shipped value kept, codex in full",
-              kept and "codex" in full and key in warn,
+              kept and "sol" in full and key in warn,
               "shipped value kept + warn + in full",
-              f"spec={cat.get('codex')} warn={warn[:80]!r}")
+              f"spec={cat.get('sol')} warn={warn[:80]!r}")
 
     # --- seat-level drops (declared seat only): each bad input drops the WHOLE
     #     seat with a warn, and the panel still resolves. ---
@@ -14747,7 +14874,7 @@ def test_config_declared_negative():
     for label, body, name in seat_level:
         cat, warn, full = load(glob=body)
         check(f"declared seat dropped + panel still resolves: {label}",
-              name not in cat and warn.strip() != "" and "codex" in full,
+              name not in cat and warn.strip() != "" and "sol" in full,
               "seat dropped, warn, panel intact",
               f"present={name in cat} warn={warn[:70]!r}")
 
@@ -14767,50 +14894,50 @@ def test_config_declared_negative():
     for nm in ("a.b", "a b", "a+b", "café", "../x", "a/b", ".", "..", ""):
         cat, warn, full = load(glob=f'[seats."{nm}"]\nprovider = "codex"\n')
         check(f"unsafe seat name {nm!r} rejected (name != slug, or empty)",
-              nm not in cat and "codex" in full,
+              nm not in cat and "sol" in full,
               "name rejected, shipped codex intact", f"present={nm in cat}")
     cat, warn, full = load(glob='[seats.""]\nprovider = "codex"\n')
     check("empty seat name [seats.\"\"] does NOT slug to 'seat' and register",
           "" not in cat and "seat" not in cat,
           "empty rejected, no 'seat' seat", f"empty_in={'' in cat} seat_in={'seat' in cat}")
 
-    # --- the compatibility hinge: a provider-LESS [seats.codex] TUNES the shipped
+    # --- the compatibility hinge: a provider-LESS [seats.sol] TUNES the shipped
     #     seat (which stays declared=False), registers NOTHING new, and codex
     #     STAYS in full. "declared" means "absent from the shipped catalog",
     #     NOT "came from config". ---
     no_config_n = len(load()[0])
-    cat, warn, full = load(glob='[seats.codex]\nmodel = "gpt-5.6-sol"\n')
-    check("provider-less [seats.codex] tunes codex (declared=False), adds no seat, stays in full",
-          "codex" in cat and cat["codex"].declared is False and "codex" in full
+    cat, warn, full = load(glob='[seats.sol]\nmodel = "gpt-6-sol"\n')
+    check("provider-less [seats.sol] tunes codex (declared=False), adds no seat, stays in full",
+          "sol" in cat and cat["sol"].declared is False and "sol" in full
           and len(cat) == no_config_n,
           "codex tuned + in full + no new seat + still shipped",
-          f"declared={cat.get('codex')} n={len(cat)} vs {no_config_n}")
+          f"declared={cat.get('sol')} n={len(cat)} vs {no_config_n}")
 
-    # --- collision matrix: codex/agy are SEATS, not group tokens, so they pass
+    # --- collision matrix: sol/gemini are SEATS, not group tokens, so they pass
     #     through _expand_seat_groups unchanged; full/quick resolve to the pinned
     #     roster. ---
     with crew_config():
-        check("_expand_seat_groups(['codex']) == ['codex'] (a seat, not a token)",
-              cli._expand_seat_groups(["codex"]) == ["codex"],
-              "['codex']", str(cli._expand_seat_groups(["codex"])))
-        check("_expand_seat_groups(['agy']) == ['agy']",
-              cli._expand_seat_groups(["agy"]) == ["agy"],
-              "['agy']", str(cli._expand_seat_groups(["agy"])))
+        check("_expand_seat_groups(['sol']) == ['sol'] (a seat, not a token)",
+              cli._expand_seat_groups(["sol"]) == ["sol"],
+              "['sol']", str(cli._expand_seat_groups(["sol"])))
+        check("_expand_seat_groups(['gemini']) == ['gemini']",
+              cli._expand_seat_groups(["gemini"]) == ["gemini"],
+              "['gemini']", str(cli._expand_seat_groups(["gemini"])))
         panels = seats.merged_panels()
         check("full/quick resolve to the exact pinned roster",
-              panels["full"] == ["codex", "codex-luna", "agy", "cursor-auto",
+              panels["full"] == ["astra", "sol", "luna", "gemini", "cursor-auto",
                                  "cursor-composer", "opus", "sonnet"]
-              and panels["quick"] == ["codex", "sonnet"],
+              and panels["quick"] == ["astra", "sol", "sonnet"],
               "pinned full + quick", f"{panels['full']} / {panels['quick']}")
 
     # --- cross-layer resolution (per-key, repo over global) -------------------
     # global DECLARES a provider, repo TUNES a model: the effective table is the
     # single arbiter, so the seat registers with BOTH.
     cat, warn, full = load(glob='[seats.xseat]\nprovider = "codex"\n',
-                           project='[seats.xseat]\nmodel = "gpt-5.6-sol"\n')
+                           project='[seats.xseat]\nmodel = "gpt-6-sol"\n')
     check("cross-layer: global declares provider, repo tunes model -> registers with both",
           "xseat" in cat and cat["xseat"].provider == "codex"
-          and cat["xseat"].model == "gpt-5.6-sol",
+          and cat["xseat"].model == "gpt-6-sol",
           "xseat codex + model", str(cat.get("xseat")))
     # both layers declare in AGREEMENT.
     cat, warn, full = load(glob='[seats.yseat]\nprovider = "cursor"\n',
@@ -14819,10 +14946,10 @@ def test_config_declared_negative():
           "yseat" in cat and cat["yseat"].provider == "cursor",
           "yseat cursor", str(cat.get("yseat")))
     # a NON-provider cross-layer conflict resolves repo-over-global, silently.
-    cat, warn, full = load(glob='[seats.zseat]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n',
-                           project='[seats.zseat]\nprovider = "codex"\nmodel = "gpt-5.6-luna"\n')
+    cat, warn, full = load(glob='[seats.zseat]\nprovider = "codex"\nmodel = "gpt-6-sol"\n',
+                           project='[seats.zseat]\nprovider = "codex"\nmodel = "gpt-6-luna"\n')
     check("cross-layer non-provider conflict resolves repo-over-global, silently",
-          cat.get("zseat") and cat["zseat"].model == "gpt-5.6-luna" and "model" not in warn,
+          cat.get("zseat") and cat["zseat"].model == "gpt-6-luna" and "model" not in warn,
           "repo model wins, no warn",
           f"model={cat.get('zseat') and cat['zseat'].model} warn={warn[:60]!r}")
 
@@ -14896,12 +15023,12 @@ def test_config_split_seat_layers():
 
     # Precedence unchanged: a key present in BOTH layers still resolves
     # repo-over-global after the deferral fold.
-    cat, warn = load(glob='[seats.splitseat]\nmodel = "gpt-5.6-sol"\n',
+    cat, warn = load(glob='[seats.splitseat]\nmodel = "gpt-6-sol"\n',
                      project='[seats.splitseat]\nprovider = "codex"\n'
-                             'model = "gpt-5.6-luna"\n')
+                             'model = "gpt-6-luna"\n')
     check("split seat: repo key still wins over the deferred global key",
-          cat.get("splitseat") and cat["splitseat"].model == "gpt-5.6-luna",
-          "gpt-5.6-luna", str(cat.get("splitseat") and cat["splitseat"].model))
+          cat.get("splitseat") and cat["splitseat"].model == "gpt-6-luna",
+          "gpt-6-luna", str(cat.get("splitseat") and cat["splitseat"].model))
 
     # A provider-less row NO layer ever completes is still the typo'd-name case:
     # dropped with the same one-time warn as before.
@@ -14948,8 +15075,8 @@ def test_config_split_seat_layers():
             return cat, panels, buf.getvalue()
 
     cat2, panels2, warn2 = load_both(
-        glob='[panels]\nclash = ["codex"]\n\n'
-             '[seats.clash]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n')
+        glob='[panels]\nclash = ["sol"]\n\n'
+             '[seats.clash]\nprovider = "codex"\nmodel = "gpt-6-sol"\n')
     check("[panels] row named after a declared seat: seat registers, panel dropped",
           cat2.get("clash") is not None and "clash" not in panels2
           and "the seat wins" in warn2,
@@ -14959,26 +15086,26 @@ def test_config_split_seat_layers():
     # the final catalog+panels state is consistent (nothing half-alive).
     cat2, panels2, warn2 = load_both(
         glob='[panels]\nselfref = ["selfref"]\n\n'
-             '[seats.selfref]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n')
+             '[seats.selfref]\nprovider = "codex"\nmodel = "gpt-6-sol"\n')
     check("self-referential [panels] row: seat survives, panel dropped",
           cat2.get("selfref") is not None and "selfref" not in panels2,
           "seat in catalog, panel absent",
           f"seat={'selfref' in cat2} panel={'selfref' in panels2}")
     # A [panels] row named after a SHIPPED seat is dropped the same way.
-    cat2, panels2, warn2 = load_both(glob='[panels]\ncodex = ["opus"]\n')
+    cat2, panels2, warn2 = load_both(glob='[panels]\nsol = ["opus"]\n')
     check("[panels] row named after a shipped seat: panel dropped, seat intact",
-          cat2.get("codex") is not None and "codex" not in panels2
+          cat2.get("sol") is not None and "sol" not in panels2
           and "the seat wins" in warn2,
-          "codex seat intact, panel absent",
-          f"seat={'codex' in cat2} panel={'codex' in panels2}")
+          "sol seat intact, panel absent",
+          f"seat={'sol' in cat2} panel={'sol' in panels2}")
 
     # declared marks catalog ABSENCE, not config contact: tuning a shipped seat
     # must not flip it (the scaffold filter and premium-off derivation key on it).
-    cat, warn = load(glob='[seats.codex]\nreasoning_effort = "high"\n')
+    cat, warn = load(glob='[seats.sol]\nreasoning_effort = "high"\n')
     check("tuned SHIPPED seat keeps declared=False",
-          cat.get("codex") and cat["codex"].declared is False
-          and cat["codex"].reasoning_effort == "high",
-          "declared=False, tune applied", str(cat.get("codex")))
+          cat.get("sol") and cat["sol"].declared is False
+          and cat["sol"].reasoning_effort == "high",
+          "declared=False, tune applied", str(cat.get("sol")))
 
     # Repo-over-global holds for the ALIAS rule too: a bad global alias a repo
     # layer overrides must not drop the declared seat (merged-spec judgement).
@@ -15012,7 +15139,7 @@ def test_config_split_seat_layers():
                        ("all-invalid members", 'okseat = ["nosuchseat", 7]')):
         cat2, panels2, warn2 = load_both(
             glob=f'[panels]\n{row}\n\n'
-                 '[seats.okseat]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n')
+                 '[seats.okseat]\nprovider = "codex"\nmodel = "gpt-6-sol"\n')
         check(f"{label} [panels] row: seat registers, no panel",
               cat2.get("okseat") is not None and "okseat" not in panels2,
               "okseat in catalog, panel absent",
@@ -15021,12 +15148,12 @@ def test_config_split_seat_layers():
     # SHIPPED-seat split merges are judged on the merged spec too: a provider
     # conversion in one layer + the alias in the other makes ONE claude-code
     # seat, never a part-applied executor running the alias as its model.
-    cat, warn = load(glob='[seats.codex]\nprovider = "claude-code"\n',
-                     project='[seats.codex]\nmodel = "fable"\n')
+    cat, warn = load(glob='[seats.sol]\nprovider = "claude-code"\n',
+                     project='[seats.sol]\nmodel = "fable"\n')
     check("shipped seat split-converted across layers: merged claude-code seat",
-          cat.get("codex") and cat["codex"].provider == "claude-code"
-          and cat["codex"].model == "fable",
-          "codex converted to claude-code/fable", str(cat.get("codex")))
+          cat.get("sol") and cat["sol"].provider == "claude-code"
+          and cat["sol"].model == "fable",
+          "codex converted to claude-code/fable", str(cat.get("sol")))
     # ...and a bad alias TUNE on a shipped Task seat degrades per key: the model
     # falls back to the shipped value while INDEPENDENT tunes survive (an
     # explicit available = false must never be undone by an unrelated typo).
@@ -15038,13 +15165,13 @@ def test_config_split_seat_layers():
           "opus model reverted, still disabled", str(cat.get("opus")))
     # A conversion to claude-code with NO valid alias anywhere reverts the
     # provider/model PAIR and keeps the rest.
-    cat, warn = load(glob='[seats.codex]\nprovider = "claude-code"\n'
+    cat, warn = load(glob='[seats.sol]\nprovider = "claude-code"\n'
                           'opt_in = true\n')
     check("shipped seat converted with no valid alias: conversion ignored, tune kept",
-          cat.get("codex") and cat["codex"].provider == "codex"
-          and cat["codex"].model == "gpt-5.6-sol" and cat["codex"].opt_in is True
+          cat.get("sol") and cat["sol"].provider == "codex"
+          and cat["sol"].model == "gpt-6-sol" and cat["sol"].opt_in is True
           and "ignoring the conversion" in warn,
-          "codex stays codex, opt_in tune kept", str(cat.get("codex")))
+          "codex stays codex, opt_in tune kept", str(cat.get("sol")))
 
     # Seat names must be LOWERCASE: result file names are not case-sensitive on
     # every filesystem (macOS APFS, Windows), so a declared [seats.Opus] would
@@ -15111,17 +15238,17 @@ def test_via_migration():
 
     # A legacy row and its channel-first spelling must fold to the same spec,
     # including an execution-key override on a shipped seat.
-    legacy, _, legacy_warn = load(glob='[seats.codex]\nprovider = "agy"\n'
+    legacy, _, legacy_warn = load(glob='[seats.sol]\nprovider = "agy"\n'
                                         'reasoning_effort = "high"\n')
-    current, _, current_warn = load(glob='[seats.codex]\nvia = ["agy"]\n'
+    current, _, current_warn = load(glob='[seats.sol]\nvia = ["agy"]\n'
                                          'reasoning_effort = "high"\n')
     check("legacy provider override and via override are behavior-identical",
-          legacy.get("codex") == current.get("codex")
-          and legacy["codex"].via == ("agy",)
-          and legacy["codex"].provider == "agy"
+          legacy.get("sol") == current.get("sol")
+          and legacy["sol"].via == ("agy",)
+          and legacy["sol"].provider == "agy"
           and not legacy_warn and not current_warn,
           "equal converted catalog rows, no warnings",
-          f"legacy={legacy.get('codex')} current={current.get('codex')} "
+          f"legacy={legacy.get('sol')} current={current.get('sol')} "
           f"warn={legacy_warn!r}/{current_warn!r}")
 
     # Stage 1: shape, including a declared invalid row, must not fall through
@@ -15136,10 +15263,10 @@ def test_via_migration():
 
     # The same invalid via shape on a SHIPPED row emits the same stage
     # diagnostic while the shipped execution key remains available.
-    cat, _, warn = load(glob='[seats.codex]\nvia = "codex"\n')
+    cat, _, warn = load(glob='[seats.sol]\nvia = "codex"\n')
     check("via stage 1 on a shipped row keeps the shipped seat and exact diagnostic",
-          cat.get("codex") is not None
-          and "[seats.codex].via must be a list of channel-name strings; "
+          cat.get("sol") is not None
+          and "[seats.sol].via must be a list of channel-name strings; "
               "ignoring 'codex'" in warn
           and "names no known seat and declares no provider or via" not in warn,
           "shipped seat + the same shape warning", warn)
@@ -15148,14 +15275,14 @@ def test_via_migration():
     # considered; the panel parser still remains usable in the same config.
     cat, panels, warn = load(
         glob='[seats.multi-channel]\nvia = ["codex", "bogus"]\nmodel = "x"\n'
-             '[panels]\nsafe = ["codex"]\n', panels=True)
+             '[panels]\nsafe = ["sol"]\n', panels=True)
     check("via stage 2 rejects multi-channel rows without an unknown-channel warn",
           "multi-channel" not in cat
           and "[seats.multi-channel].via = ['codex', 'bogus'] names more than one "
               "channel (one channel per seat until a second host exists); ignoring the seat" in warn
           and "names unknown channel" not in warn
           and "lists no usable channel" not in warn
-          and panels.get("safe") == ["codex"],
+          and panels.get("safe") == ["sol"],
           "seat dropped, exact cardinality warning, safe panel survives",
           f"cat={cat.get('multi-channel')} panels={panels} warn={warn}")
 
@@ -15200,25 +15327,25 @@ def test_via_migration():
 
     # Legacy malformed providers still return the missing-key sentinel: a
     # shipped seat keeps its base execution key while a sibling tune survives.
-    cat, _, warn = load(glob='[seats.codex]\nprovider = 123\n'
+    cat, _, warn = load(glob='[seats.sol]\nprovider = 123\n'
                               'reasoning_effort = "medium"\n')
     check("malformed legacy provider preserves shipped execution and sibling tune",
-          cat.get("codex") and cat["codex"].provider == "codex"
-          and cat["codex"].reasoning_effort == "medium"
-          and "[seats.codex].provider must be a non-empty string; ignoring 123" in warn,
+          cat.get("sol") and cat["sol"].provider == "codex"
+          and cat["sol"].reasoning_effort == "medium"
+          and "[seats.sol].provider must be a non-empty string; ignoring 123" in warn,
           "codex base + reasoning_effort=medium + legacy shape warning",
-          f"spec={cat.get('codex')} warn={warn}")
+          f"spec={cat.get('sol')} warn={warn}")
 
     # The same malformed legacy key on the higher layer must not erase a valid
     # provider seeded by the lower layer or its independent tuning.
     cat, _, warn = load(
-        glob='[seats.split-malformed]\nprovider = "codex"\nmodel = "gpt-5.6-sol"\n',
+        glob='[seats.split-malformed]\nprovider = "codex"\nmodel = "gpt-6-sol"\n',
         project='[seats.split-malformed]\nprovider = 123\nreasoning_effort = "medium"\n',
     )
     check("split-layer malformed legacy provider preserves the seeded seat",
           cat.get("split-malformed")
           and cat["split-malformed"].provider == "codex"
-          and cat["split-malformed"].model == "gpt-5.6-sol"
+          and cat["split-malformed"].model == "gpt-6-sol"
           and cat["split-malformed"].reasoning_effort == "medium"
           and "[seats.split-malformed].provider must be a non-empty string; ignoring 123" in warn,
           "seeded codex + model + sibling tune", f"spec={cat.get('split-malformed')} warn={warn}")
@@ -15619,7 +15746,7 @@ def test_codex_host_fail_closed():
         project = Path(td)
         _write_plan(project)
         disabled = [
-            "codex", "codex-luna", "agy", "cursor-auto", "cursor-composer",
+            "astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer",
             "opus", "sonnet",
         ]
         crew = project / ".crew"
@@ -15636,7 +15763,7 @@ def test_codex_host_fail_closed():
         )
         payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
         expected = [
-            "codex", "codex-luna", "agy", "cursor-auto", "cursor-composer",
+            "astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer",
             "opus", "sonnet",
         ]
         check("Codex-host whole-panel availability fallback restores resolver output",
@@ -15661,7 +15788,7 @@ def test_unknown_host_conservative():
         )
         payload = json.loads(proc.stdout) if proc.stdout.strip() else {}
         expected = [
-            "codex", "codex-luna", "agy", "cursor-auto", "cursor-composer",
+            "astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer",
             "opus", "sonnet",
         ]
         check("unknown host resolves every full-panel seat externally",
@@ -15709,7 +15836,7 @@ def test_roster_channel_invariant():
     """Ensure every emitted final roster member has exactly one channel entry."""
     log_section("final roster and seat-channel map invariant")
     full_subprocess = [
-        "codex", "codex-luna", "agy", "cursor-auto", "cursor-composer",
+        "astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer",
     ]
     full_task = ["opus", "sonnet"]
 
@@ -15727,7 +15854,7 @@ def test_roster_channel_invariant():
         expected_channels = {
             name: ("claude" if name in expected_task
                    else "cursor" if name.startswith("cursor-")
-                   else "codex" if name.startswith("codex") else "agy")
+                   else "agy" if name == "gemini" else "codex")
             for name in roster
         }
         check(
@@ -15836,7 +15963,7 @@ def test_roster_channel_invariant():
         try:
             os.environ["CREW_HOST"] = "claude"
             proc = _run_dispatcher(
-                ["review-prep", "plan.md", "--seats", "", "--task-seats", "codex",
+                ["review-prep", "plan.md", "--seats", "", "--task-seats", "sol",
                  "--session-id", "catalog-task-codex"],
                 cwd=td, env=_clean_env(td), timeout=30,
             )
@@ -15851,9 +15978,9 @@ def test_roster_channel_invariant():
         check(
             "catalog --task-seats name keeps its catalog channel",
             proc.returncode == 0
-            and payload.get("task_seats") == ["codex"]
-            and payload.get("seat_channels") == {"codex": "codex"},
-            "task_seats=['codex'], seat_channels={'codex': 'codex'}",
+            and payload.get("task_seats") == ["sol"]
+            and payload.get("seat_channels") == {"sol": "codex"},
+            "task_seats=['sol'], seat_channels={'sol': 'codex'}",
             f"rc={proc.returncode} payload={payload} stderr={proc.stderr!r}",
         )
 
@@ -15870,7 +15997,7 @@ def test_review_runs():
 
     TSHA = _hl.sha256(b"content").hexdigest()
     SIGS = {
-        "codex": {"kind": "subprocess", "provider": "codex", "model": "gpt-5.6-sol"},
+        "sol": {"kind": "subprocess", "provider": "codex", "model": "gpt-6-sol"},
         "opus": {"kind": "task", "model": "opus"},
         "sonnet": {"kind": "task", "model": "sonnet"},
     }
@@ -15890,19 +16017,19 @@ def test_review_runs():
         "spec": {**BASE_KW, "target_spec": "other.md"},
         "base": {**BASE_KW, "target_base": "develop"},
         "panel (seat added)": {**BASE_KW, "seat_signatures": {
-            **SIGS, "codex-luna": {"kind": "subprocess", "model": "gpt-5.6-luna"}}},
+            **SIGS, "luna": {"kind": "subprocess", "model": "gpt-6-luna"}}},
         "SUBPROCESS seat's resolved model": {**BASE_KW, "seat_signatures": {
-            **SIGS, "codex": {"kind": "subprocess", "provider": "codex",
+            **SIGS, "sol": {"kind": "subprocess", "provider": "codex",
                               "model": "gpt-other"}}},
         "SUBPROCESS seat's resolved PROVIDER (same model)": {**BASE_KW,
             "seat_signatures": {
-                **SIGS, "codex": {"kind": "subprocess", "provider": "cursor",
-                                  "model": "gpt-5.6-sol"}}},
+                **SIGS, "sol": {"kind": "subprocess", "provider": "cursor",
+                                  "model": "gpt-6-sol"}}},
         "task seat's model pin": {**BASE_KW, "seat_signatures": {
             **SIGS, "opus": {"kind": "task", "model": "fable"}}},
         "seat's execution KIND (same name, same model)": {**BASE_KW,
             "seat_signatures": {
-                **SIGS, "codex": {"kind": "task", "model": "gpt-5.6-sol"}}},
+                **SIGS, "sol": {"kind": "task", "model": "gpt-6-sol"}}},
     }
     for label, kw in variants.items():
         check(f"mint_identity changes when the {label} changes",
@@ -15910,7 +16037,7 @@ def test_review_runs():
     # The signature map is keyed by name and canonically sorted, so insertion
     # order never splits an identity.
     reordered_sigs = {
-        "sonnet": SIGS["sonnet"], "codex": SIGS["codex"], "opus": SIGS["opus"],
+        "sonnet": SIGS["sonnet"], "sol": SIGS["sol"], "opus": SIGS["opus"],
     }
     r_id, _ = review_runs.mint_identity(
         **{**BASE_KW, "seat_signatures": reordered_sigs})
@@ -15918,7 +16045,7 @@ def test_review_runs():
 
     # A malformed seat_signatures field in an otherwise-valid record raises the
     # module's own error type, never a bare TypeError/ValueError.
-    for bad_sigs in (["codex"], "codex", 7):
+    for bad_sigs in (["sol"], "sol", 7):
         try:
             review_runs.recompute_identity({"seat_signatures": bad_sigs})
             check(f"recompute_identity rejects malformed seat_signatures ({type(bad_sigs).__name__})",
@@ -15949,7 +16076,7 @@ def test_review_runs():
         record = {"run_id": a, "identity_digest": dig, "target_sha256": TSHA,
                   "target_spec": "plan.md", "target_base": "main",
                   "target_descriptor": "plan: plan.md",
-                  "snapshot": "target.md", "subprocess_seats": ["codex"],
+                  "snapshot": "target.md", "subprocess_seats": ["sol"],
                   "task_seats": ["opus", "sonnet"],
                   "task_seat_models": {"opus": "opus", "sonnet": "sonnet"},
                   "seat_signatures": SIGS,
@@ -16047,18 +16174,18 @@ def test_review_runs():
     # --- landed-and-valid predicate -------------------------------------------
     with tempfile.TemporaryDirectory() as td:
         d = Path(td)
-        ok_stamped = {"name": "codex", "ok": True, "run_id": a, "target_sha256": TSHA}
+        ok_stamped = {"name": "sol", "ok": True, "run_id": a, "target_sha256": TSHA}
         cases = [
             ("valid stamped success", ok_stamped, True),
             ("ok but wrong run_id", {**ok_stamped, "run_id": "run-000000000000"}, False),
             ("ok but wrong target_sha256",
              {**ok_stamped, "target_sha256": "0" * 64}, False),
-            ("ok but unstamped", {"name": "codex", "ok": True}, False),
+            ("ok but unstamped", {"name": "sol", "ok": True}, False),
             ("stamped failure", {**ok_stamped, "ok": False}, False),
         ]
         for label, data, want in cases:
-            (d / "codex.json").write_text(json.dumps(data), encoding="utf-8")
-            got = review_runs.seat_landed_valid(d, "codex", a, TSHA)
+            (d / "sol.json").write_text(json.dumps(data), encoding="utf-8")
+            got = review_runs.seat_landed_valid(d, "sol", a, TSHA)
             check(f"seat_landed_valid: {label} -> {want}", got is want,
                   str(want), str(got))
         # Name binding: a valid same-run result COPIED to another seat's
@@ -16068,13 +16195,13 @@ def test_review_runs():
               review_runs.seat_landed_valid(d, "sonnet", a, TSHA) is False,
               "False", "True")
         check("result_valid binds the stored name when one is expected",
-              review_runs.result_valid(ok_stamped, a, TSHA, name="codex") is True
+              review_runs.result_valid(ok_stamped, a, TSHA, name="sol") is True
               and review_runs.result_valid(ok_stamped, a, TSHA, name="sonnet") is False
               and review_runs.result_valid(ok_stamped, a, TSHA) is True,
               "True/False/True (name unchecked when not given)", "?")
-        (d / "codex.json").write_text("{broken", encoding="utf-8")
+        (d / "sol.json").write_text("{broken", encoding="utf-8")
         check("seat_landed_valid: unparseable file -> False",
-              review_runs.seat_landed_valid(d, "codex", a, TSHA) is False,
+              review_runs.seat_landed_valid(d, "sol", a, TSHA) is False,
               "False", "True")
         check("seat_landed_valid: missing file -> False",
               review_runs.seat_landed_valid(d, "missing", a, TSHA) is False,
@@ -16082,30 +16209,30 @@ def test_review_runs():
 
     # --- preserve-valid write: sequential rule --------------------------------
     def _payload(ok, body="x"):
-        return json.dumps({"name": "codex", "ok": ok, "output": body,
+        return json.dumps({"name": "sol", "ok": ok, "output": body,
                            "run_id": a, "target_sha256": TSHA})
 
     with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / "codex.json"
+        p = Path(td) / "sol.json"
         w, _ = review_runs.preserve_valid_write(
             p, _payload(False), incoming_ok=False, run_id=a, target_sha256=TSHA,
-            name="codex")
+            name="sol")
         check("preserve-valid: a failure with no prior file writes", w is True,
               "written", "skipped")
         w, _ = review_runs.preserve_valid_write(
             p, _payload(True, "GOOD"), incoming_ok=True, run_id=a,
-            target_sha256=TSHA, name="codex")
+            target_sha256=TSHA, name="sol")
         check("preserve-valid: ok=true replaces a failure", w is True, "written", "skipped")
         w, note = review_runs.preserve_valid_write(
             p, _payload(False), incoming_ok=False, run_id=a, target_sha256=TSHA,
-            name="codex")
+            name="sol")
         data = json.loads(p.read_text())
         check("preserve-valid: a failure NEVER replaces a landed valid success (note emitted)",
               w is False and note and data["ok"] is True and data["output"] == "GOOD",
               "kept GOOD + note", f"w={w} data={data}")
         w, _ = review_runs.preserve_valid_write(
             p, _payload(True, "BETTER"), incoming_ok=True, run_id=a,
-            target_sha256=TSHA, name="codex")
+            target_sha256=TSHA, name="sol")
         check("preserve-valid: a fresh ok=true replaces anything (a better retry wins)",
               w is True and json.loads(p.read_text())["output"] == "BETTER",
               "BETTER", json.loads(p.read_text()).get("output"))
@@ -16129,7 +16256,7 @@ def test_review_runs():
     # so the failure path can never clobber the landed success. Without the lock
     # a failure that passed its check before the success landed would replace it.
     with tempfile.TemporaryDirectory() as td:
-        p = Path(td) / "codex.json"
+        p = Path(td) / "sol.json"
         n_fail = 10
         barrier = threading.Barrier(n_fail + 1)
         errors = []
@@ -16139,7 +16266,7 @@ def test_review_runs():
             try:
                 review_runs.preserve_valid_write(
                     p, _payload(False), incoming_ok=False,
-                    run_id=a, target_sha256=TSHA, name="codex")
+                    run_id=a, target_sha256=TSHA, name="sol")
             except Exception as exc:  # pragma: no cover - diagnostics only
                 errors.append(exc)
 
@@ -16148,7 +16275,7 @@ def test_review_runs():
             try:
                 review_runs.preserve_valid_write(
                     p, _payload(True, "SURVIVES"), incoming_ok=True,
-                    run_id=a, target_sha256=TSHA, name="codex")
+                    run_id=a, target_sha256=TSHA, name="sol")
             except Exception as exc:  # pragma: no cover - diagnostics only
                 errors.append(exc)
 
@@ -16290,7 +16417,7 @@ def test_run_scoped_reviews():
         obj = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else None
         return proc, obj
 
-    ARGS = ["plan.md", "--seats", "codex", "--task-seats", "opus,sonnet",
+    ARGS = ["plan.md", "--seats", "sol", "--task-seats", "opus,sonnet",
             "--session-id", "S"]
 
     # 1. Same-identity re-prep: same run_dir, run.json BYTE-UNTOUCHED
@@ -16324,7 +16451,7 @@ def test_run_scoped_reviews():
         check("same-identity re-prep keeps the landed seat and excludes it from pending",
               opus_f.exists()
               and o2["pending_task_seats"] == ["sonnet"]
-              and o2["pending_subprocess_seats"] == ["codex"],
+              and o2["pending_subprocess_seats"] == ["sol"],
               "pending: sonnet + codex only",
               f"pending_task={o2['pending_task_seats']} pending_sub={o2['pending_subprocess_seats']}")
         # changed content -> different dir, old seat unreachable via new prep
@@ -16346,9 +16473,9 @@ def test_run_scoped_reviews():
         _write_plan(tdp)
         env = _neutral_env()
         env["CLAUDE_PROJECT_DIR"] = td
-        _, oa = _prep_json(["plan.md", "--seats", "codex",
+        _, oa = _prep_json(["plan.md", "--seats", "sol",
                             "--task-seats", "opus", "--session-id", "S"], td, env)
-        _, ob = _prep_json(["plan.md", "--seats", "codex,codex-luna",
+        _, ob = _prep_json(["plan.md", "--seats", "sol,luna",
                             "--task-seats", "opus", "--session-id", "S"], td, env)
         check("same content, different panel -> DIFFERENT run_dir",
               oa and ob and oa["run_dir"] != ob["run_dir"]
@@ -16358,19 +16485,19 @@ def test_run_scoped_reviews():
         crew_dir.mkdir(exist_ok=True)
         (crew_dir / "config.toml").write_text('[seats.opus]\nmodel = "fable"\n',
                                               encoding="utf-8")
-        _, oc = _prep_json(["plan.md", "--seats", "codex",
+        _, oc = _prep_json(["plan.md", "--seats", "sol",
                             "--task-seats", "opus", "--session-id", "S"], td, env)
         check("same roster with a changed Task-seat model pin -> DIFFERENT run_dir",
               oc is not None and oc["run_dir"] != oa["run_dir"]
               and oc["task_seat_models"] == {"opus": "fable"},
               "different dir + fable pin", str(oc))
         # A SUBPROCESS seat's config-resolved model is in the identity too: a
-        # [seats.codex].model flip must mint a new run, or an unchanged-content
+        # [seats.sol].model flip must mint a new run, or an unchanged-content
         # re-prep would resume the OLD model's landed result as this panel's.
         (crew_dir / "config.toml").write_text(
-            '[seats.opus]\nmodel = "fable"\n[seats.codex]\nmodel = "gpt-other"\n',
+            '[seats.opus]\nmodel = "fable"\n[seats.sol]\nmodel = "gpt-other"\n',
             encoding="utf-8")
-        _, od = _prep_json(["plan.md", "--seats", "codex",
+        _, od = _prep_json(["plan.md", "--seats", "sol",
                             "--task-seats", "opus", "--session-id", "S"], td, env)
         check("same roster with a changed SUBPROCESS seat model -> DIFFERENT run_dir",
               od is not None and od["run_dir"] != oc["run_dir"],
@@ -16388,10 +16515,10 @@ def test_run_scoped_reviews():
         env["CLAUDE_PROJECT_DIR"] = td
         _, o1 = _prep_json(ARGS, td, env)
         _fake_codex_writer(bins, "CODEX GOOD APPROVED", 0)
-        r1 = _run_dispatcher(["run", "codex", "--session-id", "S",
+        r1 = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
-        codex_f = tdp / o1["run_dir"] / "codex.json"
+        codex_f = tdp / o1["run_dir"] / "sol.json"
         data = json.loads(codex_f.read_text()) if codex_f.exists() else {}
         check("run --run-id derives -f/-o from the run dir and stamps the result",
               r1.returncode == 0 and data.get("ok") is True
@@ -16405,7 +16532,7 @@ def test_run_scoped_reviews():
               and o2["run_dir"] == o1["run_dir"],
               "codex excluded", str(o2 and o2["pending_subprocess_seats"]))
         _fake_codex_writer(bins, "", 1)  # forced failure
-        r2 = _run_dispatcher(["run", "codex", "--session-id", "S",
+        r2 = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
         data = json.loads(codex_f.read_text())
@@ -16415,7 +16542,7 @@ def test_run_scoped_reviews():
               "exit 0 + note + ok=true kept",
               f"rc={r2.returncode} err={r2.stderr[:150]!r} ok={data.get('ok')}")
         _fake_codex_writer(bins, "CODEX BETTER APPROVED", 0)
-        r3 = _run_dispatcher(["run", "codex", "--session-id", "S",
+        r3 = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
         data = json.loads(codex_f.read_text())
@@ -16454,9 +16581,9 @@ def test_run_scoped_reviews():
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
         _, o1 = _prep_json(ARGS, td, env)
-        rp = _run_dispatcher(["run", "codex", "--session-id", "S", "--json"],
+        rp = _run_dispatcher(["run", "sol", "--session-id", "S", "--json"],
                              cwd=td, env=env, timeout=30)
-        codex_f = tdp / o1["run_dir"] / "codex.json"
+        codex_f = tdp / o1["run_dir"] / "sol.json"
         data = json.loads(codex_f.read_text()) if codex_f.exists() else {}
         check("run without --run-id follows the session pointer into the run dir (stamped)",
               rp.returncode == 0 and data.get("ok") is True
@@ -16484,7 +16611,7 @@ def test_run_scoped_reviews():
               and not (tdp / o2["run_dir"] / "opus.json").exists(),
               "old dir + old stamp, new dir clean", str(odata)[:150])
 
-    # 5. Stale-fold regression: a pre-change FLAT ok=true codex.json is never
+    # 5. Stale-fold regression: a pre-change FLAT ok=true sol.json is never
     #    seen once a run is live; the legacy collect invocation (no --run-id)
     #    follows the pointer and renders codex as named-but-missing SKIPPED.
     with tempfile.TemporaryDirectory() as td:
@@ -16492,12 +16619,12 @@ def test_run_scoped_reviews():
         _write_plan(tdp)
         flat = tdp / ".crew" / "reviews" / "S"
         flat.mkdir(parents=True)
-        (flat / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        (flat / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "STALE APPROVED", "error": None, "elapsed": 1.0}),
             encoding="utf-8")
         _prep_json(ARGS, td)
-        cp = _run_dispatcher(["collect", "--session-id", "S", "--seats", "codex",
+        cp = _run_dispatcher(["collect", "--session-id", "S", "--seats", "sol",
                               "--group"], cwd=td, timeout=30)
         check("stale-fold regression: pointer-routed collect renders the stale flat seat as SKIPPED",
               cp.returncode == 0 and "STALE APPROVED" not in cp.stdout
@@ -16505,7 +16632,7 @@ def test_run_scoped_reviews():
               "SKIPPED, no stale fold", cp.stdout[:200])
         # explicit --run-id routes the same way
         _, o1 = _prep_json(ARGS, td)
-        cr = _run_dispatcher(["collect", "--session-id", "S", "--seats", "codex",
+        cr = _run_dispatcher(["collect", "--session-id", "S", "--seats", "sol",
                               "--run-id", o1["run_id"]], cwd=td, timeout=30)
         check("collect --run-id reads the run dir (stale flat file never seen)",
               cr.returncode == 0 and "STALE APPROVED" not in cr.stdout,
@@ -16522,14 +16649,14 @@ def test_run_scoped_reviews():
         (flat / "prompt-seat.txt").write_text("prompt", encoding="utf-8")
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
-        rf = _run_dispatcher(["run", "codex", "--session-id", "F", "--json"],
+        rf = _run_dispatcher(["run", "sol", "--session-id", "F", "--json"],
                              cwd=td, env=env, timeout=30)
-        data = json.loads((flat / "codex.json").read_text()) if (flat / "codex.json").exists() else {}
+        data = json.loads((flat / "sol.json").read_text()) if (flat / "sol.json").exists() else {}
         check("pointer-absent run falls back to the flat session dir, UNSTAMPED",
               rf.returncode == 0 and data.get("ok") is True
               and "run_id" not in data and "target_sha256" not in data,
               "flat six-field result", str(data)[:150])
-        cf = _run_dispatcher(["collect", "--session-id", "F", "--seats", "codex"],
+        cf = _run_dispatcher(["collect", "--session-id", "F", "--seats", "sol"],
                              cwd=td, timeout=30)
         check("pointer-absent collect reads the flat session dir",
               cf.returncode == 0 and "FLAT OK" in cf.stdout,
@@ -16540,7 +16667,7 @@ def test_run_scoped_reviews():
         tdp = Path(td)
         _write_plan(tdp)
         _, o1 = _prep_json(ARGS, td)
-        bad = _run_dispatcher(["run", "codex", "--session-id", "S",
+        bad = _run_dispatcher(["run", "sol", "--session-id", "S",
                                "--run-id", "../../evil", "--json"],
                               cwd=td, timeout=30)
         check("run rejects a hostile --run-id (traversal guard, exit 2)",
@@ -16556,11 +16683,11 @@ def test_run_scoped_reviews():
         check("persist-seat rejects a --run-id with no minted run (exit 2)",
               badp.returncode == 2 and "no run record" in badp.stderr,
               "exit 2 + no run record", f"rc={badp.returncode} err={badp.stderr[:150]!r}")
-        badc = _run_dispatcher(["collect", "--session-id", "S", "--seats", "codex",
+        badc = _run_dispatcher(["collect", "--session-id", "S", "--seats", "sol",
                                 "--run-id", "run-a/b"], cwd=td, timeout=30)
         check("collect rejects a hostile --run-id (exit 2)",
               badc.returncode == 2, "exit 2", str(badc.returncode))
-        oflag = _run_dispatcher(["run", "codex", "--session-id", "S",
+        oflag = _run_dispatcher(["run", "sol", "--session-id", "S",
                                  "--run-id", o1["run_id"], "-o", "elsewhere.json",
                                  "--json"], cwd=td, timeout=30)
         check("run --run-id with an explicit -o is rejected as contradictory routing (exit 2)",
@@ -16568,7 +16695,7 @@ def test_run_scoped_reviews():
               and not (tdp / "elsewhere.json").exists(),
               "exit 2, nothing written", f"rc={oflag.returncode} err={oflag.stderr[:150]!r}")
         hostile_sid = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--task-seats", "opus",
+            ["review-prep", "plan.md", "--seats", "sol", "--task-seats", "opus",
              "--session-id", "../../esc"], cwd=td, timeout=30)
         hobj = json.loads(hostile_sid.stdout) if hostile_sid.returncode == 0 else {}
         esc_prefix = str(tdp.resolve() / ".crew" / "reviews" / "esc" / "run-")
@@ -16584,15 +16711,15 @@ def test_run_scoped_reviews():
         tdp = Path(td)
         _write_plan(tdp)
         dup = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
-             "--task-seats", "codex", "--session-id", "S"], cwd=td, timeout=30)
+            ["review-prep", "plan.md", "--seats", "sol",
+             "--task-seats", "sol", "--session-id", "S"], cwd=td, timeout=30)
         check("duplicate seat across subprocess+task exits 2",
               dup.returncode == 2 and "duplicate" in dup.stderr.lower(),
               "exit 2 + duplicate named", f"rc={dup.returncode} err={dup.stderr[:150]!r}")
         check("duplicate-manifest rejection writes NOTHING (no run dir, no pointer)",
               not (tdp / ".crew").exists(), ".crew absent", "artifacts written")
         col = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex",
+            ["review-prep", "plan.md", "--seats", "sol",
              "--task-seats", "a.b,ab", "--session-id", "S"], cwd=td, timeout=30)
         check("non-filename-safe task seat (slug collision class) exits 2, nothing written",
               col.returncode == 2 and "a.b" in col.stderr
@@ -16604,7 +16731,7 @@ def test_run_scoped_reviews():
         # prompt.
         for stem in ("run", "current-run", "seat"):
             res = _run_dispatcher(
-                ["review-prep", "plan.md", "--seats", "codex",
+                ["review-prep", "plan.md", "--seats", "sol",
                  "--task-seats", stem, "--session-id", "S"], cwd=td, timeout=30)
             check(f"reserved seat name {stem!r} exits 2 with nothing written",
                   res.returncode == 2 and "reserved" in res.stderr
@@ -16616,7 +16743,7 @@ def test_run_scoped_reviews():
         # `run.json`, so a mixed-case stem would alias the control file).
         for cased in ("Run", "Current-Run", "SEAT", "Opus"):
             res = _run_dispatcher(
-                ["review-prep", "plan.md", "--seats", "codex",
+                ["review-prep", "plan.md", "--seats", "sol",
                  "--task-seats", cased, "--session-id", "S"], cwd=td, timeout=30)
             check(f"non-lowercase task seat {cased!r} exits 2 with nothing written",
                   res.returncode == 2 and "lowercase" in res.stderr
@@ -16626,7 +16753,7 @@ def test_run_scoped_reviews():
         # Discuss never preps: a discuss prep would collide with the review
         # run's identity and overwrite its staged prompts.
         disc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "codex", "--mode", "discuss",
+            ["review-prep", "plan.md", "--seats", "sol", "--mode", "discuss",
              "--session-id", "S"], cwd=td, timeout=30)
         check("review-prep --mode discuss exits 2 (pointer at render) with nothing written",
               disc.returncode == 2 and "render --mode discuss" in disc.stderr
@@ -16723,7 +16850,7 @@ def test_run_scoped_reviews():
         _fake_codex_writer(bins, "MEMBER OK APPROVED", 0)
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
-        _, o1 = _prep_json(ARGS, td, env)   # manifest: codex + opus,sonnet
+        _, o1 = _prep_json(ARGS, td, env)   # manifest: sol + opus,sonnet
         run_d = tdp / o1["run_dir"]
         src = tdp / "r.txt"
         src.write_text("## VERDICT\nAPPROVED\n", encoding="utf-8")
@@ -16738,12 +16865,12 @@ def test_run_scoped_reviews():
                     and (run_d / "opus.json").read_bytes() == opus_bytes)
 
         # run: non-member subprocess seat (registry-valid, not in this panel).
-        nm = _run_dispatcher(["run", "codex-luna", "--session-id", "S",
+        nm = _run_dispatcher(["run", "luna", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
         check("run-scoped run with a NON-MEMBER seat exits 2, nothing written",
               nm.returncode == 2 and "not a subprocess member" in nm.stderr
-              and not (run_d / "codex-luna.json").exists() and _intact(),
+              and not (run_d / "luna.json").exists() and _intact(),
               "exit 2 + no file", f"rc={nm.returncode} err={nm.stderr[:150]!r}")
         # run: a task-kind name never reaches a run-scoped write (the engine
         # refuses Task seats outright).
@@ -16754,40 +16881,40 @@ def test_run_scoped_reviews():
               tk.returncode == 2 and "Task seat" in tk.stderr and _intact(),
               "exit 2", f"rc={tk.returncode} err={tk.stderr[:150]!r}")
         # run: explicit -f rejected (the frozen prompt is the only input).
-        ef = _run_dispatcher(["run", "codex", "--session-id", "S",
+        ef = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "-f", str(src),
                               "--json"], cwd=td, env=env, timeout=30)
         check("run-scoped run with an explicit -f exits 2, nothing written",
               ef.returncode == 2 and "sanctioned input" in ef.stderr
-              and not (run_d / "codex.json").exists() and _intact(),
+              and not (run_d / "sol.json").exists() and _intact(),
               "exit 2 + no file", f"rc={ef.returncode} err={ef.stderr[:150]!r}")
         # run: without --json the plain path would write raw text into the
         # run dir's <seat>.json.
-        nj = _run_dispatcher(["run", "codex", "--session-id", "S",
+        nj = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"]],
                              cwd=td, env=env, timeout=30)
         check("run-scoped run without --json exits 2, nothing written",
               nj.returncode == 2 and "requires --json" in nj.stderr
-              and not (run_d / "codex.json").exists() and _intact(),
+              and not (run_d / "sol.json").exists() and _intact(),
               "exit 2 + no file", f"rc={nj.returncode} err={nj.stderr[:150]!r}")
         # run: an explicit --model differing from the manifest signature would
         # stamp a result the identity does not describe.
-        mm = _run_dispatcher(["run", "codex", "--session-id", "S",
+        mm = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "-m", "gpt-other",
                               "--json"], cwd=td, env=env, timeout=30)
         check("run-scoped run with a mismatched --model exits 2 naming the manifest model",
-              mm.returncode == 2 and "'gpt-5.6-sol'" in mm.stderr
-              and not (run_d / "codex.json").exists() and _intact(),
+              mm.returncode == 2 and "'gpt-6-sol'" in mm.stderr
+              and not (run_d / "sol.json").exists() and _intact(),
               "exit 2 + manifest model named",
               f"rc={mm.returncode} err={mm.stderr[:200]!r}")
         # run: run-scoped review runs are hardcoded read-only, so an explicit
         # --sandbox override is refused outright.
-        sb = _run_dispatcher(["run", "codex", "--session-id", "S",
+        sb = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "-s", "workspace-write",
                               "--json"], cwd=td, env=env, timeout=30)
         check("run-scoped run with an explicit --sandbox exits 2, nothing written",
               sb.returncode == 2 and "sandbox" in sb.stderr
-              and not (run_d / "codex.json").exists() and _intact(),
+              and not (run_d / "sol.json").exists() and _intact(),
               "exit 2 + no file", f"rc={sb.returncode} err={sb.stderr[:150]!r}")
         # persist-seat: --model must equal the manifest signature model.
         wm = _run_dispatcher(["persist-seat", "opus", "--session-id", "S",
@@ -16798,12 +16925,12 @@ def test_run_scoped_reviews():
               "exit 2 + expected model named",
               f"rc={wm.returncode} err={wm.stderr[:200]!r}")
         # persist-seat: a subprocess-kind member is not persistable.
-        sk = _run_dispatcher(["persist-seat", "codex", "--session-id", "S",
-                              "--run-id", o1["run_id"], "--model", "gpt-5.6-sol",
+        sk = _run_dispatcher(["persist-seat", "sol", "--session-id", "S",
+                              "--run-id", o1["run_id"], "--model", "gpt-6-sol",
                               "-f", str(src)], cwd=td, env=env, timeout=30)
         check("persist-seat with a subprocess-kind seat exits 2",
               sk.returncode == 2 and "not a task member" in sk.stderr
-              and not (run_d / "codex.json").exists() and _intact(),
+              and not (run_d / "sol.json").exists() and _intact(),
               "exit 2 + run.json intact", f"rc={sk.returncode} err={sk.stderr[:150]!r}")
         # persist-seat: non-member task label.
         nmp = _run_dispatcher(["persist-seat", "fable", "--session-id", "S",
@@ -16814,10 +16941,10 @@ def test_run_scoped_reviews():
               and not (run_d / "fable.json").exists() and _intact(),
               "exit 2 + no file", f"rc={nmp.returncode} err={nmp.stderr[:150]!r}")
         # The member subprocess seat over the frozen prompt still works.
-        ok = _run_dispatcher(["run", "codex", "--session-id", "S",
+        ok = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
-        cdata = json.loads((run_d / "codex.json").read_text()) if (run_d / "codex.json").exists() else {}
+        cdata = json.loads((run_d / "sol.json").read_text()) if (run_d / "sol.json").exists() else {}
         check("the manifest member still writes normally after the refusals",
               ok.returncode == 0 and cdata.get("ok") is True
               and cdata.get("run_id") == o1["run_id"],
@@ -16866,20 +16993,20 @@ def test_run_scoped_reviews():
         crew_cfg = tdp / ".crew"
         crew_cfg.mkdir(exist_ok=True)
         (crew_cfg / "config.toml").write_text(
-            '[seats.codex]\nmodel = "model-a"\n', encoding="utf-8")
+            '[seats.sol]\nmodel = "model-a"\n', encoding="utf-8")
         _, o1 = _prep_json(ARGS, td, env)
         rec = json.loads((tdp / o1["run_dir"] / "run.json").read_text())
         check("prep recorded the config-resolved subprocess model in the signature",
-              rec["seat_signatures"]["codex"]["model"] == "model-a",
-              "model-a", str(rec["seat_signatures"]["codex"]))
+              rec["seat_signatures"]["sol"]["model"] == "model-a",
+              "model-a", str(rec["seat_signatures"]["sol"]))
         (crew_cfg / "config.toml").write_text(
-            '[seats.codex]\nmodel = "model-b"\n', encoding="utf-8")
-        rr = _run_dispatcher(["run", "codex", "--session-id", "S",
+            '[seats.sol]\nmodel = "model-b"\n', encoding="utf-8")
+        rr = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
         argv = json.loads(argv_file.read_text()) if argv_file.exists() else []
-        data = json.loads((tdp / o1["run_dir"] / "codex.json").read_text()) \
-            if (tdp / o1["run_dir"] / "codex.json").exists() else {}
+        data = json.loads((tdp / o1["run_dir"] / "sol.json").read_text()) \
+            if (tdp / o1["run_dir"] / "sol.json").exists() else {}
         check("omitted --model runs the manifest model after a config flip (provider argv)",
               rr.returncode == 0 and "model-a" in argv and "model-b" not in argv,
               "argv carries model-a, never model-b", str(argv)[:200])
@@ -16932,7 +17059,7 @@ def test_run_scoped_reviews():
                   pw.returncode == 2 and "error:" in pw.stderr
                   and "Traceback" not in pw.stderr,
                   "exit 2 + clean error", f"rc={pw.returncode} err={pw.stderr[:200]!r}")
-            rw = _run_dispatcher(["run", "codex", "--session-id", "S",
+            rw = _run_dispatcher(["run", "sol", "--session-id", "S",
                                   "--run-id", o1["run_id"], "--json"],
                                  cwd=td, env=env, timeout=30)
             check("run into a read-only run dir exits 2 with a clean error (no traceback)",
@@ -17110,7 +17237,7 @@ def test_run_scoped_reviews():
         tdp = Path(td)
         _init_repo(td)
         (tdp / "a.txt").write_text("hello\nchanged\n")
-        proc, o1 = _prep_json(["auto", "--seats", "codex", "--task-seats", "opus",
+        proc, o1 = _prep_json(["auto", "--seats", "sol", "--task-seats", "opus",
                                "--session-id", "S"], td)
         rec_text = (tdp / o1["run_dir"] / "run.json").read_text(encoding="utf-8")
         rec = json.loads(rec_text)
@@ -17139,7 +17266,7 @@ def test_collect_run_scoped():
         obj = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else None
         return proc, obj
 
-    ARGS = ["plan.md", "--seats", "codex", "--task-seats", "opus,sonnet",
+    ARGS = ["plan.md", "--seats", "sol", "--task-seats", "opus,sonnet",
             "--session-id", "S"]
 
     def _land_opus(td, o):
@@ -17164,7 +17291,7 @@ def test_collect_run_scoped():
         check("run.json persists the host and final seat-channel map",
               record.get("host") == "claude"
               and record.get("seat_channels") == {
-                  "codex": "codex", "opus": "claude", "sonnet": "claude",
+                  "sol": "codex", "opus": "claude", "sonnet": "claude",
               },
               "host=claude and three final seat channels",
               str({key: record.get(key) for key in ("host", "seat_channels")}))
@@ -17194,11 +17321,11 @@ def test_collect_run_scoped():
               cp.returncode == 0 and "SKIPPED" in cp.stdout
               and "stale result" in cp.stdout and "APPROVED" not in cp.stdout,
               "SKIPPED stale, no fold", cp.stdout[:200])
-        (run_d / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        (run_d / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "HANDPLACED APPROVED", "error": None, "elapsed": 1.0}),
             encoding="utf-8")
-        ch = _collect(td, "codex", ("--run-id", o1["run_id"]))
+        ch = _collect(td, "sol", ("--run-id", o1["run_id"]))
         check("an unstamped hand-placed file renders SKIPPED naming (run unstamped, current run X)",
               ch.returncode == 0 and "stale result (run unstamped, "
               f"current run {o1['run_id']})" in ch.stdout
@@ -17261,20 +17388,20 @@ def test_collect_run_scoped():
               and "stale" not in cr.stdout,
               "OK after repair", cr.stdout[:150])
         # Grouped e2e over the run dir: landed opus in the VERDICTS roster,
-        # stale-stamped codex visible as skipped, its text never folded.
-        (run_d / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        # stale-stamped sol visible as skipped, its text never folded.
+        (run_d / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "STALE BODY APPROVED", "error": None, "elapsed": 1.0,
              "run_id": "run-000000000000", "target_sha256": "0" * 64}),
             encoding="utf-8")
         cg = _run_dispatcher(["collect", "--session-id", "S",
-                              "--seats", "codex,opus",
+                              "--seats", "sol,opus",
                               "--run-id", o1["run_id"], "--group",
                               "-o", str(run_d / "panel.md")], cwd=td, timeout=30)
         digest = (run_d / "panel.md").read_text(encoding="utf-8") \
             if (run_d / "panel.md").exists() else ""
         check("grouped --run-id digest: landed seat in VERDICTS, stale seat skipped, stale text never folded",
-              cg.returncode == 0 and "- opus" in digest and "- codex" in digest
+              cg.returncode == 0 and "- opus" in digest and "- sol" in digest
               and "skipped" in digest.lower()
               and "STALE BODY" not in digest,
               "one landed + one skipped in digest", digest[:300])
@@ -17306,11 +17433,11 @@ def test_collect_run_scoped():
     with tempfile.TemporaryDirectory() as td:
         flat = Path(td) / ".crew" / "reviews" / "S"
         flat.mkdir(parents=True)
-        (flat / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        (flat / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "LEGACY FLAT APPROVED", "error": None, "elapsed": 1.0}),
             encoding="utf-8")
-        cl = _collect(td, "codex")
+        cl = _collect(td, "sol")
         check("an unstamped legacy file with no pointer still collects flat (no validation)",
               cl.returncode == 0 and "LEGACY FLAT APPROVED" in cl.stdout
               and "stale" not in cl.stdout,
@@ -17326,19 +17453,19 @@ def test_collect_run_scoped():
         rid = "run-abcdef123456"
         run_d = tdp / ".crew" / "reviews" / "S" / rid
         run_d.mkdir(parents=True)
-        (run_d / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        (run_d / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "UNVALIDATED APPROVED", "error": None, "elapsed": 1.0}),
             encoding="utf-8")
         out = run_d / "panel.md"
-        ce = _collect(td, "codex", ("--run-id", rid, "-o", str(out)))
+        ce = _collect(td, "sol", ("--run-id", rid, "-o", str(out)))
         check("explicit --run-id with a MISSING run.json exits 2, nothing folded, no output file",
               ce.returncode == 2 and "error:" in ce.stderr
               and "Traceback" not in ce.stderr and not out.exists()
               and "UNVALIDATED" not in ce.stdout,
               "exit 2 + no panel.md", f"rc={ce.returncode} err={ce.stderr[:200]!r}")
         (run_d / "run.json").write_text("{broken", encoding="utf-8")
-        cb = _collect(td, "codex", ("--run-id", rid, "-o", str(out)))
+        cb = _collect(td, "sol", ("--run-id", rid, "-o", str(out)))
         check("explicit --run-id with an UNREADABLE run.json exits 2, no output file",
               cb.returncode == 2 and "error:" in cb.stderr
               and not out.exists(),
@@ -17352,7 +17479,7 @@ def test_collect_run_scoped():
             json.dumps({"run_id": rid, "target_sha256": "0" * 64,
                         "created_at": "2026-01-01T00:00:00+00:00"}),
             encoding="utf-8")
-        cptr = _collect(td, "codex", ("-o", str(out)))
+        cptr = _collect(td, "sol", ("-o", str(out)))
         check("pointer-resolved scope with a missing run.json exits 2, nothing folded, no output file",
               cptr.returncode == 2 and "error:" in cptr.stderr
               and "Traceback" not in cptr.stderr and not out.exists()
@@ -17392,29 +17519,29 @@ def test_collect_run_scoped():
         # ad-hoc flat read.
         pointer = tdp / ".crew" / "reviews" / "S" / "current-run.json"
         pointer.write_text("{broken", encoding="utf-8")
-        (tdp / ".crew" / "reviews" / "S" / "codex.json").write_text(json.dumps(
-            {"name": "codex", "model": "m", "ok": True,
+        (tdp / ".crew" / "reviews" / "S" / "sol.json").write_text(json.dumps(
+            {"name": "sol", "model": "m", "ok": True,
              "output": "FLAT UNDER BROKEN POINTER", "error": None,
              "elapsed": 1.0}), encoding="utf-8")
-        cbp = _collect(td, "codex")
+        cbp = _collect(td, "sol")
         check("a PRESENT-but-corrupt pointer exits 2 naming the pointer (never a flat fold)",
               cbp.returncode == 2 and "current-run.json" in cbp.stderr
               and "FLAT UNDER BROKEN POINTER" not in cbp.stdout,
               "exit 2 naming pointer", f"rc={cbp.returncode} err={cbp.stderr[:200]!r}")
         pointer.unlink()
-        cok = _collect(td, "codex")
+        cok = _collect(td, "sol")
         check("removing the pointer restores the flat, validation-free read",
               cok.returncode == 0 and "FLAT UNDER BROKEN POINTER" in cok.stdout,
               "flat OK after pointer removal", cok.stdout[:150])
         # An explicitly EMPTY --run-id is SUPPLIED run-scoped input, never a
         # silent flat/pointer fallback: it fails run-id validation at all
         # three intakes.
-        ce2 = _collect(td, "codex", ("--run-id", ""))
+        ce2 = _collect(td, "sol", ("--run-id", ""))
         check("collect with an explicitly empty --run-id exits 2 (never a flat fallback)",
               ce2.returncode == 2 and "invalid run-id" in ce2.stderr
               and "FLAT UNDER BROKEN POINTER" not in ce2.stdout,
               "exit 2 invalid run-id", f"rc={ce2.returncode} err={ce2.stderr[:150]!r}")
-        re2 = _run_dispatcher(["run", "codex", "--session-id", "S",
+        re2 = _run_dispatcher(["run", "sol", "--session-id", "S",
                                "--run-id", "", "--json"], cwd=td, timeout=30)
         check("run with an explicitly empty --run-id exits 2 (never pointer-rerouted)",
               re2.returncode == 2 and "invalid run-id" in re2.stderr,
@@ -17461,7 +17588,7 @@ def test_wait():
              "error": None if ok else "seat blew up", "elapsed": 1.0}),
             encoding="utf-8")
 
-    ARGS = ["plan.md", "--seats", "codex,codex-luna", "--task-seats", "opus",
+    ARGS = ["plan.md", "--seats", "sol,luna", "--task-seats", "opus",
             "--session-id", "S"]
 
     with tempfile.TemporaryDirectory() as td:
@@ -17473,7 +17600,7 @@ def test_wait():
         # 1. Timeout: one landed, one missing -> exit 1 naming ONLY the
         #    missing seat; the default seat list is the manifest's subprocess
         #    names (opus, the task seat, is never waited on).
-        _land_file(run_d, "codex")
+        _land_file(run_d, "sol")
         w1 = _run_dispatcher(["wait", "--session-id", "S",
                               "--run-id", o1["run_id"], "--timeout", "2",
                               "--json"], cwd=td, timeout=30)
@@ -17482,15 +17609,15 @@ def test_wait():
         except (json.JSONDecodeError, ValueError):
             j1 = {}
         check("timeout: exit 1, --json names the missing seat only (task seat never waited on)",
-              w1.returncode == 1 and j1.get("landed") == ["codex"]
-              and j1.get("missing") == ["codex-luna"]
-              and "codex-luna" in w1.stderr and "opus" not in w1.stderr,
-              "landed=[codex] missing=[codex-luna]",
+              w1.returncode == 1 and j1.get("landed") == ["sol"]
+              and j1.get("missing") == ["luna"]
+              and "luna" in w1.stderr and "opus" not in w1.stderr,
+              "landed=[sol] missing=[luna]",
               f"rc={w1.returncode} out={w1.stdout[:120]!r} err={w1.stderr[:120]!r}")
 
         # 2. A FAILED seat counts as landed (it has finished; result_valid is
         #    the certification tier, not the barrier's).
-        _land_file(run_d, "codex-luna", ok=False)
+        _land_file(run_d, "luna", ok=False)
         start = _time_now()
         w2 = _run_dispatcher(["wait", "--session-id", "S",
                               "--run-id", o1["run_id"], "--timeout", "10"],
@@ -17526,7 +17653,7 @@ def test_wait():
     with tempfile.TemporaryDirectory() as td:
         tdp = Path(td)
         _write_plan(tdp)
-        _, o1 = _prep_json(["plan.md", "--seats", "codex",
+        _, o1 = _prep_json(["plan.md", "--seats", "sol",
                             "--task-seats", "opus", "--session-id", "S"], td)
         run_d = tdp / o1["run_dir"]
         try:
@@ -17540,7 +17667,7 @@ def test_wait():
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         import time as _t
         _t.sleep(2)
-        _land_file(run_d, "codex")
+        _land_file(run_d, "sol")
         out, err = proc.communicate(timeout=30)
         check("a seat landing mid-wait releases the barrier (exit 0)",
               proc.returncode == 0 and "landed 1/1" in out,
@@ -17559,8 +17686,8 @@ def test_wait():
         check("flat mode without --seats exits 2",
               wf.returncode == 2 and "--seats" in wf.stderr,
               "exit 2 requiring --seats", f"rc={wf.returncode} err={wf.stderr[:150]!r}")
-        _land_file(flat, "codex")
-        wl = _run_dispatcher(["wait", "--session-id", "S", "--seats", "codex",
+        _land_file(flat, "sol")
+        wl = _run_dispatcher(["wait", "--session-id", "S", "--seats", "sol",
                               "--timeout", "5"], cwd=td, timeout=30)
         check("flat mode with --seats and a landed file exits 0",
               wl.returncode == 0 and "landed 1/1" in wl.stdout,
@@ -17596,12 +17723,12 @@ def test_wait():
         bins.mkdir()
         env = path_with(bins)
         env["CLAUDE_PROJECT_DIR"] = td
-        PREP = ["review-prep", "plan.md", "--seats", "codex",
+        PREP = ["review-prep", "plan.md", "--seats", "sol",
                 "--task-seats", "opus,sonnet", "--session-id", "S"]
         pp = _run_dispatcher(PREP, cwd=td, env=env, timeout=30)
         o1 = json.loads(pp.stdout)
         run_d = tdp / o1["run_dir"]
-        codex_f = run_d / "codex.json"
+        codex_f = run_d / "sol.json"
 
         def _stale_failed(seat):
             (run_d / f"{seat}.json").write_text(json.dumps(
@@ -17617,16 +17744,16 @@ def test_wait():
         _run_dispatcher(["persist-seat", "opus", "--session-id", "S",
                          "--run-id", o1["run_id"], "--model", "opus",
                          "-f", str(src)], cwd=td, env=env, timeout=30)
-        _stale_failed("codex")
+        _stale_failed("sol")
         _stale_failed("sonnet")
         p2 = _run_dispatcher(PREP, cwd=td, env=env, timeout=30)
         o2 = json.loads(p2.stdout)
         check("re-prep clears subprocess failure and preserves Task failure",
               p2.returncode == 0 and not codex_f.exists()
               and (run_d / "sonnet.json").exists()
-              and o2["pending_subprocess_seats"] == ["codex"]
+              and o2["pending_subprocess_seats"] == ["sol"]
               and o2["pending_task_seats"] == ["sonnet"],
-              "codex.json gone, sonnet.json survives, both still pending",
+              "sol.json gone, sonnet.json survives, both still pending",
               f"rc={p2.returncode} codex={codex_f.exists()} "
               f"sonnet={(run_d / 'sonnet.json').exists()} "
               f"pend={o2.get('pending_subprocess_seats')}/"
@@ -17641,7 +17768,7 @@ def test_wait():
         #     IMMEDIATELY. The only correct behavior is blocked until the
         #     retry writes; an early release means the barrier saw a stale
         #     file.
-        _stale_failed("codex")
+        _stale_failed("sol")
         _run_dispatcher(PREP, cwd=td, env=env, timeout=30)
         make_fake_bin(bins, "codex", """
         import sys, time
@@ -17658,7 +17785,7 @@ def test_wait():
         """)
         import time as _t
         run_p = subprocess.Popen(
-            [str(CREW_DISPATCHER), "run", "codex", "--session-id", "S",
+            [str(CREW_DISPATCHER), "run", "sol", "--session-id", "S",
              "--run-id", o1["run_id"], "--json"],
             cwd=td, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -17686,9 +17813,9 @@ def test_wait():
         #     clears its own stale failure at launch. This deletion-poll
         #     tests the clear MECHANISM only; the barrier ordering guarantee
         #     is prep's (6a/6b).
-        _stale_failed("codex")
+        _stale_failed("sol")
         run_p2 = subprocess.Popen(
-            [str(CREW_DISPATCHER), "run", "codex", "--session-id", "S",
+            [str(CREW_DISPATCHER), "run", "sol", "--session-id", "S",
              "--run-id", o1["run_id"], "--json"],
             cwd=td, env=env,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -17711,7 +17838,7 @@ def test_wait():
         # retry finds it in place and preserve-valid keeps it (if the launch
         # had wrongly cleared it, the failure would land with no kept note).
         _fake_codex_writer(bins, "", 1)
-        r2 = _run_dispatcher(["run", "codex", "--session-id", "S",
+        r2 = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "--run-id", o1["run_id"], "--json"],
                              cwd=td, env=env, timeout=30)
         data = json.loads(codex_f.read_text())
@@ -17724,14 +17851,14 @@ def test_wait():
 
         # An explicit -o keeps ad-hoc freedom: nothing is cleared, neither
         # the run dir's stale file nor the -o destination itself.
-        stale = json.dumps({"name": "codex", "model": "m", "ok": False,
+        stale = json.dumps({"name": "sol", "model": "m", "ok": False,
                             "output": "", "error": "old", "elapsed": 1.0,
                             "run_id": o1["run_id"],
                             "target_sha256": o1["target_sha256"]})
         codex_f.write_text(stale, encoding="utf-8")
         out_f = tdp / "adhoc.json"
         out_f.write_text("SENTINEL", encoding="utf-8")
-        ro = _run_dispatcher(["run", "codex", "--session-id", "S",
+        ro = _run_dispatcher(["run", "sol", "--session-id", "S",
                               "-o", str(out_f)], cwd=td, env=env, timeout=30)
         check("an explicit -o launch clears nothing (run-dir stale file and -o sentinel both intact)",
               ro.returncode == 1
@@ -17747,7 +17874,7 @@ def test_wait():
     with tempfile.TemporaryDirectory() as td:
         for bad in ("nan", "inf", "0", "-3"):
             wb = _run_dispatcher(["wait", "--session-id", "S",
-                                  "--seats", "codex", "--timeout", bad],
+                                  "--seats", "sol", "--timeout", bad],
                                  cwd=td, timeout=30)
             check(f"--timeout {bad} is rejected at parse (exit 2)",
                   wb.returncode == 2 and "positive finite" in wb.stderr,
@@ -17759,11 +17886,11 @@ def test_wait():
         tdp = Path(td)
         flat = tdp / ".crew" / "reviews" / "S"
         flat.mkdir(parents=True)
-        _land_file(flat, "codex")
+        _land_file(flat, "sol")
         wd = _run_dispatcher(["wait", "--session-id", "S",
-                              "--seats", "codex,codex", "--timeout", "5"],
+                              "--seats", "sol,sol", "--timeout", "5"],
                              cwd=td, timeout=30)
-        check("--seats codex,codex dedupes to landed 1/1 (one file is one seat)",
+        check("--seats sol,sol dedupes to landed 1/1 (one file is one seat)",
               wd.returncode == 0 and "landed 1/1" in wd.stdout,
               "landed 1/1", f"rc={wd.returncode} out={wd.stdout[:100]!r}")
     with tempfile.TemporaryDirectory() as td:
@@ -17932,7 +18059,7 @@ def test_signal():
 
         # 10. Misuse: --signal and the SCOPE flags name different targets.
         wc = _run_dispatcher(["wait", "--session-id", "S", "--signal", "exec-1",
-                              "--seats", "codex", "--timeout", "2"],
+                              "--seats", "sol", "--timeout", "2"],
                              cwd=td, timeout=30)
         check("--signal with --seats exits 2 naming the conflict",
               wc.returncode == 2 and "--seats" in wc.stderr
@@ -18156,7 +18283,7 @@ def test_signal():
         # The conflict check must run for an empty tag too: seat mode would have
         # accepted --seats silently.
         wq = _run_dispatcher(["wait", "--session-id", "S", "--signal", "",
-                              "--seats", "codex", "--timeout", "2"],
+                              "--seats", "sol", "--timeout", "2"],
                              cwd=td, timeout=30)
         check("wait --signal '' --seats still exits 2 (the conflict check ran)",
               wq.returncode == 2 and "--signal" in wq.stderr,
@@ -18214,7 +18341,7 @@ def test_quorum_header():
         tdp = Path(td)
         _write_plan(tdp)
         _, o1 = _prep_json(
-            ["plan.md", "--seats", "codex,codex-luna,agy,cursor-auto,cursor-composer",
+            ["plan.md", "--seats", "sol,luna,gemini,cursor-auto,cursor-composer",
              "--task-seats", "opus,sonnet", "--session-id", "S"], td)
         roster = ",".join(o1["subprocess_seats"] + o1["task_seats"])
         check("the 7-seat manifest resolved intact (explicit names survive availability)",
@@ -18363,15 +18490,15 @@ def test_build_executor():
     with project_config(""):
         check("unset -> build_executor() is None",
               config.build_executor() is None, "None", repr(config.build_executor()))
-    with project_config('[build]\nexecutor = "codex-luna"\n'):
-        check('[build].executor="codex-luna" -> "codex-luna"',
-              config.build_executor() == "codex-luna",
-              "codex-luna", repr(config.build_executor()))
-    with crew_config(project='[build]\nexecutor = "codex-luna"\n',
-                     glob='[build]\nexecutor = "codex"\n'):
-        check("[build].executor per-repo (codex-luna) beats global (codex)",
-              config.build_executor() == "codex-luna",
-              "codex-luna", repr(config.build_executor()))
+    with project_config('[build]\nexecutor = "luna"\n'):
+        check('[build].executor="luna" -> "luna"',
+              config.build_executor() == "luna",
+              "luna", repr(config.build_executor()))
+    with crew_config(project='[build]\nexecutor = "luna"\n',
+                     glob='[build]\nexecutor = "sol"\n'):
+        check("[build].executor per-repo (luna) beats global (sol)",
+              config.build_executor() == "luna",
+              "luna", repr(config.build_executor()))
     with project_config('[build]\nexecutor = 5\n'):
         buf = _io.StringIO()
         with redirect_stderr(buf):
@@ -18465,14 +18592,14 @@ def test_build_executor():
               "fresh source is builtin/config/flag", f"source={j.get('source')!r}")
 
     # A known write-capable subprocess seat in [build].executor routes through.
-    with project_config('[build]\nexecutor = "codex-luna"\n'):
+    with project_config('[build]\nexecutor = "luna"\n'):
         rc, out, err = _run_be_fresh()
         j = json.loads(out) if out.strip() else {}
-        check("[build].executor=codex-luna -> exit 0, source config",
-              rc == 0 and j.get("executor") == "codex-luna"
+        check("[build].executor=luna -> exit 0, source config",
+              rc == 0 and j.get("executor") == "luna"
               and j.get("source") == "config" and j.get("resume_executor") is True
               and j.get("channel") == "codex",
-              "codex-luna/config", f"rc={rc} out={out!r}")
+              "luna/config", f"rc={rc} out={out!r}")
 
     with project_config(""):
         rc, out, err = _run_be_fresh()
@@ -18521,7 +18648,7 @@ def test_build_executor():
     # Write-capable guard NON-VACUITY: all shipped subprocess channels ARE
     # write-capable, so inject a KNOWN channel as read-only and prove the gate
     # fires; then the same seat with its real mapping passes.
-    with project_config('[build]\nexecutor = "codex"\n'):
+    with project_config('[build]\nexecutor = "sol"\n'):
         channels.set_capabilities({
             "codex": channels.ChannelCapability(False, lambda: True),
         })
@@ -18532,21 +18659,21 @@ def test_build_executor():
         check("write-capable guard: known read-only seat -> exit 2 naming read-only",
               rc == 2 and "read-only" in err and out.strip() == "",
               "exit2 read-only", f"rc={rc} err={err!r}")
-    with project_config('[build]\nexecutor = "codex"\n'):
+    with project_config('[build]\nexecutor = "sol"\n'):
         rc, out, err = _run_be_fresh()
         j = json.loads(out) if out.strip() else {}
         check("write-capable guard non-vacuity: same seat, real provider -> exit 0",
-              rc == 0 and j.get("executor") == "codex",
+              rc == 0 and j.get("executor") == "sol",
               "exit0 codex", f"rc={rc} out={out!r}")
 
     # executor_retries surfaces in the JSON; an out-of-range 3 falls to 0 with the
     # warn (NOT clamped to 2), proving None-means-safe-default-0.
-    with project_config('[build]\nexecutor = "codex-luna"\nexecutor_retries = 1\n'):
+    with project_config('[build]\nexecutor = "luna"\nexecutor_retries = 1\n'):
         rc, out, err = _run_be_fresh()
         j = json.loads(out) if out.strip() else {}
         check("executor_retries=1 surfaced in JSON",
               rc == 0 and j.get("retries") == 1, "retries=1", f"{out!r}")
-    with project_config('[build]\nexecutor = "codex-luna"\nexecutor_retries = 3\n'):
+    with project_config('[build]\nexecutor = "luna"\nexecutor_retries = 3\n'):
         rc, out, err = _run_be_fresh()
         j = json.loads(out) if out.strip() else {}
         check("executor_retries=3 -> resolves to 0 with the warn (not clamped to 2)",
@@ -18555,13 +18682,13 @@ def test_build_executor():
 
     # Flag precedence: --executor beats [build].executor; it can also name the
     # sentinel explicitly to force the Task path back on.
-    with project_config('[build]\nexecutor = "codex-luna"\n'):
-        rc, out, err = _run_be_fresh("codex")
+    with project_config('[build]\nexecutor = "luna"\n'):
+        rc, out, err = _run_be_fresh("sol")
         j = json.loads(out) if out.strip() else {}
         check("--executor flag beats [build].executor config, source=flag",
-              rc == 0 and j.get("executor") == "codex" and j.get("source") == "flag",
+              rc == 0 and j.get("executor") == "sol" and j.get("source") == "flag",
               "codex/flag", f"{out!r}")
-    with project_config('[build]\nexecutor = "codex-luna"\n'):
+    with project_config('[build]\nexecutor = "luna"\n'):
         rc, out, err = _run_be_fresh("crew:executor")
         j = json.loads(out) if out.strip() else {}
         check("--executor crew:executor overrides config back to the Task path",
@@ -18594,35 +18721,35 @@ def test_build_executor_state_recovery():
         return json.loads(output) if output.strip() else {}
 
     with project_config(
-        '[build]\nexecutor = "codex"\nresume_executor = true\n'
+        '[build]\nexecutor = "sol"\nresume_executor = true\n'
     ) as repo:
         _write_build_state_for_dispatch(
-            repo, "S", executor="codex-luna", resume_executor=False,
+            repo, "S", executor="luna", resume_executor=False,
         )
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
         check(
             "resume reads the active executor and resume stamp",
-            rc == 0 and payload.get("executor") == "codex-luna"
+            rc == 0 and payload.get("executor") == "luna"
             and payload.get("source") == "state"
             and payload.get("resume_executor") is False,
-            "state/codex-luna/false",
+            "state/luna/false",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
-        _write_build_state_for_dispatch(repo, "S", executor="codex-luna")
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
+        _write_build_state_for_dispatch(repo, "S", executor="luna")
         rc, out, err = _run_be("cursor-composer", session_id="S")
         payload = result_json(out)
         check(
             "active stamp wins over a new executor flag",
-            rc == 0 and payload.get("executor") == "codex-luna"
+            rc == 0 and payload.get("executor") == "luna"
             and payload.get("source") == "state",
-            "state/codex-luna",
+            "state/luna",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         _write_build_state_for_dispatch(repo, "S", executor="crew:executor")
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
@@ -18636,7 +18763,7 @@ def test_build_executor_state_recovery():
 
     with project_config('[build]\nresume_executor = true\n') as repo:
         _write_build_state_for_dispatch(
-            repo, "S", executor="codex", resume_executor=False,
+            repo, "S", executor="sol", resume_executor=False,
         )
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
@@ -18650,7 +18777,7 @@ def test_build_executor_state_recovery():
 
     with project_config('[build]\nresume_executor = false\n') as repo:
         _write_build_state_for_dispatch(
-            repo, "S", executor="codex", resume_executor=True,
+            repo, "S", executor="sol", resume_executor=True,
         )
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
@@ -18664,87 +18791,87 @@ def test_build_executor_state_recovery():
 
     with project_config('[build]\nresume_executor = false\n') as repo:
         _write_build_state_for_dispatch(
-            repo, "S", executor="codex", resume_executor="yes",
+            repo, "S", executor="sol", resume_executor="yes",
         )
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
         check(
             "non-bool stamped resume setting falls back to config",
             rc == 0 and payload.get("source") == "state"
-            and payload.get("executor") == "codex"
+            and payload.get("executor") == "sol"
             and payload.get("resume_executor") is False,
             "state/codex/false",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex-luna"\n') as repo:
+    with project_config('[build]\nexecutor = "luna"\n') as repo:
         _write_build_state_for_dispatch(
-            repo, "", unsuffixed=True, inner_session_id="", executor="codex",
+            repo, "", unsuffixed=True, inner_session_id="", executor="sol",
         )
         with controlled_session():
             rc, out, err = _run_be()
         payload = result_json(out)
         check(
             "valid unsuffixed active loop resumes with an empty session id",
-            rc == 0 and payload.get("executor") == "codex"
+            rc == 0 and payload.get("executor") == "sol"
             and payload.get("source") == "state",
             "state/codex",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex-luna"\n') as repo:
+    with project_config('[build]\nexecutor = "luna"\n') as repo:
         _write_build_state_for_dispatch(repo, "S", executor="")
         with controlled_session("S"):
             rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
         check(
             "legacy empty executor stamp falls back fresh",
-            rc == 0 and payload.get("executor") == "codex-luna"
+            rc == 0 and payload.get("executor") == "luna"
             and payload.get("source") == "config",
-            "config/codex-luna",
+            "config/luna",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex-luna"\n') as repo:
+    with project_config('[build]\nexecutor = "luna"\n') as repo:
         _write_build_state_for_dispatch(
-            repo, "S", active=False, executor="codex",
+            repo, "S", active=False, executor="sol",
         )
         with controlled_session("S"):
             rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
         check(
             "inactive stamped loop falls back fresh",
-            rc == 0 and payload.get("executor") == "codex-luna"
+            rc == 0 and payload.get("executor") == "luna"
             and payload.get("source") == "config",
-            "config/codex-luna",
+            "config/luna",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex-luna"\n') as repo:
+    with project_config('[build]\nexecutor = "luna"\n') as repo:
         with controlled_session():
             rc, out, err = _run_be()
         payload = result_json(out)
         check(
             "no session and no unsuffixed state resolve fresh",
-            rc == 0 and payload.get("executor") == "codex-luna"
+            rc == 0 and payload.get("executor") == "luna"
             and payload.get("source") == "config"
             and payload.get("source") != "state",
-            "config/codex-luna",
+            "config/luna",
             f"rc={rc} out={out!r} err={err!r}",
         )
-        _write_build_state_for_dispatch(repo, "S", executor="codex")
+        _write_build_state_for_dispatch(repo, "S", executor="sol")
         with controlled_session("S"):
             rc, out, err = _run_be()
         payload = result_json(out)
         check(
             "omitted session flag still uses CLAUDE_SESSION_ID recovery",
-            rc == 0 and payload.get("executor") == "codex"
+            rc == 0 and payload.get("executor") == "sol"
             and payload.get("source") == "state",
             "state/codex",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         state_path = repo / ".crew" / "build-state-S.json"
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text("not json", encoding="utf-8")
@@ -18756,7 +18883,7 @@ def test_build_executor_state_recovery():
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         state_path = repo / ".crew" / "build-state.json"
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text("[]", encoding="utf-8")
@@ -18769,7 +18896,7 @@ def test_build_executor_state_recovery():
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         state_path = repo / ".crew" / "build-state.json"
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text("[]", encoding="utf-8")
@@ -18778,13 +18905,13 @@ def test_build_executor_state_recovery():
         payload = result_json(out)
         check(
             "corrupt non-empty-session legacy state stays fresh",
-            rc == 0 and payload.get("executor") == "codex"
+            rc == 0 and payload.get("executor") == "sol"
             and payload.get("source") == "config" and payload.get("source") != "state",
             "config/codex",
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         state_path = repo / ".crew" / "build-state-S.json"
         state_path.parent.mkdir(parents=True, exist_ok=True)
         state_path.write_text(
@@ -18792,7 +18919,7 @@ def test_build_executor_state_recovery():
                 "schema": SCHEMA_VERSION + 1,
                 "active": True,
                 "session_id": "S",
-                "executor": "codex",
+                "executor": "sol",
             }),
             encoding="utf-8",
         )
@@ -18804,10 +18931,10 @@ def test_build_executor_state_recovery():
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         state_path = repo / ".crew" / "build-state-S.json"
         _write_build_state_for_dispatch(
-            repo, "S", executor="codex", inner_session_id="OTHER",
+            repo, "S", executor="sol", inner_session_id="OTHER",
         )
         rc, out, err = _run_be(session_id="S")
         check(
@@ -18818,7 +18945,7 @@ def test_build_executor_state_recovery():
             f"rc={rc} out={out!r} err={err!r}",
         )
 
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
         _write_build_state_for_dispatch(repo, "S", executor="opus")
         rc, out, err = _run_be(session_id="S")
         check(
@@ -18827,12 +18954,12 @@ def test_build_executor_state_recovery():
             "exit 2 naming opus, no stdout",
             f"rc={rc} out={out!r} err={err!r}",
         )
-        _write_build_state_for_dispatch(repo, "S", executor="codex")
+        _write_build_state_for_dispatch(repo, "S", executor="sol")
         rc, out, err = _run_be(session_id="S")
         payload = result_json(out)
         check(
             "stamped valid seat proves the validation gate is non-vacuous",
-            rc == 0 and payload.get("executor") == "codex"
+            rc == 0 and payload.get("executor") == "sol"
             and payload.get("source") == "state",
             "exit 0/state/codex",
             f"rc={rc} out={out!r} err={err!r}",
@@ -18843,7 +18970,7 @@ def test_build_executor_placeholder_session_id():
     """A literal recipe placeholder must not fall through to fresh resolution."""
     log_section("build-executor: placeholder session id guard")
 
-    with project_config('[build]\nexecutor = "codex"\n'):
+    with project_config('[build]\nexecutor = "sol"\n'):
         rc, out, err = _run_be(session_id="<session-id>")
         check(
             "literal placeholder session id exits 2 before fresh resolve",
@@ -18924,23 +19051,23 @@ def test_workplan_contract_freeze():
         (
             "default panel",
             ["review-prep", "plan.md", "--session-id", "freeze-default"],
-            ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"],
+            ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"],
             ["opus", "sonnet"],
             {"opus": "opus", "sonnet": "sonnet"},
-            {"codex": "codex", "codex-luna": "codex", "agy": "agy",
+            {"astra": "codex", "sol": "codex", "luna": "codex", "gemini": "agy",
              "cursor-auto": "cursor", "cursor-composer": "cursor",
              "opus": "claude", "sonnet": "claude"},
         ),
         (
             "explicit mixed seats",
             [
-                "review-prep", "plan.md", "--seats", "codex,opus",
+                "review-prep", "plan.md", "--seats", "sol,opus",
                 "--session-id", "freeze-mixed",
             ],
-            ["codex"],
+            ["sol"],
             ["opus"],
             {"opus": "opus"},
-            {"codex": "codex", "opus": "claude"},
+            {"sol": "codex", "opus": "claude"},
         ),
         (
             "task-only solo panel",
@@ -18956,13 +19083,13 @@ def test_workplan_contract_freeze():
         (
             "external-only explicit seat",
             [
-                "review-prep", "plan.md", "--seats", "codex",
+                "review-prep", "plan.md", "--seats", "sol",
                 "--session-id", "freeze-external",
             ],
-            ["codex"],
+            ["sol"],
             [],
             {},
-            {"codex": "codex"},
+            {"sol": "codex"},
         ),
         (
             "external-only cursor panel",
@@ -19050,10 +19177,10 @@ def test_debate_split_contract_freeze():
     cases = [
         (
             "default mixed panel",
-            ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer"],
+            ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"],
             ["opus", "sonnet"],
             {"opus": "opus", "sonnet": "sonnet"},
-            {"codex": "codex", "codex-luna": "codex", "agy": "agy",
+            {"astra": "codex", "sol": "codex", "luna": "codex", "gemini": "agy",
              "cursor-auto": "cursor", "cursor-composer": "cursor",
              "opus": "claude", "sonnet": "claude"},
             ["seats", "--debate", "--json"],
@@ -19174,12 +19301,12 @@ def test_build_executor_contract_freeze():
             os.environ.pop("CREW_HOST", None)
         else:
             os.environ["CREW_HOST"] = saved_host
-    with project_config('[build]\nexecutor = "codex-luna"\n'):
+    with project_config('[build]\nexecutor = "luna"\n'):
         assert_source("config source", "config")
     with project_config(""):
-        assert_source("flag source", "flag", executor_flag="codex")
-    with project_config('[build]\nexecutor = "codex"\n') as repo:
-        _write_build_state_for_dispatch(repo, "freeze-state", executor="codex-luna")
+        assert_source("flag source", "flag", executor_flag="sol")
+    with project_config('[build]\nexecutor = "sol"\n') as repo:
+        _write_build_state_for_dispatch(repo, "freeze-state", executor="luna")
         assert_source("state source", "state", session_id="freeze-state")
 
     for executor, label in (("opus", "Task seat"), ("cursor", "group token")):
@@ -19221,14 +19348,14 @@ def test_build_executor_contract_freeze():
         f"rc={rc} stdout={out!r} stderr={err!r}",
     )
 
-    with project_config('[build]\nexecutor = "codex"\n'):
+    with project_config('[build]\nexecutor = "sol"\n'):
         saved_resolve = channels.resolve_seat
         channels.resolve_seat = lambda *args, **kwargs: None
         try:
             rc, out, err = run_fresh()
         finally:
             channels.resolve_seat = saved_resolve
-    expected = "error: executor seat 'codex' resolves to no eligible execution channel\n"
+    expected = "error: executor seat 'sol' resolves to no eligible execution channel\n"
     check(
         "catalog hit with no eligible resolved channel uses its pinned diagnostic",
         rc == 2 and out == "" and err == expected,
@@ -19236,7 +19363,7 @@ def test_build_executor_contract_freeze():
         f"rc={rc} stdout={out!r} stderr={err!r}",
     )
 
-    with project_config('[build]\nexecutor = "codex"\n'):
+    with project_config('[build]\nexecutor = "sol"\n'):
         channels.set_capabilities({
             "codex": channels.ChannelCapability(False, lambda: True),
         })
@@ -19245,7 +19372,7 @@ def test_build_executor_contract_freeze():
         finally:
             channels.set_capabilities(None)
     expected = (
-        "error: build executor 'codex' is read-only (does not support "
+        "error: build executor 'sol' is read-only (does not support "
         "workspace-write); the build seam dispatches it in write mode, so it "
         "cannot implement the task\n"
     )
@@ -19264,9 +19391,9 @@ def test_run_identity_freeze():
 
     check(
         "subprocess identity provider remains a legacy provider kind",
-        cli._subprocess_seat_provider("codex") == "codex",
+        cli._subprocess_seat_provider("sol") == "codex",
         "codex",
-        repr(cli._subprocess_seat_provider("codex")),
+        repr(cli._subprocess_seat_provider("sol")),
     )
     native_spec = seats.seat_spec("opus")
     check(
@@ -19278,6 +19405,8 @@ def test_run_identity_freeze():
         repr(native_spec),
     )
 
+    # Frozen hash INPUTS, not the live catalog: a seat rename must not move the
+    # golden, which guards the mint algorithm alone.
     seat_signatures = {
         "codex": {
             "kind": "subprocess",
@@ -19493,6 +19622,7 @@ def main():
     test_unknown_host_conservative()
     test_catalog_cache_reset()
     test_seat_roster_drift_guard()
+    test_channel_group_tokens()
     test_catalog_registry_disjoint()
     test_catalog_call_graph_invariant()
     test_no_dotkept_staged_filename()
@@ -19920,7 +20050,7 @@ def test_swab():
         orphan = reviews / "run-abc123def456"
         orphan.mkdir()
         (orphan / "run.json").write_text('{"run_id":"run-abc123def456"}')
-        (orphan / "codex.json").write_text('{"ok":true}')
+        (orphan / "sol.json").write_text('{"ok":true}')
 
         # Foreign / malformed names that must NEVER be candidates.
         for bad in ("run-backup", "run-notes2", "run-DEADBEEF", "run-gggggggggggg"):

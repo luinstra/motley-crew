@@ -54,8 +54,9 @@ Flags at the **start** of `$ARGUMENTS` choose which models verify; the rest is
 the task.
 
 - `--panel full|lite|solo|cursor|quick|<custom>` = a named preset (`<custom>`
-  = any `[panels]` roster in config). `--seats <comma-list>` = an explicit
-  subset of any registered seat (e.g. `--seats codex,opus`); it wins if both
+  = any `[panels]` roster in config). `--panel codex` / `--panel agy` work like
+  `cursor`: every registered seat on that channel. `--seats <comma-list>` = an explicit
+  subset of any registered seat (e.g. `--seats sol,opus`); it wins if both
   are given.
   Some registered seats are opt-in and not in the built-in default panel
   (premium cursor model-seats; the `fable` Claude voice): pass their exact

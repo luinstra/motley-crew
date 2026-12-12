@@ -256,7 +256,7 @@ Key contracts (do NOT regress):
 
 ### Presets & config precedence
 
-- **Panel selection** — the commands accept `--panel full|lite|solo|cursor|quick` / `--seats <subset>`
+- **Panel selection**: the commands accept `--panel full|lite|solo|cursor|codex|agy|quick` / `--seats <subset>`
   and pass them STRAIGHT to `crew review-prep`, which OWNS the resolution (`seats.merged_panels()`
   for the roster + the host-aware channel resolver for each seat's resolved execution): it splits the preset/`--seats` into `subprocess_seats` (the
   external-CLI entries), `task_seats` (seats resolved native for this run), `task_seat_models` (each Task
@@ -264,9 +264,9 @@ Key contracts (do NOT regress):
   defines presets, or hardcodes a model pin (the engine EXECUTES the
   host-resolved external subset, skipped when empty).
 <!-- seat-roster:default -->
-- Built-in default panel: `codex`, `codex-luna`, `agy`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`
+- Built-in default panel: `astra`, `sol`, `luna`, `gemini`, `cursor-auto`, `cursor-composer`, `opus`, `sonnet`
 <!-- seat-roster:opt-in -->
-- Registered but opt-in: `codex-terra`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`
+- Registered but opt-in: `terra`, `cursor-gpt`, `cursor-gemini`, `cursor-glm`, `cursor-grok`
 <!-- seat-roster:task-opt-in -->
 - Opt-in Task seats: `fable`
 - These lines document the BUILT-IN roster; a configured `default_panel`/`[panels]`
@@ -297,16 +297,29 @@ Key contracts (do NOT regress):
   (subprocess + task + any opaque `--task-seats` override) is empty, so disabling one seat-kind can't
   resurrect the other and an override keeps the panel non-empty. Wired into ALL panel paths so
   `[panels]` + availability behave identically everywhere.
+- An explicit `--seats` name that resolves to no seat on this host is dropped with a one-line
+  warning (`_warn_unknown_explicit_seats`, the one helper both `_resolve_seats` and `review-prep`
+  call); it is never refused.
 
 ### Group tokens & staging
 
-- `--panel cursor` = `--seats cursor` (every registered cursor-* seat, grows with
-  the cursor rows of the catalog; no codex, no Claude).
+- Seats are named for the model voice, never the channel, so every external
+  channel name (`codex`, `agy`, `cursor`) is a GROUP TOKEN (in `--seats` and
+  `[panels]` rosters) that `_expand_seat_groups` expands to every registered seat
+  on that channel, sorted, so it grows with the catalog (`seats.group_tokens()`
+  supplies the members). A token whose channel carries no seat expands to nothing
+  with a one-time note. A seat table named after a channel is refused as
+  reserved (`seats.reserved_tokens()`).
+- `--panel <channel>` = `--seats <channel>` unless a configured `[panels]` entry
+  has that name: it wins wherever the name resolves as a panel (`--panel`,
+  `default_panel`, `[debate].panel`), never for `--seats`. Otherwise
+  `_panel_seat_list` resolves a group token to the group (never the `full`
+  fallback), and `default_panel` /
+  `[debate].panel` accept a group token too. `cursor` is also a shipped preset
+  holding the literal token.
 - The registered-seat allowlist is registry-derived via `known_seat_names()` (no
-  hardcoded codex/agy list); host resolution decides which registered seats are
-  external for the current call. The `cursor` GROUP TOKEN (in `--seats` and
-  `[panels]` rosters) expands to every registered `cursor-*` seat via `_expand_seat_groups`, so it grows
-  with the cursor rows of the catalog (`seats.group_tokens()` supplies the expansion members).
+  hardcoded seat list); host resolution decides which registered seats are
+  external for the current call.
 - `render --stage --session-id <id>` stages a seat prompt to the FLAT
   `.crew/reviews/<session-id>/prompt-<seat-role>.txt`, pointer or no pointer: only `review-prep` may
   write a run dir's frozen prompt files (session resolved in Python — arg →
@@ -486,7 +499,7 @@ Key contracts (do NOT regress):
   commands above. Debate does NOT use `collect`.)
 - **`dispatch` (write-mode single-seat WORK delegation).** The EXECUTION
   complement to read-only review/debate: `crew dispatch "<task>" [--seat <name>]`
-  sends ONE subprocess seat (default `codex`; resolution `--seat` >
+  sends ONE subprocess seat (default `luna`; resolution `--seat` >
   `config.dispatch_seat()` (`[dispatch].seat`) > builtin) at the working tree in
   `sandbox="workspace-write"`. Its dispatch-WORK wall-clock resolution is
   `--timeout` > `[dispatch].timeout` > builtin 1800, except where a provider's own
@@ -534,7 +547,7 @@ Key contracts (do NOT regress):
 - `crew debate` is **scaffold-only regardless of `--seats`** — it ALWAYS writes
   the dir + `question.md` + an empty `subprocess.json` (exit 0) and NEVER runs
   subprocess seats internally. `--seats none`/`""` is the no-op default; a
-  non-empty `--seats` (e.g. `codex`) prints a one-line stderr advisory and still
+  non-empty `--seats` (e.g. `sol`) prints a one-line stderr advisory and still
   scaffolds (it does NOT execute the seats). The single-round `/crew:debate` path
   uses this scaffold-only mode, then fans seats out per-seat into individual
   `<seat>.json` files — the scaffold's `subprocess.json` stays empty and unused.
@@ -607,14 +620,14 @@ Key contracts (do NOT regress):
     flat/sessionless layout, never JSON `null`)). NON-billable: the
     PATH-check seats' `is_available()` are pure `shutil.which`;
     Cursor's local `agent --version` identity probe runs EXACTLY ONCE and is fanned to
-    every `cursor-*` seat (not 6×). Takes `--session-id` (writes
+    every cursor-channel seat (not 6×). Takes `--session-id` (writes
     `doctor.json` under the reviews dir) and `-o` (override path; `-o` wins over the session
     path); with NEITHER, no file is written. The on-disk reviews dir uses the SANITIZED
     segment (like the review-prep contract): for a real UUID it equals the id, a hostile id
     collapses, so the written path is `.crew/reviews/<session_segment>/doctor.json`. The JSON
     is ALWAYS printed to stdout (no `--json` flag — output is always JSON).
   - **`scaffold-config`** renders a COMMENTED starter config emitting ONLY loader-read
-    keys (`reasoning_effort` under a per-codex-seat table, e.g. `[seats.codex]`, `print_timeout` under `[seats.agy]`,
+    keys (`reasoning_effort` under a per-codex-seat table, e.g. `[seats.sol]`, `print_timeout` under `[seats.gemini]`,
     cost-safe defaults, premium seats `available=false`). It consumes `doctor`'s JSON via
     `--detection` (ABSENT flag → omit per-seat `available` lines + a stderr "detection
     skipped" note; GIVEN-but-missing/empty/malformed → error+nonzero). ONE output
@@ -626,7 +639,8 @@ Key contracts (do NOT regress):
     `[dispatch].seat` / per-seat `available`): only safely-recognized simple shapes are
     edited; any inline-table / dotted-key / multiline / array-of-tables target is left
     verbatim + a stderr note (an unparseable global is rejected). Inputs validated before
-    emit: `--default-panel` vs `merged_panels() ∪ panels()`; `--add-seat`/`--disable-seat`
+    emit: `--default-panel` vs `config.known_panel_names()` (the loader's own
+    set: merged panels ∪ channel group tokens); `--add-seat`/`--disable-seat`
     vs `known_seat_names() ∪ task_seats()` (task seats correctable); `--dispatch-seat`
     vs `known_seat_names()` only.
 

@@ -14,7 +14,8 @@
 #                     --model`, `agent --model`, `agy --model`); for a `claude`
 #                     channel it must be a Task-tool alias (TASK_MODEL_ALIASES).
 #   opt_in            true keeps the seat OUT of every built-in panel: it is
-#                     registered but only runs when named (--seats <name>). WHY
+#                     registered but only runs when named (--seats <name>), or
+#                     through its channel's group token (--seats codex). WHY
 #                     each one is opt-in (premium cost bucket, redundancy) lives
 #                     in docs/engine-notes.md.
 #   reasoning_effort  codex only. Unset means the provider's own default.
@@ -22,21 +23,29 @@
 #
 # ORDER IS LOAD-BEARING: the built-in subprocess panel, the premium-off set, and
 # the scaffolded config all read this table in the order written here.
+#
+# Seats are named for the model VOICE, not the channel that carries it. No seat
+# is named after a channel, so `codex`, `agy` and `cursor` are each a GROUP
+# TOKEN expanding to every seat on that channel, and no seat may take one.
 
-[seats.codex]
+[seats.astra]
 via = ["codex"]
-model = "gpt-5.6-sol"
+model = "gpt-6-astra"
 
-[seats.codex-luna]
+[seats.sol]
 via = ["codex"]
-model = "gpt-5.6-luna"
+model = "gpt-6-sol"
 
-[seats.codex-terra]
+[seats.luna]
+via = ["codex"]
+model = "gpt-6-luna"
+
+[seats.terra]
 via = ["codex"]
 model = "gpt-5.6-terra"
 opt_in = true
 
-[seats.agy]
+[seats.gemini]
 via = ["agy"]
 model = "Gemini 3.1 Pro (High)"
 
@@ -85,11 +94,11 @@ model = "fable"
 opt_in = true
 
 # The built-in panels. `cursor` holds the literal GROUP TOKEN, not an expanded
-# cursor-* list: the token is expanded at resolution time so it grows with the
-# catalog. A [panels] table in a user config redefines a panel by name.
+# list of cursor seats: the token is expanded at resolution time so it grows with
+# the catalog. A [panels] table in a user config redefines a panel by name.
 [panels]
-full = ["codex", "codex-luna", "agy", "cursor-auto", "cursor-composer", "opus", "sonnet"]
-quick = ["codex", "sonnet"]
+full = ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer", "opus", "sonnet"]
+quick = ["astra", "sol", "sonnet"]
 lite = ["opus", "sonnet"]
 solo = ["opus"]
 cursor = ["cursor"]

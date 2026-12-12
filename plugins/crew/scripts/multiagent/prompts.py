@@ -81,7 +81,7 @@ only issues in the change itself."""
 def _rubric_footer() -> str:
     """The shared structured-output ask appended to EVERY review prompt.
 
-    One footer, one builder — so subprocess seats (codex/agy/cursor-*) AND the
+    One footer, one builder, so subprocess seats (codex/cursor/agy) AND the
     Claude Task seats (opus/sonnet/fable) are ALL asked for the SAME structured
     markdown. ``findings.py`` parses exactly these four section headers (``##
     VERDICT`` / ``## CRITERIA`` / ``## FINDINGS`` / ``## CONFIDENCE``) so the panel

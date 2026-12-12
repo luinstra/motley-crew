@@ -114,14 +114,19 @@ def _panel_seat_list(name: str) -> list[str]:
     resolution point every panel-consuming path routes through.
 
     Resolution: ``seats.merged_panels()`` (a configured ``[panels]`` entry over the
-    shipped one, per name) → unknown name: ``full`` (one-time warn), which is the
-    configured ``full`` when there is one. Returns the raw list (group tokens like
-    ``cursor`` left VERBATIM — callers expand via ``_expand_seat_groups``). NEVER
-    raises ``KeyError``.
+    shipped one, per name) → a channel group token (``codex`` / ``agy`` /
+    ``cursor``): that token alone, so ``--panel <channel>`` runs that channel's
+    seats → unknown name: ``full`` (one-time warn), which is the configured
+    ``full`` when there is one. Returns the raw list (group tokens left VERBATIM;
+    callers expand via ``_expand_seat_groups``). NEVER raises ``KeyError``.
     """
     roster = seats.merged_panels()
     if name in roster:
         return list(roster[name])
+    if name in seats.group_token_names():
+        # Falling back to `full` here would run (and bill) seats the user never
+        # asked for; the group can never run more than that channel's seats.
+        return [name]
     _warn_once(
         f"unknown-panel:{name}",
         f"crew config: panel {name!r} is not a known preset or [panels] entry; "
@@ -180,7 +185,7 @@ def _drop_unavailable(names: list[str], explicit: set[str]) -> list[str]:
     per-list fallback ``_filter_available`` bakes in: a per-list fallback re-adds
     a deliberately-disabled seat-KIND whenever the OTHER kind still kept a seat
     (e.g. disabling both task seats in ``full`` would wrongly restore opus+sonnet
-    just because the five subprocess seats remain).
+    just because the subprocess seats remain).
     """
     kept: list[str] = []
     for n in names:
@@ -227,7 +232,7 @@ def _filter_available(names: list[str], explicit: set[str]) -> list[str]:
 def _resolve_timeout(arg: int | None) -> int:
     # Default NON-DISPATCH seat wall-clock ceiling. Reference mode (the default) makes the
     # seat do its own fetch + scoped read, which is more work than reviewing an
-    # inlined diff — a thorough seat (codex) can legitimately need several
+    # inlined diff: a thorough seat (sol) can legitimately need several
     # minutes on a large review. We'd rather give a real review room than
     # silently drop a default seat to a too-short timeout, so the floor is
     # generous (10 min). The reference prompt keeps the seat SCOPED to the diff
@@ -293,15 +298,24 @@ def _run_seat(name: str, prompt: str, timeout: int) -> ProviderResult:
 
 
 def _expand_seat_groups(names: list[str]) -> list[str]:
-    """Expand group tokens to seat names. ``cursor`` -> every cursor seat in the
-    catalog, SORTED, so the group grows with the catalog (a declared cursor seat
-    joins it) and the fan-out order is stable by name rather than by catalog
-    position. Non-group names pass through unchanged.
+    """Expand group tokens to seat names. A channel token (``codex`` / ``agy`` /
+    ``cursor``) -> every catalog seat on that channel, SORTED, so the group grows
+    with the catalog (a declared seat on the channel joins it) and the fan-out
+    order is stable by name rather than by catalog position. A token whose
+    channel carries no seat expands to nothing, with a one-time note. Non-group
+    names pass through unchanged.
     """
     groups = seats.group_tokens()
     out: list[str] = []
     for n in names:
         if n in groups:
+            if not groups[n]:
+                _warn_once(
+                    f"empty-group:{n}",
+                    f"crew config: group token {n!r} matches no seat (no seat is "
+                    f"routed to the {n} channel); declare one with "
+                    f"[seats.<name>] via = [\"{n}\"] and a model",
+                )
             out.extend(sorted(groups[n]))
         else:
             out.append(n)
@@ -322,28 +336,52 @@ def _resolved_catalog_executions(
     }
 
 
+def _warn_unknown_explicit_seats(
+    names: list[str],
+    resolved_catalog: dict[str, channels.ResolvedExecution],
+) -> None:
+    """The ONE warning for an explicit ``--seats`` name that resolves to no seat
+    on this host (engine-runnable or native); the name is still dropped. Pass the
+    list AFTER ``_expand_seat_groups``: an empty group token then carries only its
+    empty-group note, and an unavailable seat (still in the catalog) only its
+    skip-note."""
+    for n in names:
+        resolved = resolved_catalog.get(n)
+        if resolved is None or not (resolved.engine_runnable or resolved.native):
+            _warn_once(
+                f"unknown-seat:{n}",
+                f"crew config: --seats entry {n!r} matches no registered seat "
+                "for this host; skipping it",
+            )
+
+
 def _resolve_seats(seats_arg: str | None) -> list[str]:
     """Resolve the comma-separated --seats arg to host-resolved external seats.
 
-    Accepts the ``cursor`` group token (expands to all cursor-* seats), so
-    ``--seats cursor`` runs the whole Cursor panel and ``--seats cursor,codex``
-    adds codex. When no ``--seats`` is given, the CONFIGURED default panel
+    Accepts the channel group tokens (``cursor`` expands to every cursor-channel
+    seat), so ``--seats cursor`` runs the whole Cursor panel and
+    ``--seats cursor,sol`` adds sol. When no ``--seats`` is given, the CONFIGURED default panel
     (``config.default_panel()`` + ``[panels]``) resolves through the single
     shared ``_panel_seat_list`` point (→ built-in ``full``), so ad-hoc
     ``crew review``/``council``/``seats`` honor the roster too. Availability
-    (``_filter_available``) is applied AFTER roster resolution.
+    (``_filter_available``) is applied AFTER roster resolution. An explicit
+    ``--seats`` name that matches no seat is dropped with a one-time warning.
     """
+    resolved_catalog = _resolved_catalog_executions(channels.current_host())
     if seats_arg:
-        raw = [s.strip() for s in seats_arg.split(",") if s.strip()]
-        explicit = set(_expand_seat_groups(raw))
+        names = _expand_seat_groups(
+            [s.strip() for s in seats_arg.split(",") if s.strip()]
+        )
+        _warn_unknown_explicit_seats(names, resolved_catalog)
+        explicit = set(names)
     else:
-        raw = _panel_seat_list(config.default_panel() or "full")
+        names = _expand_seat_groups(
+            _panel_seat_list(config.default_panel() or "full")
+        )
         explicit = set()
-    names = _expand_seat_groups(raw)
     # Engine drives only host-resolved, external seats.
     engine_runnable = {
-        name for name, resolved in
-        _resolved_catalog_executions(channels.current_host()).items()
+        name for name, resolved in resolved_catalog.items()
         if resolved.engine_runnable
     }
     # Filter to resolved engine seats, de-duplicating while preserving order.
@@ -362,8 +400,9 @@ def _resolve_debate_panel_name(panel_arg: str | None) -> str:
         > built-in ``full``
 
     ``config.debate_panel()`` reads ``[debate].panel`` and ``config.default_panel()``
-    reads ``default_panel`` — both validate against the resolved panel names (``seats.merged_panels()``,
-    configured ``[panels]`` keys and return ``None`` on a missing/unknown value.
+    reads ``default_panel``; both validate against the resolved panel names
+    (``seats.merged_panels()``, configured ``[panels]`` keys included) plus the
+    channel group tokens, and return ``None`` on a missing/unknown value.
     The returned name is resolved to seats through ``_panel_seat_list`` (which
     handles an unknown ``--panel`` name → ``full``), so no caller hits a raw
     ``KeyError``.
@@ -404,7 +443,7 @@ def _resolve_debate_seats(panel_arg: str | None, seats_arg: str | None) -> list[
     a charset filter — no path-unsafe string can be a member), so no separate
     regex guard is needed here. An unknown name (e.g. ``cursor-../../x``, which is
     in NEITHER set) raises ``_DebateSeatError(2)`` with a stderr message — debate.md
-    classifies ``cursor-*`` as a subprocess seat and writes
+    classifies a cursor-channel seat as a subprocess seat and writes
     ``.crew/debates/<dir>/<seat>.json``, so a traversal name must not reach the
     debate dir (it can't: it's not in the allowlist). This differs from
     ``cmd_collect``, which DOES need a charset guard because it accepts ARBITRARY
@@ -564,7 +603,7 @@ def _fan_out(seats: list[str], prompt: str, timeout: int) -> list[ProviderResult
     Shared by ``review`` and ``council``: same parallel fan-out, same
     ``ProviderResult`` shape, same graceful degradation (one seat failing or
     hanging never sinks the panel). Pool sized to absorb one hung thread
-    (>= number of seats) so a hung agy thread cannot block codex's result.
+    (>= number of seats) so a hung gemini thread cannot block sol's result.
     Returns results in stable seat order (as requested).
     """
     results_by_name: dict[str, ProviderResult] = {}
@@ -1202,7 +1241,7 @@ def cmd_run(args: argparse.Namespace) -> int:
 # =============================================================================
 #
 # The execution complement to read-only review/debate: ONE chosen seat (default
-# codex) runs in ``sandbox="workspace-write"`` and may edit files, but is
+# luna) runs in ``sandbox="workspace-write"`` and may edit files, but is
 # instructed to leave everything UNCOMMITTED and UNSTAGED and on the same branch
 # (prompts.dispatch). A Python guard captures HEAD + staged-index + branch state
 # BEFORE and AFTER the seat runs — pinned to the SAME tree the seat edits — so a
@@ -1454,10 +1493,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         _print_dispatch_options()
         return 0
 
-    # (a) Resolve the seat: --seat > [dispatch].seat > built-in codex. Compute the
+    # (a) Resolve the seat: --seat > [dispatch].seat > built-in luna. Compute the
     # pinned guard tree ONCE — every _git_* helper runs with cwd=repo_dir, the
     # SAME tree the codex/agy workspace-write cwd pin (and cursor's own pin) edit.
-    seat = args.seat or config.dispatch_seat() or "codex"
+    seat = args.seat or config.dispatch_seat() or "luna"
     repo_dir = os.environ.get("CLAUDE_WORKING_DIRECTORY") or os.getcwd()
 
     # (b) Seat-name guards — pre-run, exit 2, NO envelope (parity with cmd_run).
@@ -1518,7 +1557,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         return 2
 
     # (b2) Resolve the seat's provider KIND -> its validated [dispatch.<kind>]
-    # options. Keyed by KIND, not seat name (codex and codex-luna share
+    # options. Keyed by KIND, not seat name (two codex-channel seats share
     # invocation mechanics); safe because the seat passed known_seat_names()
     # above, so it is a catalog row. The getter warns + drops anything invalid
     # and returns {} when unconfigured (never-choke: dispatch always runs).
@@ -2597,7 +2636,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     # FILENAME (`<seat>.json`), so a name with `/`, `.`, or `..` could escape the
     # session dir. Mirror _stage_path's charset guard, but REJECT (loud, nonzero)
     # rather than silently sanitize — a sanitized name would name the WRONG file
-    # (e.g. `../../foo` -> `foo`). Registry seat names (codex, cursor-*) pass.
+    # (e.g. `../../foo` -> `foo`). Registry seat names (sol, cursor-auto) pass.
     for s in seats:
         if re.sub(r"[^A-Za-z0-9_-]", "", s) != s:
             print(
@@ -3057,7 +3096,7 @@ def cmd_wait(args: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    # Deduped: `--seats codex,codex` names one file and must count as one
+    # Deduped: `--seats sol,sol` names one file and must count as one
     # seat, not report an inflated landed 2/2.
     requested = list(dict.fromkeys(
         s.strip() for s in (args.seats or "").split(",") if s.strip()
@@ -3664,9 +3703,10 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     #    seat-KIND (e.g. both task seats in `full`) drops it for real instead of
     #    re-adding it because the other kind still has seats. A name classifies as
     #    exactly one of: a host-resolved external seat (-> subprocess_seats), a
-    #    catalog Task seat (-> task_seats), or NEITHER (silently DROPPED;
-    #    never loud-error). A NAMED --panel's members are EXPLICIT (an unavailable one
-    #    is skipped WITH a note); a default_panel's are silent drops (refinement 3).
+    #    catalog Task seat (-> task_seats), or NEITHER (DROPPED, never an error;
+    #    an explicit --seats entry gets a one-line stderr warning). A NAMED
+    #    --panel's members are EXPLICIT (an unavailable one is skipped WITH a
+    #    note); a default_panel's are silent drops (refinement 3).
     seats_given = args.seats is not None
     source_names = (
         [s.strip() for s in args.seats.split(",") if s.strip()]
@@ -3689,6 +3729,10 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     native_names = {
         name for name, resolved in resolved_catalog.items() if resolved.native
     }
+    if seats_given:
+        _warn_unknown_explicit_seats(
+            _expand_seat_groups(source_names), resolved_catalog,
+        )
 
     def _dedup(xs: list[str]) -> list[str]:
         seen: set[str] = set()
@@ -3745,7 +3789,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     #     unfiltered-panel fallback ONCE only if the ENTIRE resolved panel
     #     (subprocess + task + the opaque --task-seats override) is empty. This is
     #     the BLOCKING fix: disabling both task seats in `full` yields task_seats ==
-    #     [] with the five subprocess seats intact (no opus/sonnet restoration);
+    #     [] with the subprocess seats intact (no opus/sonnet restoration);
     #     disabling EVERY seat triggers a single whole-panel fallback (one warn)
     #     restoring the unfiltered panel. The opaque --task-seats override
     #     (explicit_task_seats; task_raw stays [] for it) counts toward the final
@@ -4062,7 +4106,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
 #
 # Both are registry-derived and NON-BILLABLE: doctor calls each provider's
 # is_available() (codex/agy = pure shutil.which; cursor = its single local
-# `agent --version` identity probe, run ONCE and fanned to every cursor-* seat).
+# `agent --version` identity probe, run ONCE and fanned to every cursor-channel seat).
 # scaffold-config performs NO probe at all — it consumes doctor's JSON via
 # --detection. The stdout/stderr discipline is load-bearing: stdout carries ONLY
 # the machine payload (doctor JSON / {target,wrote,diverted} envelope / `--out -`
@@ -4378,9 +4422,9 @@ def _render_config_template(
 ) -> str:
     """Render the COMMENTED starter config (D4) — ONLY keys the loader reads.
 
-    ``reasoning_effort`` lives under the codex seat tables (``[seats.codex]`` /
-    ``[seats.codex-luna]``, resolved per seat) and ``print_timeout`` ONLY under
-    ``[seats.agy]`` (where the getters read them). Per-seat ``available``
+    ``reasoning_effort`` lives under the codex-channel seat tables (e.g.
+    ``[seats.sol]``, resolved per seat) and ``print_timeout`` ONLY under an
+    agy-channel seat's table (where the getters read them). Per-seat ``available``
     lines are decided by ``_seat_avail`` (cost-safe defaults; premium seats off).
     """
     today = datetime.date.today().isoformat()
@@ -4401,7 +4445,7 @@ def _render_config_template(
     L.append("# Every key below is OPTIONAL; delete what you don't need. Python 3.11+ required to load.")
     L.append("")
     L.append("# Default panel when you name neither --panel nor --seats.")
-    L.append("# Cost-safe built-in full = codex + codex-luna + agy + cursor-auto + cursor-composer + opus + sonnet.")
+    L.append("# Cost-safe built-in full = astra + sol + luna + gemini + cursor-auto + cursor-composer + opus + sonnet.")
     L.append(f"default_panel = {_toml_str(default_panel)}")
     L.append("")
     L.append("# [debate].panel — /crew:debate's default panel (can default fuller than reviews).")
@@ -4439,11 +4483,11 @@ def _render_config_template(
         L.append("")
     L.append("# [panels] — redefine a built-in preset or add a custom one (usable via --panel <name>).")
     L.append("# [panels]")
-    L.append('# nightly = ["codex", "opus"]')
+    L.append('# nightly = ["sol", "opus"]')
     L.append("")
     L.append("# [build].executor: /crew:build's implement-step executor. Default is the")
     L.append("#   crew:executor Task agent (Claude); set it to ONE write-capable subprocess")
-    L.append("#   seat (e.g. codex-luna) to route each round through that model instead. The")
+    L.append("#   seat (e.g. luna) to route each round through that model instead. The")
     L.append('#   Resolution: active-loop stamp (source: "state") > --executor <seat>')
     L.append("#   flag > [build].executor config > built-in. With no active-loop stamp, the")
     L.append("#   --executor <seat> flag overrides this config for a fresh resolve.")
@@ -4542,7 +4586,7 @@ def _override_note(label: str) -> str:
 
 
 # A TOML table header: ``[name]`` tolerating an optional trailing inline comment
-# (``[seats.codex] # note``). The captured name is then NORMALIZED before any
+# (``[seats.sol] # note``). The captured name is then NORMALIZED before any
 # comparison so quoted components / internal whitespace also resolve.
 _HEADER_RE = re.compile(r"\s*\[([^\]]+)\]\s*(#.*)?$")
 
@@ -4552,9 +4596,9 @@ def _normalize_section(raw: str) -> str | None:
 
     Splits the dotted key into segments (a ``.`` inside a quoted segment does NOT
     separate), strips surrounding whitespace per segment, and strips matching
-    quotes from a quoted segment — so ``seats."cursor-glm"``, ``[ seats.codex ]``
-    and ``seats.'agy'`` compare equal to the bare ``seats.cursor-glm`` /
-    ``seats.codex`` / ``seats.agy`` targets. Returns ``None`` for a header the
+    quotes from a quoted segment, so ``seats."cursor-glm"``, ``[ seats.sol ]``
+    and ``seats.'gemini'`` compare equal to the bare ``seats.cursor-glm`` /
+    ``seats.sol`` / ``seats.gemini`` targets. Returns ``None`` for a header the
     parser cannot make sense of (empty / unterminated quote / stray char), so the
     caller treats it as UNRECOGNIZED rather than guessing."""
     s = raw.strip()
@@ -4818,7 +4862,8 @@ def cmd_scaffold_config(args: argparse.Namespace) -> int:
 
     # 1. Validate inputs BEFORE any emit (reject nonzero + stderr message).
     default_panel = args.default_panel or "full"
-    valid_panels = set(seats.merged_panels())
+    # The loader's own set, so scaffold never rejects a value the loader accepts.
+    valid_panels = config.known_panel_names()
     if default_panel not in valid_panels:
         print(
             f"error: --default-panel {default_panel!r} is not a known panel "
@@ -4826,7 +4871,7 @@ def cmd_scaffold_config(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    dispatch_seat = args.dispatch_seat or "codex"
+    dispatch_seat = args.dispatch_seat or "luna"
     known = set(known_seat_names())
     if dispatch_seat not in known:
         print(
@@ -5156,7 +5201,7 @@ def build_parser() -> argparse.ArgumentParser:
     review.add_argument(
         "--seats", default=None,
         help="comma-separated registered external seats (host-resolved; e.g. "
-             "codex,cursor-auto,cursor-composer)",
+             "sol,cursor-auto,cursor-composer)",
     )
     review.add_argument("--json", action="store_true", help="emit a JSON array of results")
     review.add_argument("--base", default="main", help="base ref for branch/auto diffs")
@@ -5194,7 +5239,7 @@ def build_parser() -> argparse.ArgumentParser:
     council.add_argument(
         "--seats", default=None,
         help="comma-separated registered external seats (host-resolved; e.g. "
-             "codex,cursor-auto,cursor-composer)",
+             "sol,cursor-auto,cursor-composer)",
     )
     council.add_argument("--json", action="store_true", help="emit a JSON array of results")
     council.add_argument("--timeout", type=int, default=None, help="per-seat wall-clock timeout (s)")
@@ -5239,7 +5284,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--seats", default=None,
         help="ignored for execution — debate is SCAFFOLD-ONLY and never runs "
              "subprocess seats internally (fan them out per-seat via 'crew run "
-             "<seat>'). A non-empty value (e.g. codex) prints a one-line stderr "
+             "<seat>'). A non-empty value (e.g. sol) prints a one-line stderr "
              "advisory and still scaffolds; 'none'/'' is the no-op default.",
     )
     debate.add_argument(
@@ -5261,7 +5306,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     seats_p.add_argument(
         "--seats", default=None,
-        help="comma-separated seats / group tokens (e.g. 'cursor'); "
+        help="comma-separated seats / group tokens (e.g. 'codex', 'cursor'); "
              "default = the default external panel. With --debate, explicit "
              "entries are validated against registered external + Task seats and "
              "path-unsafe/unknown names are rejected.",
@@ -5270,7 +5315,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--panel", default=None,
         help="named preset (only used with --debate): resolved via the configured "
              "[panels] roster then the shipped panels (e.g. full/lite/solo/cursor/quick "
-             "or a custom [panels] name) into the full debate seat list; an unknown "
+             "or a custom [panels] name) or a channel group token (codex/agy/cursor: "
+             "every seat on that channel) into the full debate seat list; an unknown "
              "name falls back to 'full'",
     )
     seats_p.add_argument(
@@ -5306,7 +5352,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     coll.add_argument(
         "--seats", dest="seats", default="",
-        help="comma-separated resolved seat names: subprocess (codex/agy/cursor-*) "
+        help="comma-separated resolved seat names: subprocess (sol/gemini/cursor-auto ...) "
              "AND the Task seats (opus/sonnet/fable plus any config-declared "
              "claude-code seat). collect reads "
              "EXACTLY <seat>.json for each; a missing seat renders as a SKIPPED "
@@ -5451,7 +5497,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rs.add_argument(
         "seat_name", nargs="?", default=None,
-        help="seat NAME (e.g. codex, sonnet): the engine derives the seat file "
+        help="seat NAME (e.g. sol, sonnet): the engine derives the seat file "
              "as <run_dir>/<seat>.json from --session-id/--run-id itself, so "
              "the recipe reconstructs no run-dir path. Mutually exclusive with "
              "the explicit --seat path form.",
@@ -5560,7 +5606,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--panel", dest="panel", default=None,
         help="named preset resolved via the configured [panels] roster then "
              "the shipped panels (e.g. full/lite/solo/cursor/quick or a custom [panels] "
-             "name; unknown → 'full') into BOTH subprocess and task seats. Default "
+             "name; unknown → 'full') or a channel group token (codex/agy/cursor: "
+             "every seat on that channel) into BOTH subprocess and task seats. Default "
              "absent (None): with no --seats either, review-prep resolves the "
              "default_panel (per-repo .crew/config.toml → global ~/.crew-config.toml), "
              "falling back to the built-in `full`. --seats overrides the subprocess "
@@ -5569,7 +5616,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument(
         "--seats", dest="seats", default=None,
         help="comma-separated unified seat spec (subprocess + task names, group "
-             "'cursor' allowed). Sentinel: omitted (None) falls back to --panel; "
+             "tokens such as 'cursor' allowed). Sentinel: omitted (None) falls back to --panel; "
              "explicit '' => no subprocess seats (Claude-only lite/solo: "
              "subprocess_seats=[], no subprocess prompt staged); non-empty => "
              "split into subprocess_seats (registry-resolved) + task_seats "
@@ -5665,7 +5712,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     disp = sub.add_parser(
         "dispatch",
-        help="Send ONE subprocess seat (default codex) at the working tree in "
+        help="Send ONE subprocess seat (default luna) at the working tree in "
              "WRITE mode (workspace-write): it edits files in place and leaves "
              "changes UNCOMMITTED + UNSTAGED. Emits a 16-field JSON envelope "
              "(seat output + HEAD/staged/branch guards + guard_warnings) and prints the resolved "
@@ -5688,7 +5735,7 @@ def build_parser() -> argparse.ArgumentParser:
     disp.add_argument(
         "--seat", dest="seat", default=None,
         help="the subprocess seat to dispatch (default: [dispatch].seat config, "
-             "else codex). An explicit --seat bypasses the config availability "
+             "else luna). An explicit --seat bypasses the config availability "
              "filter (the named seat always runs).",
     )
     disp.add_argument("--model", dest="model", default=None, help="override the seat's model")
@@ -5737,7 +5784,7 @@ def build_parser() -> argparse.ArgumentParser:
     be.add_argument(
         "--executor", dest="executor", default=None,
         help="explicit executor seat: a write-capable subprocess seat (e.g. "
-             "codex-luna) or the crew:executor sentinel for the default Task "
+             "luna) or the crew:executor sentinel for the default Task "
              "path. Active-loop stamp source: \"state\" wins over this flag; "
              "otherwise this flag wins over [build].executor config and the "
              "builtin crew:executor.",
@@ -5905,13 +5952,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sc.add_argument(
         "--default-panel", dest="default_panel", default=None,
-        help="default_panel value (validated vs the shipped panels ∪ configured [panels]; "
-             "default full)",
+        help="default_panel value (validated vs the shipped panels ∪ configured [panels] "
+             "∪ channel group tokens, the same set the config loader accepts; default full)",
     )
     sc.add_argument(
         "--dispatch-seat", dest="dispatch_seat", default=None,
         help="[dispatch].seat value (validated vs known_seat_names(); read-only seats "
-             "are refused by dispatch at runtime; default codex)",
+             "are refused by dispatch at runtime; default luna)",
     )
     sc.add_argument(
         "--add-seat", dest="add_seat", action="append", default=None,

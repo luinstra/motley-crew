@@ -30,11 +30,12 @@ $ARGUMENTS
   N>1 = multi-round debate where each round sees the prior round's positions
   and may rebut/revise.
 - **Panel**: `--panel <name>` = a named preset (`full`, `lite`, `solo`,
-  `quick`, `cursor` = every registered cursor-* seat, engine-expanded) or any
+  `quick`, `cursor` = every registered cursor-channel seat, engine-expanded; `codex`
+  and `agy` likewise expand to every seat on that channel) or any
   custom `[panels]` roster in config. Print a preset's roster with
   `"${CLAUDE_PLUGIN_ROOT}/crew" seats --debate --panel <name>`.
   `--seats <list>` = an explicit comma-list of any registered seat (e.g.
-  `--seats codex,opus`); it wins over `--panel`. Some seats are opt-in and
+  `--seats sol,opus`); it wins over `--panel`. Some seats are opt-in and
   never in a built-in default panel (the premium `fable` Claude voice among
   them): pass their exact names via `--seats`.
 - **Config-aware default**: when you name NEITHER flag, the panel is NOT

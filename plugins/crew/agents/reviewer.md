@@ -16,8 +16,8 @@ block. There are two modes, decided by the prompt you get:
 - **Council** (a free-form question) — give an independent critical
   perspective on the question.
 
-Other seats (codex, the Cursor model-seats, the other Claude voice, and possibly
-agy) work the same prompt in parallel; the orchestrating Claude synthesizes all
+Other seats (the codex-channel voices, the Cursor model-seats, the other Claude
+voice, and possibly gemini) work the same prompt in parallel; the orchestrating Claude synthesizes all
 blocks. Your model
 is set per-spawn (e.g. `opus` or `sonnet`) — respond as that voice; do not
 assume which one you are.

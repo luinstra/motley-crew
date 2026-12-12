@@ -24,7 +24,7 @@
 
 ## agy seat re-validation (history)
 
-`agy` was re-validated 2026-07-01: a 3-run `crew probe agy` = pass/pass/pass
+The agy-channel seat (then named `agy`, now `gemini`) was re-validated 2026-07-01: a 3-run `crew probe agy` = pass/pass/pass
 (6–11s) — the CLI connects and follows instructions; historical empty/off-target
 REVIEWS were prompt-level, not a dead seat. Re-probe before any future demotion
 decision.
@@ -33,21 +33,21 @@ decision.
 
 The default panel roster of record is scripts/CLAUDE.md + `seats.toml`'s `[panels]`
 table (loaded via `seats.merged_panels()`)
-(the two DEFAULT codex seats are distinct OpenAI voices, `gpt-5.6-sol` and
-`gpt-5.6-luna`, on the one codex CLI — a deliberate same-lineage pairing at
-different reasoning styles). Seats fall out of the default panel for two distinct
+(the DEFAULT codex-channel seats are distinct OpenAI voices on the one codex
+CLI, a deliberate same-lineage set at different reasoning styles). Seats fall out
+of the default panel for two distinct
 reasons, redundancy or cost.
 
 Opt-in for REDUNDANCY (not bucket cost):
 
-- `codex-terra`: the two default codex-family seats already span the OpenAI
-  lineage, so a third OpenAI voice is redundant on every default review (run via
-  `--seats codex-terra`).
+- `terra`: the default codex-channel seats already span the OpenAI lineage, so
+  another OpenAI voice is redundant on every default review (run via
+  `--seats terra`).
 
 Opt-in for COST (premium/metered Cursor buckets):
 
-- `cursor-gpt` — codex already covers the GPT lineage, so it isn't defaulted.
-- `cursor-gemini` — `agy` covers the Gemini lineage flat-rate, so the metered
+- `cursor-gpt`: the codex-channel seats already cover the GPT lineage, so it isn't defaulted.
+- `cursor-gemini`: `gemini` (agy channel) covers the Gemini lineage flat-rate, so the metered
   `cursor-gemini` is left opt-in.
 - `cursor-glm` — glm-max draws on Cursor's shared premium MAX allotment, so it's
   opt-in too; `cursor-auto` fills that slot from the cheap/dedicated bucket.

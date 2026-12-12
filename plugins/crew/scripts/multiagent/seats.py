@@ -220,8 +220,8 @@ def _shipped_group_tokens() -> set[str]:
     """The group tokens, from ``seats.toml`` ALONE.
 
     STRUCTURAL: a free-model executor kind mints a token named after it UNLESS a
-    shipped seat already bears that name (``codex`` and ``agy`` are seats, so they
-    mint nothing; ``cursor`` is not, so it mints the ``cursor`` group).
+    shipped seat already bears that name (no shipped seat is named ``codex``,
+    ``agy`` or ``cursor``, so each mints its channel's group).
 
     Reads the shipped file only, deliberately: ``merged_catalog`` needs the
     reserved tokens to validate a name, and going through the merged panels here
@@ -232,6 +232,12 @@ def _shipped_group_tokens() -> set[str]:
         name for name, kind in PROVIDER_KINDS.items()
         if kind.has_executor and kind.model_rule == "free" and name not in shipped_seats
     }
+
+
+def group_token_names() -> set[str]:
+    """The group token NAMES alone (shipped-only, no catalog build), for callers
+    that only need to recognise a token, not expand it."""
+    return set(_shipped_group_tokens())
 
 
 def reserved_tokens() -> set[str]:
@@ -602,7 +608,7 @@ def group_tokens() -> dict[str, list[str]]:
     """Each group token → the catalog seats it expands to, in catalog order.
 
     A token names a free-model executor provider KIND, so it grows with the catalog:
-    declaring a new cursor seat puts it in the ``cursor`` group automatically.
+    declaring a new seat on a channel puts it in that channel's group automatically.
     """
     catalog = merged_catalog()
     return {

@@ -1,5 +1,6 @@
-codex
-codex-luna
-agy
+astra
+sol
+luna
+gemini
 cursor-auto
 cursor-composer
