@@ -59,8 +59,8 @@ the rest is the task / design-doc path.
   names via `--seats`. Census: `crew doctor` / the README panel table.
 - **Pass `--panel`/`--seats` ONLY when the user named a panel or seats**;
   otherwise OMIT the flag so `review-prep` applies the configured default (CLI
-  flag > per-repo `.crew/config.toml` > global `~/.crew-config.toml` >
-  built-in `full`). Never hardcode `--panel full`.
+  flag > per-repo `.crew/config.toml` > the host's harness `crew-config.toml` >
+  shared `~/.crew-config.toml` > built-in `full`). Never hardcode `--panel full`.
 - **The engine resolves the preset, the orchestrator does not**: `review-prep`
   (Step 3a) splits the flags into `subprocess_seats`/`task_seats`/
   `task_seat_models`; pass the flag through and read the JSON.

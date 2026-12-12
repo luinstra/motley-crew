@@ -8,8 +8,8 @@ allowed-tools: Bash, Read
 
 $ARGUMENTS
 
-> **What this is.** The onboarding companion to crew's two tuning files: the
-> global `~/.crew-config.toml` and the per-repo `.crew/config.toml` read by
+> **What this is.** The onboarding companion to the two tuning files it writes:
+> the shared `~/.crew-config.toml` and the per-repo `.crew/config.toml` read by
 > the engine's `config.py` loader (`default_panel`, `[debate].panel`,
 > `[dispatch].seat`, `[dispatch].timeout` (default 1800 seconds for dispatch WORK
 > only; provider floors raise the effective timeout only when the resolved
@@ -19,7 +19,10 @@ $ARGUMENTS
 > per-seat `model`/`available`,
 > `[tuning].timeout` (review, council, run, and probe seats), `[build].executor`, `[build].executor_retries`,
 > `[build].resume_executor` (default ON; `false` opts out; codex/cursor only),
-> `[panels]`). It DETECTS installed provider CLIs, then writes a **commented**
+> `[panels]`). The loader also reads a hand-written harness file between those
+> two, `~/.claude/crew-config.toml` or `~/.codex/crew-config.toml` for the
+> current host; init never writes it, and `crew doctor` shows which files
+> loaded. Init DETECTS installed provider CLIs, then writes a **commented**
 > starter config. Not to be confused with `/crew:crew-config`, which copies
 > the CLAUDE.md operating-instructions doc and touches NO `.toml`.
 
@@ -152,7 +155,7 @@ raise the effective timeout only when the resolved value is below the floor;
 agy's floor is its print timeout plus grace, about 8 minutes by default, so the
 1800-second default is not floored),
 `[tuning].timeout` (review, council, run, and probe seats), `[tuning].deadline_minutes` (the persistence loops' wall
-clock, 1-1440, or 0 for no deadline, global file only), `[build].executor` /
+clock, 1-1440, or 0 for no deadline, harness or shared file only), `[build].executor` /
 `executor_retries` / `[build].resume_executor` (default ON; `false` opts out;
 codex/cursor only), the `[dispatch.<kind>]` write-mode options
 (`"${CLAUDE_PLUGIN_ROOT}/crew" dispatch --options` lists every key,

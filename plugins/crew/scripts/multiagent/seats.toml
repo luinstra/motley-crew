@@ -1,9 +1,10 @@
 # The SHIPPED seat catalog: every built-in seat and every built-in panel.
 #
 # This file is DATA, loaded by seats.py and merged with the user's config layers
-# (per-repo .crew/config.toml, then global ~/.crew-config.toml). A user's
+# (project .crew/config.toml, then the current host's ~/.claude/crew-config.toml
+# or ~/.codex/crew-config.toml, then the shared ~/.crew-config.toml). A user's
 # [seats.<name>] table tunes a seat here, or declares a new one of its own; the
-# resolution is per-seat-per-key (repo > global > this file).
+# resolution is per-seat-per-key (project > harness > shared > this file).
 #
 # Seat keys:
 #   via               the execution channel, as a one-element list: codex / cursor

@@ -574,7 +574,7 @@ def _find_force_exited(canonical: str, session_id: str):
 
 
 def _resolve_deadline(args) -> int:
-    """The loop's wall clock: CLI flag > per-repo > global > builtin.
+    """The loop's wall clock: CLI flag > project > harness > shared > builtin.
 
     Same precedence as every other crew config key. The config value is already
     validated (0, or 1..MAX_DEADLINE_MINUTES) by the getter, and the flag by

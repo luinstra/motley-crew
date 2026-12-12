@@ -148,18 +148,21 @@ from contextlib import contextmanager  # noqa: E402
 
 
 @contextmanager
-def crew_config(*, project=None, glob=None):
-    """Point the per-repo (``CLAUDE_PROJECT_DIR``/.crew/config.toml) AND global
-    (``$HOME``/~/.crew-config.toml) loaders at FRESH temp dirs, reset the memoized
-    config on enter/exit, and yield the project ``Path``.
+def crew_config(*, project=None, glob=None, harness=None, host=None):
+    """Point the per-repo (``CLAUDE_PROJECT_DIR``/.crew/config.toml), harness
+    (``$HOME``/.<host>/crew-config.toml) AND global (``$HOME``/~/.crew-config.toml)
+    loaders at FRESH temp dirs, reset the memoized config on enter/exit, and yield
+    the project ``Path``.
 
-    Either layer omitted = that file ABSENT (so the layer is empty, NOT the real
+    Any layer omitted = that file ABSENT (so the layer is empty, NOT the real
     machine's file — ``$HOME`` is always neutralized to a temp dir so a developer's
     real ~/.crew-config.toml can never leak into a test). ``Path.home()`` honors
-    ``$HOME`` on POSIX, so the global loader resolves into the temp home.
+    ``$HOME`` on POSIX, so the user loaders resolve into the temp home.
+    ``harness`` maps a host name to the text of its ``~/.<host>/crew-config.toml``;
+    ``host`` sets ``CREW_HOST`` (the suite pins ``claude``), restored on exit.
     """
     from multiagent import config
-    saved = {k: os.environ.get(k) for k in ("CLAUDE_PROJECT_DIR", "HOME")}
+    saved = {k: os.environ.get(k) for k in ("CLAUDE_PROJECT_DIR", "HOME", "CREW_HOST")}
     with tempfile.TemporaryDirectory() as proj, tempfile.TemporaryDirectory() as home:
         if project is not None:
             crew = Path(proj) / ".crew"
@@ -167,6 +170,11 @@ def crew_config(*, project=None, glob=None):
             (crew / "config.toml").write_text(project)
         if glob is not None:
             (Path(home) / ".crew-config.toml").write_text(glob)
+        for h, text in (harness or {}).items():
+            (Path(home) / f".{h}").mkdir()
+            (Path(home) / f".{h}" / "crew-config.toml").write_text(text)
+        if host is not None:
+            os.environ["CREW_HOST"] = host
         os.environ["CLAUDE_PROJECT_DIR"] = proj
         os.environ["HOME"] = home
         config._reset_cache_for_tests()
@@ -1845,7 +1853,7 @@ def test_deadline_minutes():
     """[tuning].deadline_minutes: the persistence loops' wall clock. Exactly 0 is
     the deliberate no-deadline opt-out; corruption-shaped values stay bounded.
 
-    Same two-layer precedence and same never-crash posture as every other key.
+    Same layer precedence and same never-crash posture as every other key.
     Validated against the SAME ceiling `crew state init` polices the flag with: a
     config file is no more trustworthy than the flag, and a non-positive value
     would read as "no deadline" in the Stop hook.
@@ -1874,9 +1882,11 @@ def test_deadline_minutes():
         check(f"[tuning].deadline_minutes at the policy ceiling ({MAX_DEADLINE_MINUTES}) is accepted",
               config.deadline_minutes() == MAX_DEADLINE_MINUTES,
               str(MAX_DEADLINE_MINUTES), str(config.deadline_minutes()))
-    # Exactly 0 is the deliberate no-deadline opt-out, honored from the GLOBAL
-    # file only: the per-repo config sits in the tree the bounded agent writes
-    # to, so a repo 0 is refused with a warn and the bound stays.
+    # Exactly 0 is the deliberate no-deadline opt-out, honored from the USER
+    # files only (shared here; the harness file is covered in
+    # test_config_harness_layer): the per-repo config sits in the tree the
+    # bounded agent writes to, so a repo 0 is refused with a warn and the bound
+    # stays.
     with crew_config(glob="[tuning]\ndeadline_minutes = 0\n"):
         buf = io.StringIO()
         with redirect_stderr(buf):
@@ -1889,8 +1899,10 @@ def test_deadline_minutes():
         with redirect_stderr(buf):
             val = config.deadline_minutes()
         check("PER-REPO [tuning].deadline_minutes 0 -> refused with warn (agent-writable layer)",
-              val is None and "global" in buf.getvalue(),
-              "None + warn naming the global file", f"val={val!r} stderr={buf.getvalue()[:120]!r}")
+              val is None and "~/.crew-config.toml" in buf.getvalue()
+              and f"(config file: {config.repo_config_path()})" in buf.getvalue(),
+              "None + warn naming the user files and the repo file",
+              f"val={val!r} stderr={buf.getvalue()[:300]!r}")
     # A repo 0 must not MASK a valid global bound either: the key is dropped,
     # so the global value still applies.
     with crew_config(project="[tuning]\ndeadline_minutes = 0\n",
@@ -1916,6 +1928,136 @@ def test_deadline_minutes():
             check(f"[tuning].deadline_minutes {label} -> None + stderr warn",
                   val is None and "deadline_minutes" in buf.getvalue(),
                   "None + warn", f"val={val!r} stderr={buf.getvalue()[:120]!r}")
+
+
+def test_config_harness_layer():
+    """The current host's own user file (``~/.claude/crew-config.toml`` or
+    ``~/.codex/crew-config.toml``) sits between the project and the shared
+    file, per key. Every case isolates
+    HOME, CLAUDE_PROJECT_DIR and CREW_HOST through ``crew_config``."""
+    log_section("config: harness layer (project > harness > shared)")
+    import io  # noqa: E402
+    from contextlib import redirect_stderr  # noqa: E402
+
+    from multiagent import config, seats  # noqa: E402
+
+    def _warns(fn):
+        buf = io.StringIO()
+        with redirect_stderr(buf):
+            val = fn()
+        return val, buf.getvalue()
+
+    # Per-key precedence: each key resolves from the highest layer that sets it.
+    with crew_config(project='default_panel = "lite"\n',
+                     harness={"claude": 'default_panel = "solo"\n[tuning]\ntimeout = 111\n'},
+                     glob='default_panel = "quick"\n[tuning]\ntimeout = 222\n'
+                          '[dispatch]\ntimeout = 333\n'):
+        got = (config.default_panel(), config.default_timeout(), config.dispatch_timeout())
+        check("per key: project default_panel, harness [tuning].timeout, shared [dispatch].timeout",
+              got == ("lite", 111, 333), "('lite', 111, 333)", str(got))
+        layers = [(layer.name, layer.scope, layer.loaded) for layer in config.raw_layers()]
+        check("raw_layers: project, claude harness, shared (highest first), all loaded",
+              layers == [("project", "project", True), ("claude", "user", True),
+                         ("shared", "user", True)],
+              "three loaded layers", str(layers))
+    with crew_config(harness={"claude": 'default_panel = "solo"\n'},
+                     glob='default_panel = "quick"\n'):
+        check("harness beats shared with no project value",
+              config.default_panel() == "solo", "solo", str(config.default_panel()))
+
+    # Only the CURRENT host's file is read.
+    with crew_config(harness={"claude": 'default_panel = "solo"\n',
+                              "codex": 'default_panel = "quick"\n'},
+                     host="codex"):
+        names = [layer.name for layer in config.raw_layers()]
+        check("CREW_HOST=codex: ~/.claude/crew-config.toml is not read, ~/.codex/crew-config.toml is",
+              config.default_panel() == "quick" and names == ["project", "codex", "shared"],
+              "quick via the codex layer", f"{config.default_panel()} layers={names}")
+    for host in ("cursor", "bogus-host"):
+        with crew_config(harness={"claude": 'default_panel = "solo"\n',
+                                  "cursor": 'default_panel = "quick"\n'},
+                         host=host):
+            (val, names), _ = _warns(lambda: (config.default_panel(),
+                                              [layer.name for layer in config.raw_layers()]))
+            check(f"CREW_HOST={host}: no harness layer, no harness file read",
+                  val is None and names == ["project", "shared"],
+                  "None, layers project+shared", f"{val} layers={names}")
+
+    # A malformed harness file warns naming its path, then falls through.
+    with crew_config(harness={"claude": 'default_panel = \n'},
+                     glob='default_panel = "lite"\n'):
+        harness_path = config.harness_config_path("claude")
+        val, err = _warns(config.default_panel)
+        loaded = {layer.name: layer.loaded for layer in config.raw_layers()}
+        check("malformed harness file: warn names its path, shared value applies",
+              val == "lite" and str(harness_path) in err and loaded["claude"] is False,
+              "lite + path in warn + loaded False", f"{val} loaded={loaded} err={err[:200]!r}")
+
+    # Field warnings name the file they came from.
+    with crew_config(harness={"claude": 'default_panel = "nope"\n'}):
+        harness_path = config.harness_config_path("claude")
+        val, err = _warns(config.default_panel)
+        check("bad harness default_panel: warn carries (config file: <harness path>)",
+              val is None and f"(config file: {harness_path})" in err,
+              "None + path-named warn", f"{val} err={err[:200]!r}")
+    # A bad lower value is validated (and warned) even when a higher layer wins.
+    with crew_config(project='default_panel = "lite"\n',
+                     harness={"claude": 'default_panel = "nope"\n'}):
+        harness_path = config.harness_config_path("claude")
+        val, err = _warns(config.default_panel)
+        check("project default_panel wins; a bad harness value below it still warns",
+              val == "lite" and f"(config file: {harness_path})" in err,
+              "lite + harness-path warn", f"{val} err={err[:200]!r}")
+    with crew_config(harness={"claude": '[seats.sol]\nmodel = 3\n'}):
+        harness_path = config.harness_config_path("claude")
+        spec, err = _warns(lambda: seats.seat_spec("sol"))
+        check("bad harness [seats.sol].model: seats warn carries (config file: <harness path>)",
+              spec.model == "gpt-6-sol" and "crew seats:" in err
+              and f"(config file: {harness_path})" in err,
+              "shipped model kept + path-named warn", f"{spec.model} err={err[:200]!r}")
+
+    # deadline_minutes = 0 is a user-layer opt-out: harness yes, project no.
+    with crew_config(harness={"claude": "[tuning]\ndeadline_minutes = 0\n"}):
+        val, err = _warns(config.deadline_minutes)
+        check("harness [tuning].deadline_minutes 0 -> the no-deadline opt-out, no warn",
+              val == 0 and "deadline_minutes" not in err, "0, no warn",
+              f"{val!r} err={err[:200]!r}")
+    with crew_config(project="[tuning]\ndeadline_minutes = 0\n",
+                     harness={"claude": "[tuning]\ndeadline_minutes = 45\n"}):
+        val, err = _warns(config.deadline_minutes)
+        check("project deadline 0 over harness 45: warned naming the project file, harness applies",
+              val == 45 and f"(config file: {config.repo_config_path()})" in err,
+              "45 + path-named warn", f"{val!r} err={err[:200]!r}")
+
+    # [seats.<name>] merges per seat AND per key across all three layers.
+    with crew_config(harness={"claude": '[seats.sol]\nmodel = "gpt-harness"\n'},
+                     glob='[seats.sol]\nmodel = "gpt-shared"\nreasoning_effort = "low"\n'):
+        spec = seats.seat_spec("sol")
+        check("harness [seats.sol].model beats shared; shared reasoning_effort still applies",
+              (spec.model, spec.reasoning_effort) == ("gpt-harness", "low"),
+              "('gpt-harness', 'low')", str((spec.model, spec.reasoning_effort)))
+    with crew_config(project='[seats.sol]\nmodel = "gpt-project"\n',
+                     harness={"claude": '[seats.sol]\nmodel = "gpt-harness"\n'}):
+        check("project [seats.sol].model beats harness",
+              seats.seat_spec("sol").model == "gpt-project",
+              "gpt-project", str(seats.seat_spec("sol").model))
+
+    # [panels] overrides per NAME, highest layer wins each name.
+    with crew_config(project='[panels]\nmine = ["astra"]\n',
+                     harness={"claude": '[panels]\nmine = ["luna"]\nours = ["luna"]\n'},
+                     glob='[panels]\nmine = ["sol"]\nours = ["sol"]\ntheirs = ["sol"]\n'):
+        check("[panels] per name: project mine, harness ours, shared theirs",
+              config.panels() == {"mine": ["astra"], "ours": ["luna"], "theirs": ["sol"]},
+              "per-name override", str(config.panels()))
+
+    # No harness file: the layer exists but is empty and unloaded, and every
+    # getter answers exactly as the two-file setup did.
+    with crew_config(glob='default_panel = "lite"\n'):
+        harness = config.raw_layers()[1]
+        check("absent harness file: layer present, loaded False, empty data",
+              harness.name == "claude" and harness.loaded is False and harness.data == {}
+              and config.default_panel() == "lite",
+              "unloaded empty harness, shared applies", str(harness))
 
 
 def test_stage():
@@ -7248,8 +7390,8 @@ def test_catalog_cache_reset():
               f"registry={providers._REGISTRY is not None} warned={'probe' in seats._warned}")
         config._reset_cache_for_tests()
         cleared = (
-            config._cache is config._UNLOADED
-            and config._global_cache is config._UNLOADED
+            config._layer_cache == {}
+            and config._layer_paths == set()
             and seats._catalog is None
             and seats._premium_off is None
             and providers._REGISTRY is None
@@ -7257,7 +7399,7 @@ def test_catalog_cache_reset():
         )
         check("one reset clears all six: config caches, catalog, premium-off, registry, loader warn guard",
               cleared, "all six cleared",
-              f"config._cache={config._cache!r} catalog={seats._catalog!r} "
+              f"config._layer_cache={config._layer_cache!r} catalog={seats._catalog!r} "
               f"premium={seats._premium_off!r} registry={providers._REGISTRY!r} "
               f"warned={seats._warned!r}")
 
@@ -11431,8 +11573,10 @@ def test_dispatch_options():
             seat_res = config.dispatch_seat()
         warned = set(config._warned)
         err = err_io.getvalue()
+        repo_label = str(config.repo_config_path())
     check("non-table [dispatch] in repo: root warn, layer contributes nothing, global applies",
-          res == {"profile": "g"} and "dispatch_options_root:repo" in warned,
+          res == {"profile": "g"} and f"dispatch_options_root:{repo_label}" in warned
+          and f"(config file: {repo_label})" in err,
           "{'profile': 'g'} + root warn key", f"{res} warned={warned}")
     check("non-table [dispatch]: dispatch_seat() stays silently None (options getter owns the warn)",
           seat_res is None and not any(k.startswith("dispatch_seat") for k in warned),
@@ -11444,9 +11588,10 @@ def test_dispatch_options():
         with contextlib.redirect_stderr(err_io):
             config.dispatch_provider_options("codex")
         warned = set(config._warned)
+        repo_label = str(config.repo_config_path())
     check("distinct grammars: table-level AND key-level warns both recorded in one run",
-          "dispatch_options_table:repo:codx" in warned
-          and "dispatch_options:repo:codex:frobnicate" in warned,
+          f"dispatch_options_table:{repo_label}:codx" in warned
+          and f"dispatch_options:{repo_label}:codex:frobnicate" in warned,
           "both warn keys present", str(warned))
 
     # Coexistence with [dispatch].seat: both getters read their own keys, no cross-warn.
@@ -12219,6 +12364,53 @@ def test_doctor():
         check("doctor Cursor host: cursor seats are external",
               set(_seats.group_tokens()["cursor"]) <= set(cursor_sub),
               "all cursor seats in subprocess map", str(cursor_sub))
+
+        # The config census: the host, then every layer it reads with its loaded flag.
+        def _layers(p):
+            return [(layer["scope"], layer["path"], layer["loaded"])
+                    for layer in p["config"]["layers"]]
+        proj_cfg = str(proj / ".crew" / "config.toml")
+        shared_cfg = str(home / ".crew-config.toml")
+        check("doctor census (claude host, no config files): three layers, none loaded",
+              payload is not None and payload["config"]["host"] == "claude"
+              and _layers(payload) == [
+                  ("project", proj_cfg, False),
+                  ("user", str(home / ".claude" / "crew-config.toml"), False),
+                  ("user", shared_cfg, False)],
+              "project, ~/.claude/crew-config.toml, shared; all loaded False",
+              str(payload and payload.get("config")))
+        check("doctor census (codex host): ~/.codex/crew-config.toml, never ~/.claude/crew-config.toml",
+              codex_payload["config"]["host"] == "codex"
+              and [path for _, path, _ in _layers(codex_payload)]
+              == [proj_cfg, str(home / ".codex" / "crew-config.toml"), shared_cfg],
+              "project, ~/.codex/crew-config.toml, shared", str(codex_payload.get("config")))
+        check("doctor census (cursor host): no harness layer",
+              [path for _, path, _ in _layers(cursor_payload)] == [proj_cfg, shared_cfg],
+              "project, shared", str(cursor_payload.get("config")))
+        census_home = d / "census-home"
+        (census_home / ".claude").mkdir(parents=True)
+        (census_home / ".claude" / "crew-config.toml").write_text('default_panel = "lite"\n')
+        (census_home / ".crew-config.toml").write_text('default_panel = "solo"\n')
+        proc_census = _run_cli(["doctor"], env=isol_env(census_home, proj), cwd=str(proj),
+                               timeout=30)
+        census_loaded = [loaded for _, _, loaded in _layers(json.loads(proc_census.stdout))]
+        check("doctor census: harness + shared files present -> loaded True, project False",
+              census_loaded == [False, True, True], "[False, True, True]", str(census_loaded))
+
+        # scaffold-config consumes only the detection maps: the census changes no byte.
+        if payload is not None:
+            det_new = d / "det-new.json"
+            det_old = d / "det-old.json"
+            det_new.write_text(json.dumps(payload))
+            det_old.write_text(json.dumps({k: v for k, v in payload.items() if k != "config"}))
+            sc_new = _run_cli(["scaffold-config", "--out", "-", "--detection", str(det_new)],
+                              env=env, cwd=str(proj), timeout=30)
+            sc_old = _run_cli(["scaffold-config", "--out", "-", "--detection", str(det_old)],
+                              env=env, cwd=str(proj), timeout=30)
+            check("scaffold-config --detection: census-bearing doctor JSON is byte-identical",
+                  sc_new.returncode == 0 and sc_new.stdout == sc_old.stdout
+                  and "[seats." in sc_new.stdout,
+                  "identical scaffold output", f"rc={sc_new.returncode} same={sc_new.stdout == sc_old.stdout}")
         # session-scoped file written AND matches stdout.
         sess_file = proj / ".crew" / "reviews" / "SES1" / "doctor.json"
         check("doctor --session-id writes .crew/reviews/<id>/doctor.json",
@@ -12261,7 +12453,9 @@ def test_doctor():
         doctor_out, doctor_err = io.StringIO(), io.StringIO()
         saved_session_id = os.environ.pop("CLAUDE_SESSION_ID", None)
         try:
-            with mock.patch.object(_cli, "known_seat_names", return_value=["opus"]), \
+            # In-process: isolate HOME/CLAUDE_PROJECT_DIR so the census reads no real config.
+            with crew_config(), \
+                 mock.patch.object(_cli, "known_seat_names", return_value=["opus"]), \
                  mock.patch.object(_seats, "seat_spec", return_value=fake_spec), \
                  mock.patch.object(_channels, "resolve_seat", return_value=None), \
                  contextlib.redirect_stdout(doctor_out), contextlib.redirect_stderr(doctor_err):
@@ -12270,9 +12464,11 @@ def test_doctor():
             if saved_session_id is not None:
                 os.environ["CLAUDE_SESSION_ID"] = saved_session_id
         unresolved_payload = json.loads(doctor_out.getvalue())
+        census = unresolved_payload.pop("config", None)
         check(
             "doctor names a registered Claude seat with no resolvable execution",
             unresolved_payload == {"subprocess": {}, "task": {}, "session_segment": ""}
+            and isinstance(census, dict) and census.get("host") == "claude"
             and "registered Claude seat 'opus' has no resolvable execution" in doctor_err.getvalue(),
             "empty maps plus named stderr diagnostic",
             f"payload={unresolved_payload} stderr={doctor_err.getvalue()!r}",
@@ -13005,7 +13201,7 @@ def test_scaffold_config():
         {} + a warning, so probe tomllib directly for the hard assert too)."""
         config._reset_cache_for_tests()
         config.global_config_path().write_text(text)
-        loaded = config._load_uncached(config.global_config_path())
+        loaded, _ = config._load_uncached(config.global_config_path())
         _toml.loads(text)  # hard assert: must NOT raise TOMLDecodeError
         return loaded
 
@@ -20109,6 +20305,7 @@ def main():
     test_resolve_timeout()
     test_dispatch_timeout()
     test_deadline_minutes()
+    test_config_harness_layer()
     test_stage()
     test_stage_all()
     test_dispatcher()

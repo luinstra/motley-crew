@@ -238,8 +238,9 @@ seconds; provider floors raise the effective timeout only when the resolved
 `[dispatch].timeout` is below the floor; agy's floor is its print timeout plus
 grace, about 8 minutes by default, so the 1800-second default is not floored), and declare brand-new model seats ([Add a model seat](#add-a-model-seat)). When you name no panel, `default_panel` resolves from
 config, falling back to built-in `full`; the per-seat tuning knobs follow
-**CLI flag > per-repo config > global config > built-in**. A malformed file is
-ignored with a one-time stderr note, so a config typo never takes down a panel.
+**CLI flag > per-repo config > harness config > shared config > built-in** (the
+user files are described below). A malformed file is ignored with a one-time
+stderr note naming that file, so a config typo never takes down a panel.
 
 `/crew:debate` honors config too, with its own `[debate].panel` override so a
 repo can default its debates fuller than its reviews (debate's value is
@@ -316,23 +317,32 @@ print_timeout = "8m"
 [tuning]
 timeout = 600                     # NON-DISPATCH (review/council/run/probe) seat wall-clock seconds
 deadline_minutes = 240            # the persistence loops' wall clock (1-1440); read by `crew state init`.
-                                  # 0 = no deadline exists but is honored ONLY in the global
-                                  # ~/.crew-config.toml (this repo file sits in the tree the agent edits)
+                                  # 0 = no deadline exists but is honored ONLY in a user file
+                                  # (harness or shared; this repo file sits in the tree the agent edits)
 ```
 
-#### Global per-user config
+#### Per-user config: shared and harness files
 
-A second, optional file at `~/.crew-config.toml` (your home dir) carries the
-same knobs for **every** repo, including the `[panels]` **roster** (redefine a
-built-in preset or add a custom one) and per-seat `available` (opt-out for a
-provider you haven't authed on this machine). Both of those work in EITHER config
-file — set them globally in `~/.crew-config.toml` or per-repo in
-`.crew/config.toml`; the per-repo value wins. Resolution is **per-key**: a
-per-repo value wins over the global one, which wins over the built-in default
-(`CLI flag > per-repo .crew/config.toml > global ~/.crew-config.toml >
-built-in`). For `[seats.<name>]` tables this is per-seat-per-key, so a seat tuned
-only in the global file still applies. Same TOML/one-time-stderr-note posture as
-the per-repo file.
+Two more optional files in your home dir carry the same knobs for **every**
+repo, including the `[panels]` **roster** (redefine a built-in preset or add a
+custom one) and per-seat `available` (opt-out for a provider you haven't authed
+on this machine):
+
+- the **shared** file `~/.crew-config.toml`, read on every host;
+- the **harness** file for the host crew is running under:
+  `~/.claude/crew-config.toml` on Claude Code, `~/.codex/crew-config.toml` on
+  Codex. Only the current host's file is read; Cursor has none. Write it by hand
+  (`/crew:init` keeps targeting the shared file) when one host needs different
+  settings from the other.
+
+Resolution is **per-key**, highest first: `CLI flag > per-repo .crew/config.toml >
+harness file > shared ~/.crew-config.toml > built-in`. For `[seats.<name>]`
+tables this is per-seat-per-key, so a seat tuned only in a lower file still
+applies; `[panels]` overrides per panel name. Same TOML/one-time-stderr-note
+posture as the per-repo file, and every note about one file names that file
+(a check on the merged seat list names none).
+`crew doctor` prints a `config` census listing each file this host reads and
+whether it loaded.
 
 ```toml
 # ~/.crew-config.toml
@@ -361,7 +371,7 @@ warns once and runs the unfiltered panel rather than nothing.
 
 A new model seat is pure config — no code, no version bump, no plugin reinstall.
 Give a `[seats.<name>]` table a one-element `via` list (`codex`, `cursor`, `agy`,
-or `claude`) and the `model` string that channel accepts, in either config file.
+or `claude`) and the `model` string that channel accepts, in any config file.
 `provider` is accepted as the legacy spelling. Seat names are lowercase
 (`[A-Za-z0-9_-]` minus uppercase: result file names are not case-sensitive on
 every filesystem, so `Opus` would collide with `opus` on disk), and a channel

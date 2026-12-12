@@ -2,14 +2,14 @@
 
 ``seats.toml`` (next to this file) is the single source of the roster: every seat
 and every panel, in order. This module reads it, merges the user's
-``[seats.<name>]`` / ``[panels]`` tables over it (per-repo > global > shipped,
-resolved per-seat-per-key), and hands back ``SeatSpec`` rows. Adding a seat is a
+``[seats.<name>]`` / ``[panels]`` tables over it (project > harness > shared >
+shipped, resolved per-seat-per-key), and hands back ``SeatSpec`` rows. Adding a seat is a
 TOML edit, in this repo OR in a personal config: a declared seat with a known
 ``via`` channel and an explicit ``model`` is a first-class seat (registry entry,
 panel member, dispatch seat). ``provider`` remains accepted as the legacy
-spelling for one channel. Its fields may be SPLIT across the two config files:
-rows are folded per key across the layers before any requirement is judged, so
-the execution key in one file and the tunes in the other still make one seat.
+spelling for one channel. Its fields may be SPLIT across the config files: rows
+are folded per key across the layers before any requirement is judged, so the
+execution key in one file and the tunes in another still make one seat.
 
 This module stays a LEAF: it imports nothing from ``providers/`` or ``cli``.
 ``PROVIDER_KINDS`` is the DATA half of that split (what a provider kind can do);
@@ -171,7 +171,8 @@ def _warn_once(key: str, message: str) -> None:
     if key in _warned:
         return
     _warned.add(key)
-    print(f"crew seats: {message}", file=sys.stderr)
+    # Config-layer keys carry the layer's file path: name it in the message.
+    print(f"crew seats: {config.config_file_note(key, message)}", file=sys.stderr)
 
 
 def _reset_for_tests() -> None:
@@ -425,7 +426,7 @@ def _validate(spec: SeatSpec, layer: str) -> bool:
         return False
     # The alias rule is judged on the MERGED spec in the final sweep, never on a
     # config fold: a bad or not-yet-complete value one layer holds may be fixed
-    # by the next (repo over global, per key), and rejecting mid-fold leaves a
+    # by a higher layer (per key), and rejecting mid-fold leaves a
     # part-applied seat. Only the shipped file's own rows are checked here.
     if spec.kind.model_rule == "alias" and layer == "shipped" \
             and spec.model not in TASK_MODEL_ALIASES:
@@ -459,7 +460,7 @@ def merged_catalog() -> dict[str, SeatSpec]:
     seat a config layer DECLARES. Memoized per process.
 
     Order: the shipped seats first (file order, which is fan-out order), then the
-    config-declared ones in the order they were read (global, then per-repo).
+    config-declared ones in the order they were read (shared, harness, project).
     """
     global _catalog
     if _catalog is None:
@@ -475,18 +476,19 @@ def merged_catalog() -> dict[str, SeatSpec]:
         model_candidates: dict[str, list[str]] = {
             name: [s.model] for name, s in catalog.items() if s.model is not None
         }
-        # Low precedence FIRST: each layer folds over the previous, so a per-repo
+        # Low precedence FIRST: each layer folds over the previous, so a project
         # value lands last and wins, per key.
         #
         # A declared seat may be SPLIT across layers: its tunes (model, available,
-        # ...) in one file and its execution key in the other. An
+        # ...) in one file and its execution key in another. An
         # execution-key-less row for an unknown name is therefore DEFERRED, not
         # dropped: dropping it at its
         # own layer would silently lose the tunes (including an explicit
         # available = false) the moment a later layer completes the seat. Only a
         # row no layer ever completes is the typo'd-name case worth a warn.
         pending: dict[str, list[tuple[str, dict]]] = {}
-        for layer, data in reversed(config.raw_layers()):
+        for source in reversed(config.raw_layers()):
+            layer, data = str(source.path), source.data
             for name, tbl in _seat_tables(data).items():
                 if not isinstance(tbl, dict):
                     _warn_once(

@@ -249,8 +249,8 @@ class Provider(ABC):
     # ``{key: (expected_type, help)}``. FAIL-CLOSED like supports_workspace_write:
     # a new provider supports NO dispatch options until it deliberately declares
     # some. The type rides in the one dict because the config getter validates
-    # per LAYER (a bad repo value must not shadow a good global one); a parallel
-    # types dict would drift. Declared types are restricted to str and bool (the
+    # per LAYER (a bad higher-layer value must not shadow a good lower one); a
+    # parallel types dict would drift. Declared types are restricted to str and bool (the
     # validator + the --options/scaffold display define only those; the parity
     # test rejects anything else). Every subclass declares its OWN dict, empty
     # included: this ABC default is a shared mutable class attribute, so relying

@@ -1,6 +1,6 @@
 """Layered crew config loaders + typed validating getters.
 
-Two small, optional, PERSONAL config files tune the default panel choice (when
+Small, optional, PERSONAL config files tune the default panel choice (when
 the user names no panel), the panel ROSTER (``[panels]``: what's *in* a preset),
 the SEAT catalog (``[seats.<name>]`` for availability, model pins, per-provider
 tunes, and whole new seats: resolved in ``seats.py`` over ``raw_layers()``, not
@@ -13,36 +13,44 @@ wall clock (``[tuning].deadline_minutes``), the ``/crew:build`` implement-step
 executor seat (``[build].executor`` + ``[build].executor_retries`` +
 ``[build].resume_executor``), and the per-provider ``/crew:dispatch`` write-mode
 tuning (``[dispatch.<kind>]``, keys declared by each provider class's
-``DISPATCH_OPTIONS``):
+``DISPATCH_OPTIONS``). The layers, highest precedence first:
 
-  * per-repo  ``<project>/.crew/config.toml`` (resolved against the shared
+  * project   ``<project>/.crew/config.toml`` (resolved against the shared
     ``crew_base()`` root, ``CLAUDE_PROJECT_DIR`` first then cwd, except a fallback
     cwd that is itself a terminal ``.crew`` artifact dir re-anchors to its parent
     with a one-time stderr advisory: the ONE resolver every ``.crew/`` path in the
-    codebase now derives from, state layer and review engine alike), and
-  * global    ``~/.crew-config.toml`` (resolved against ``$HOME`` via
+    codebase now derives from, state layer and review engine alike),
+  * harness   the CURRENT host's own user file, ``~/.claude/crew-config.toml`` or
+    ``~/.codex/crew-config.toml`` (the host is ``channels.current_host()``; a
+    Cursor or unknown host has no harness file, and another host's file is never
+    read), and
+  * shared    ``~/.crew-config.toml`` (resolved against ``$HOME`` via
     ``Path.home()``).
+
+The harness file is hand-written: nothing here (``scaffold-config`` included)
+creates it, and ``crew doctor`` reports which layers loaded.
 
 This module is a PURE loader: it imports NOTHING from ``cli``/``providers`` at
 module load (so the providers can import it without a cycle, and it stays
-independently testable): the only ``seats``/``providers`` imports are LAZY,
-inside the getters that validate against the catalog. Each file is loaded ONCE
-per process (memoized, one cache per layer), and every getter VALIDATES and
-returns ``None``/the default on a missing/invalid value so callers never see a
-raw exception or a bad-typed value.
+independently testable): the only ``seats``/``providers``/``channels`` imports
+are LAZY, inside the functions that need them. Each file is loaded ONCE per
+process (memoized per path), and every getter VALIDATES and returns
+``None``/the default on a missing/invalid value so callers never see a raw
+exception or a bad-typed value.
 
-Precedence (enforced HERE, each getter resolves per-key, per-repo first):
+Precedence (enforced HERE, each getter resolves per-key, project first):
 
-    explicit CLI flag  >  per-repo .crew/config.toml  >  global ~/.crew-config.toml  >  built-in
+    explicit CLI flag  >  project  >  harness  >  shared  >  built-in
 
-For ``[seats.<name>]`` tables the resolution is PER-SEAT-PER-KEY: a per-repo
-``[seats.sol].model`` wins over a global one, and a seat tuned only in the
-global file still applies (no whole-table deep-merge, key-by-key resolution is
-predictable). The ``CREW_MA_*`` env surface is RETIRED: it is consulted nowhere.
+For ``[seats.<name>]`` tables the resolution is PER-SEAT-PER-KEY: a project
+``[seats.sol].model`` wins over a harness or shared one, and a seat tuned only
+in a lower layer still applies (no whole-table deep-merge, key-by-key resolution
+is predictable). The ``CREW_MA_*`` env surface is RETIRED: it is consulted nowhere.
 
 Error handling (a review seat must NEVER die because of a config typo):
   * Missing file → no-op; getters return ``None`` (callers use defaults).
-  * Malformed TOML (``TOMLDecodeError``) → warn once, ignore the WHOLE file.
+  * Malformed TOML (``TOMLDecodeError``) → warn once naming the file, ignore the
+    WHOLE file, so resolution falls through to the next layer.
   * Bad individual field (wrong type / out-of-range) → that getter drops the
     field and keeps the built-in default, warning once; siblings unaffected.
   * Unknown ``default_panel``/``[panels]`` name or unknown seat in a roster list
@@ -53,14 +61,17 @@ Error handling (a review seat must NEVER die because of a config typo):
 
 ALL diagnostics go to STDERR (never stdout, the orchestrator parses stdout
 JSON). Warnings fire AT MOST ONCE per process: each memoized load plus a
-per-warning-key guard. The keys are LAYER-QUALIFIED (``<field>:<layer>``) so a
-bad per-repo value and a bad global value each warn once, independently: a bad
-per-repo value never swallows a legitimate global warning.
+per-warning-key guard. Extractors receive the layer's file PATH as their layer
+label, so the keys are LAYER-QUALIFIED (``<field>:<path>``: a bad value in one
+file never swallows a legitimate warning from another) and every warning names
+the file it came from (``(config file: <path>)``).
 """
 
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -69,10 +80,26 @@ import tomllib  # stdlib 3.11+; the dispatcher (plugins/crew/crew) enforces that
 from state_discovery import crew_base  # the ONE `.crew` root resolver (leaf, no cycle)
 
 
-# Sentinel distinguishing "never loaded" from a legitimately empty ({}) config.
-_UNLOADED: Any = object()
-_cache: Any = _UNLOADED          # per-repo .crew/config.toml
-_global_cache: Any = _UNLOADED   # global ~/.crew-config.toml
+@dataclass(frozen=True)
+class ConfigLayer:
+    """One config source. ``scope`` is ``project`` or ``user``; ``loaded`` is
+    True only when the file exists and parsed."""
+    name: str
+    path: Path
+    scope: str
+    data: dict
+    loaded: bool
+
+
+# The hosts that own a user config file, and its dir under $HOME.
+_HARNESS_DIRS = {"claude": ".claude", "codex": ".codex"}
+
+# Parsed files, keyed by path: (data, loaded).
+_layer_cache: dict[Path, tuple[dict, bool]] = {}
+
+# Every layer path raw_layers() has produced: a warn key naming one gets the
+# path appended to its message.
+_layer_paths: set[str] = set()
 
 # Keys of warnings already emitted this process (one-time-note guard).
 _warned: set[str] = set()
@@ -90,10 +117,17 @@ def _config_path() -> Path:
 
 
 def _global_config_path() -> Path:
-    """Global per-user config: ``~/.crew-config.toml`` (a single home dotfile, NOT
+    """Shared per-user config: ``~/.crew-config.toml`` (a single home dotfile, NOT
     a ``~/.crew/`` dir, which would collide with a per-repo ``.crew/`` if crew were
     ever run from ``$HOME``). Resolved against ``$HOME`` via ``Path.home()``."""
     return Path.home() / ".crew-config.toml"
+
+
+def harness_config_path(host: str) -> Path | None:
+    """``host``'s own user config (``~/.claude/crew-config.toml`` or
+    ``~/.codex/crew-config.toml``), or ``None`` for a host without one."""
+    directory = _HARNESS_DIRS.get(host)
+    return Path.home() / directory / "crew-config.toml" if directory else None
 
 
 # --- public target-path wrappers (single source of truth for WHERE) ----------
@@ -105,16 +139,25 @@ def repo_config_path() -> Path:
     """Public wrapper for the per-repo ``.crew/config.toml`` target path.
 
     Delegates to ``_config_path()`` so the scaffolder writes EXACTLY where the
-    per-repo loader (``_load``) reads — no second copy of the path logic."""
+    project layer reads, no second copy of the path logic."""
     return _config_path()
 
 
 def global_config_path() -> Path:
-    """Public wrapper for the global ``~/.crew-config.toml`` target path.
+    """Public wrapper for the shared ``~/.crew-config.toml`` target path.
 
     Delegates to ``_global_config_path()`` so the scaffolder writes EXACTLY where
-    the global loader (``_global_load``) reads — no second copy of the path logic."""
+    the shared layer reads, no second copy of the path logic."""
     return _global_config_path()
+
+
+def config_file_note(key: str, message: str) -> str:
+    """``message`` plus ``(config file: <path>)`` when ``key`` names a layer's
+    path. Shared with ``seats._warn_once``, whose keys carry the same labels.
+    The file is found only through the key, so a new per-file warn key must
+    include the layer path."""
+    path = next((p for p in _layer_paths if p in key), None)
+    return f"{message} (config file: {path})" if path and path not in message else message
 
 
 def _warn_once(key: str, message: str) -> None:
@@ -122,58 +165,58 @@ def _warn_once(key: str, message: str) -> None:
     if key in _warned:
         return
     _warned.add(key)
-    print(f"crew config: {message}", file=sys.stderr)
+    print(f"crew config: {config_file_note(key, message)}", file=sys.stderr)
 
 
-def _load_uncached(path: Path) -> dict:
-    """Read + parse the config file at ``path``, returning ``{}`` on any failure.
+def _load_uncached(path: Path) -> tuple[dict, bool]:
+    """Read + parse the config file at ``path`` → ``(data, loaded)``.
 
-    Shared by BOTH the per-repo and global loaders so the parse/error posture
-    (missing → ``{}``; malformed → warn + ``{}``) is written once. Warn keys are
-    path-qualified so the per-repo and global files each warn independently.
+    Shared by every layer so the parse/error posture (missing → ``({}, False)``;
+    malformed → warn + ``({}, False)``) is written once. Warn keys are
+    path-qualified so every file warns independently.
     """
     try:
         raw = path.read_bytes()
-    except (FileNotFoundError, NotADirectoryError, IsADirectoryError):
-        return {}
     except OSError:
-        return {}
+        return {}, False
 
     try:
         data = tomllib.loads(raw.decode("utf-8"))
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+    except ValueError:  # TOMLDecodeError, UnicodeDecodeError, and tomllib's int digit limit
         # tomllib cannot partially parse a syntactically broken file — drop the
-        # whole file and fall back to defaults for everything.
+        # whole file and fall back to the lower layers for everything.
         _warn_once(f"malformed:{path}", f"{path} is not valid TOML; ignoring the whole file")
-        return {}
+        return {}, False
 
-    return data if isinstance(data, dict) else {}
-
-
-def _load() -> dict:
-    """Return the memoized per-repo config dict (loaded once per process)."""
-    global _cache
-    if _cache is _UNLOADED:
-        _cache = _load_uncached(_config_path())
-    return _cache
+    return (data if isinstance(data, dict) else {}), True
 
 
-def _global_load() -> dict:
-    """Return the memoized global config dict (loaded once per process)."""
-    global _global_cache
-    if _global_cache is _UNLOADED:
-        _global_cache = _load_uncached(_global_config_path())
-    return _global_cache
-
-
-def raw_layers() -> list[tuple[str, dict]]:
-    """The config layers as raw dicts, HIGHEST precedence first: per-repo, global.
+def raw_layers() -> list[ConfigLayer]:
+    """The config layers, HIGHEST precedence first: project, the current host's
+    harness file (when the host has one), shared.
 
     The one way out of this module for un-validated config data. The seat catalog
     (``seats.py``) does its own per-seat-per-key resolution over these, because a
     seat's tunes belong to the seat, not to a getter per key.
     """
-    return [("repo", _load()), ("global", _global_load())]
+    # Lazy: channels imports seats, which imports this module.
+    from multiagent import channels
+
+    host = channels.current_host()
+    sources = [("project", "project", _config_path())]
+    harness = harness_config_path(host)
+    if harness is not None:
+        sources.append((host, "user", harness))
+    sources.append(("shared", "user", _global_config_path()))
+
+    layers = []
+    for name, scope, path in sources:
+        if path not in _layer_cache:
+            _layer_cache[path] = _load_uncached(path)
+        data, loaded = _layer_cache[path]
+        _layer_paths.add(str(path))
+        layers.append(ConfigLayer(name, path, scope, data, loaded))
+    return layers
 
 
 def _reset_cache_for_tests() -> None:
@@ -185,9 +228,8 @@ def _reset_cache_for_tests() -> None:
     registry, whose factories are bound to the catalog's rows. The registry import
     is function-local so this module stays a leaf that providers can import.
     """
-    global _cache, _global_cache
-    _cache = _UNLOADED
-    _global_cache = _UNLOADED
+    _layer_cache.clear()
+    _layer_paths.clear()
     _warned.clear()
 
     from multiagent import channels, providers, seats
@@ -197,12 +239,20 @@ def _reset_cache_for_tests() -> None:
     providers._REGISTRY = None
 
 
-def _first(*vals: Any) -> Any:
-    """Return the first non-``None`` value (the per-repo → global combinator)."""
-    for v in vals:
-        if v is not None:
-            return v
-    return None
+def _resolve(extract: Callable[[dict, str], Any]) -> Any:
+    """The first non-``None`` ``extract(data, path)`` over the layers, project
+    first: the per-key combinator every scalar getter shares. Every layer is
+    extracted, not just up to the winner, so a shadowed bad value still warns."""
+    values = [extract(layer.data, str(layer.path)) for layer in raw_layers()]
+    return next((v for v in values if v is not None), None)
+
+
+def _is_user_layer(label: str) -> bool:
+    """Whether ``label`` names a user (harness or shared) layer's file. Matched
+    exactly against the labels ``raw_layers`` hands out, so anything else (the
+    project file included) fails closed."""
+    return any(layer.scope == "user" and str(layer.path) == label
+               for layer in raw_layers())
 
 
 # --- panel-name validation set (panels ∪ [panels] keys ∪ group tokens) ---
@@ -236,13 +286,10 @@ def _extract_default_panel(data: dict, layer: str) -> str | None:
 def default_panel() -> str | None:
     """The configured default panel name, validated against the resolved panel
     names (``seats.merged_panels()``) plus the channel group tokens
-    (``known_panel_names()``). ``None`` when unset/invalid in BOTH layers so
-    the caller falls back to ``full`` and never hits a raw ``KeyError`` (per-repo
-    wins)."""
-    return _first(
-        _extract_default_panel(_load(), "repo"),
-        _extract_default_panel(_global_load(), "global"),
-    )
+    (``known_panel_names()``). ``None`` when unset/invalid in every layer so
+    the caller falls back to ``full`` and never hits a raw ``KeyError`` (project >
+    harness > shared)."""
+    return _resolve(_extract_default_panel)
 
 
 # --- debate_panel -------------------------------------------------------------
@@ -267,13 +314,10 @@ def _extract_debate_panel(data: dict, layer: str) -> str | None:
 def debate_panel() -> str | None:
     """The configured ``/crew:debate`` default panel (``[debate].panel``), validated
     against the resolved panel names (``seats.merged_panels()``) plus the channel
-    group tokens (``known_panel_names()``, per-repo wins).
+    group tokens (``known_panel_names()``, project > harness > shared).
     ``None`` when unset/invalid so the caller falls back to ``default_panel()`` then
     ``full``."""
-    return _first(
-        _extract_debate_panel(_load(), "repo"),
-        _extract_debate_panel(_global_load(), "global"),
-    )
+    return _resolve(_extract_debate_panel)
 
 
 # --- dispatch seat ------------------------------------------------------------
@@ -310,13 +354,10 @@ def _extract_dispatch_seat(data: dict, layer: str) -> str | None:
 
 def dispatch_seat() -> str | None:
     """The configured ``/crew:dispatch`` default seat (``[dispatch].seat``),
-    validated against ``known_seat_names()`` (per-repo wins). ``None`` when
-    unset/invalid in BOTH layers so the caller falls back to the built-in
+    validated against ``known_seat_names()`` (project > harness > shared). ``None``
+    when unset/invalid in every layer so the caller falls back to the built-in
     ``luna``."""
-    return _first(
-        _extract_dispatch_seat(_load(), "repo"),
-        _extract_dispatch_seat(_global_load(), "global"),
-    )
+    return _resolve(_extract_dispatch_seat)
 
 
 # --- dispatch provider options ([dispatch.<kind>]) -----------------------------
@@ -447,11 +488,12 @@ def dispatch_provider_options(kind: str) -> dict:
     ``[dispatch]`` table (unknown tables, scalar junk, a non-table
     ``[dispatch]``).
 
-    Merge: each layer is validated into its own partial dict and the result is
-    the per-key UNION ``{**global_valid, **repo_valid}`` (repo wins per KEY,
-    presence-based, never truthiness-based: a valid ``false`` beats a global
-    ``true``, while an invalid repo value is dropped from the repo partial so
-    the global value survives). Returns ``{}`` when nothing valid is configured.
+    Merge: each layer is validated into its own partial dict, and the partials
+    are applied lowest precedence first, so the result is the per-key UNION
+    (a higher layer wins per KEY, presence-based, never truthiness-based: a
+    valid ``false`` beats a lower ``true``, while an invalid value is dropped
+    from its layer's partial so the lower value survives). Returns ``{}`` when
+    nothing valid is configured.
 
     An unknown ``kind`` returns ``{}`` silently with NO hygiene scan and NO warn
     (defensive: cmd_dispatch only passes catalog kinds; a future caller must not
@@ -465,11 +507,11 @@ def dispatch_provider_options(kind: str) -> dict:
     specs = by_kind[kind]
     # Registered provider kinds supply the valid-kind set for this hygiene scan.
     exec_kinds = set(by_kind)
-    repo_valid = _extract_dispatch_options(_load(), "repo", kind, specs, exec_kinds)
-    global_valid = _extract_dispatch_options(
-        _global_load(), "global", kind, specs, exec_kinds
-    )
-    return {**global_valid, **repo_valid}
+    merged: dict = {}
+    for layer in reversed(raw_layers()):
+        merged.update(_extract_dispatch_options(
+            layer.data, str(layer.path), kind, specs, exec_kinds))
+    return merged
 
 
 # --- build executor -----------------------------------------------------------
@@ -503,13 +545,10 @@ def _extract_build_executor(data: dict, layer: str) -> str | None:
 
 def build_executor() -> str | None:
     """The configured ``/crew:build`` implement-step executor (``[build].executor``),
-    a RAW string (per-repo wins). ``None`` when unset in BOTH layers so the caller
+    a RAW string (project > harness > shared). ``None`` when unset in every layer so the caller
     falls back to the built-in ``crew:executor`` sentinel. Known-ness and
     write-capability are the command's to validate, not this getter's."""
-    return _first(
-        _extract_build_executor(_load(), "repo"),
-        _extract_build_executor(_global_load(), "global"),
-    )
+    return _resolve(_extract_build_executor)
 
 
 def _extract_build_executor_retries(data: dict, layer: str) -> int | None:
@@ -537,13 +576,10 @@ def _extract_build_executor_retries(data: dict, layer: str) -> int | None:
 
 
 def build_executor_retries() -> int | None:
-    """``[build].executor_retries``, the seam's bounded retry count (per-repo over
-    global), validated 0..2. ``None`` when unset/invalid so the command uses its
+    """``[build].executor_retries``, the seam's bounded retry count (project >
+    harness > shared), validated 0..2. ``None`` when unset/invalid so the command uses its
     safe default 0."""
-    return _first(
-        _extract_build_executor_retries(_load(), "repo"),
-        _extract_build_executor_retries(_global_load(), "global"),
-    )
+    return _resolve(_extract_build_executor_retries)
 
 
 def _extract_build_resume_executor(data: dict, layer: str) -> bool | None:
@@ -564,15 +600,12 @@ def _extract_build_resume_executor(data: dict, layer: str) -> bool | None:
 
 
 def build_resume_executor() -> bool:
-    """Resolve ``[build].resume_executor`` per-repo over global.
+    """Resolve ``[build].resume_executor``, project > harness > shared.
 
     Unlike ``build_executor_retries``, whose safe default is 0, this toggle is
     default-ON: unset or invalid configuration resolves to ``True``.
     """
-    resolved = _first(
-        _extract_build_resume_executor(_load(), "repo"),
-        _extract_build_resume_executor(_global_load(), "global"),
-    )
+    resolved = _resolve(_extract_build_resume_executor)
     return True if resolved is None else resolved
 
 
@@ -598,12 +631,9 @@ def _extract_default_timeout(data: dict, layer: str) -> int | None:
 
 def default_timeout() -> int | None:
     """Resolve the NON-DISPATCH (review/council/run/probe) seat wall-clock from
-    ``[tuning].timeout`` (per-repo over global), or return ``None`` so the caller
+    ``[tuning].timeout`` (project > harness > shared), or return ``None`` so the caller
     keeps its built-in default."""
-    return _first(
-        _extract_default_timeout(_load(), "repo"),
-        _extract_default_timeout(_global_load(), "global"),
-    )
+    return _resolve(_extract_default_timeout)
 
 
 # --- dispatch timeout --------------------------------------------------------
@@ -628,14 +658,11 @@ def _extract_dispatch_timeout(data: dict, layer: str) -> int | None:
 
 def dispatch_timeout() -> int | None:
     """Resolve the dispatch-WORK wall-clock from ``[dispatch].timeout``
-    (per-repo over global), or return ``None`` for builtin 1800. Provider floors
+    (project > harness > shared), or return ``None`` for builtin 1800. Provider floors
     raise the effective timeout only when the resolved value is
     below the floor; agy's floor is its print timeout plus grace, about 8
     minutes by default, so the 1800-second default is not floored."""
-    return _first(
-        _extract_dispatch_timeout(_load(), "repo"),
-        _extract_dispatch_timeout(_global_load(), "global"),
-    )
+    return _resolve(_extract_dispatch_timeout)
 
 
 # --- loop deadline ------------------------------------------------------------
@@ -654,25 +681,29 @@ def _extract_deadline_minutes(data: dict, layer: str) -> int | None:
     # bool is an int subclass: reject it explicitly. The bounds are the same
     # ones `--deadline-minutes` is policed by. Exactly 0 is the deliberate
     # clock-off opt-out (the stop-fires cap keeps bounding the loop), honored
-    # from the GLOBAL layer only: ~/.crew-config.toml lives outside the project
-    # and takes an out-of-band edit, while the per-repo .crew/config.toml sits
-    # in the tree the bounded agent writes to routinely, which would make the
-    # opt-out one Write away from the thing it bounds.
+    # from the USER layers only (the harness file and the shared file): they
+    # live outside the project and take an out-of-band edit, while the project
+    # .crew/config.toml sits in the tree the bounded agent writes to routinely,
+    # which would make the opt-out one Write away from the thing it bounds.
+    # The harness file (~/.claude/crew-config.toml or ~/.codex/crew-config.toml,
+    # selected by the detected host or CREW_HOST) is a user file, so it can honor 0.
     #
     # This closes the ROUTINE channels (templated CLI, in-tree config), which is
     # the whole promise: like every bound here, it is a convention, not a
     # sandbox. A caller that fakes HOME or hand-writes the state marker has left
     # the sanctioned paths as deliberately and visibly as one that edits the
-    # real global file, and no config-layer logic can attest filesystem
+    # real user file, and no config-layer logic can attest filesystem
     # identity.
     if (not isinstance(val, bool) and isinstance(val, int)
             and val == NO_DEADLINE):
-        if layer == "global":
+        if _is_user_layer(layer):
             return NO_DEADLINE
         _warn_once(
             f"deadline_minutes:{layer}",
             f"[tuning].deadline_minutes = 0 (no deadline) is honored only in "
-            f"the global ~/.crew-config.toml; ignoring it here",
+            f"a user file (the current host's ~/.claude/crew-config.toml or "
+            f"~/.codex/crew-config.toml, or the shared ~/.crew-config.toml); "
+            f"ignoring it here",
         )
         return None
     if (isinstance(val, bool) or not isinstance(val, int)
@@ -680,7 +711,8 @@ def _extract_deadline_minutes(data: dict, layer: str) -> int | None:
         _warn_once(
             f"deadline_minutes:{layer}",
             f"[tuning].deadline_minutes must be an integer between 1 and "
-            f"{MAX_DEADLINE_MINUTES} (or 0, global file only); ignoring {val!r}",
+            f"{MAX_DEADLINE_MINUTES} (or 0, in the harness or shared user file "
+            f"only); ignoring {val!r}",
         )
         return None
     return val
@@ -688,12 +720,10 @@ def _extract_deadline_minutes(data: dict, layer: str) -> int | None:
 
 def deadline_minutes() -> int | None:
     """``[tuning].deadline_minutes``, the persistence loops' wall-clock bound
-    (per-repo over global), or ``None`` so `crew state init` keeps its built-in
-    default. An explicit ``--deadline-minutes`` flag still wins over both."""
-    return _first(
-        _extract_deadline_minutes(_load(), "repo"),
-        _extract_deadline_minutes(_global_load(), "global"),
-    )
+    (project > harness > shared), or ``None`` so `crew state init` keeps its
+    built-in default. An explicit ``--deadline-minutes`` flag still wins over
+    every layer."""
+    return _resolve(_extract_deadline_minutes)
 
 
 # --- [panels] roster (new) ----------------------------------------------------
@@ -756,16 +786,10 @@ def _extract_panels(data: dict, layer: str) -> dict[str, list[str]] | None:
 
 
 def panels() -> dict[str, list[str]] | None:
-    """The resolved ``[panels]`` roster (per-repo overrides global PER NAME — whole
-    list per name, no deep-merge of list contents), or ``None`` when neither layer
-    defines a valid ``[panels]`` table."""
-    repo = _extract_panels(_load(), "repo")
-    glob = _extract_panels(_global_load(), "global")
-    if repo is None and glob is None:
-        return None
+    """The resolved ``[panels]`` roster (a higher layer overrides a lower one PER
+    NAME: whole list per name, no deep-merge of list contents), or ``None`` when
+    no layer defines a valid ``[panels]`` table."""
     merged: dict[str, list[str]] = {}
-    if glob:
-        merged.update(glob)
-    if repo:
-        merged.update(repo)  # per-repo wins per NAME
+    for layer in reversed(raw_layers()):
+        merged.update(_extract_panels(layer.data, str(layer.path)) or {})
     return merged or None

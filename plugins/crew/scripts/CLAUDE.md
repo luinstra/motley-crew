@@ -62,8 +62,8 @@ multiagent/
 ├── channels.py          # Per-host channel table, capability seam, and seat execution resolver
 ├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
 ├── seats.py             # The seat CATALOG loader: reads shipped `seats.toml`, merges the user's config layers per-seat-per-key, exposes merged_catalog()/merged_panels()/seat_spec()/task_seats()/group_tokens()/premium_off_seats() + PROVIDER_KINDS + the SeatSpec dataclass
-├── seats.toml           # DATA — the shipped seat + panel catalog (`[seats.<name>]` rows, `[panels]` rosters); merged with per-repo/global config. The one place a built-in model seat is declared
-├── config.py            # TWO memoized loaders (per-repo `.crew/config.toml` + global `~/.crew-config.toml`) + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); per-repo>global>builtin; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
+├── seats.toml           # DATA: the shipped seat + panel catalog (`[seats.<name>]` rows, `[panels]` rosters); merged with the project/harness/shared config layers. The one place a built-in model seat is declared
+├── config.py            # THREE layers memoized per path (project `.crew/config.toml`, the current host's hand-written `~/.claude/crew-config.toml` or `~/.codex/crew-config.toml` (none on a Cursor or unknown host), shared `~/.crew-config.toml`) as `ConfigLayer` rows + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); project>harness>shared>builtin; every per-file warning names its file (`(config file: <path>)`), while the merged-catalog sweep warnings judge the folded result and name none; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
 ├── render.py            # side-by-side panel + --json rendering (the faithful projection + raw-fallback)
 ├── findings.py          # PURE parser + complete-linkage grouping + grouped-digest renderer (no I/O, no model calls, never raises); powers `collect --group`
 └── providers/
@@ -283,8 +283,8 @@ Key contracts (do NOT regress):
   off-host, while native Claude-host Task seats stay in the Task split. WHY each
   opt-in seat is opt-in → engine-notes.
 - When the user names NEITHER `--panel` nor `--seats`, the default panel NAME comes from `default_panel`
-  (`config.py`, per-repo `.crew/config.toml` → global `~/.crew-config.toml`), falling back to the
-  built-in `full`; precedence is CLI flag > per-repo config > global config > builtin (no env tier — the
+  (`config.py`, project `.crew/config.toml` → the host's harness file → shared `~/.crew-config.toml`),
+  falling back to the built-in `full`; precedence is CLI flag > project > harness > shared > builtin (no env tier: the
   old env surface is retired).
 - `/crew:debate` honors config via a separate resolver: it cannot call `review-prep` (it resolves its
   panel in the command markdown), so `crew seats --debate` prints the FULL debate panel (subprocess AND
@@ -580,9 +580,17 @@ Key contracts (do NOT regress):
   `review`/`council` are unchanged — they still fan out via `_fan_out` and
   intentionally do NOT support empty seats (they're pure fan-out; the orchestrator
   skips them). (WHY scaffold-only → engine-notes.)
-- Two-tier config (env retired): tuning lives in TWO TOML files — per-repo
-  `.crew/config.toml` and global `~/.crew-config.toml` (`config.py`, two memoized
-  loaders). Knobs: `default_panel`, `[debate].panel`, `[dispatch].seat`
+- Three-layer config (env retired): tuning lives in up to THREE TOML files, highest
+  first: project `.crew/config.toml`, the CURRENT host's harness file
+  (`~/.claude/crew-config.toml` on a Claude host, `~/.codex/crew-config.toml` on a
+  Codex host; a Cursor or unknown host has none, and another host's file is never
+  read), and shared `~/.crew-config.toml` (`config.py`, `raw_layers()`, memoized per
+  path). The harness file is hand-written: nothing creates it (`scaffold-config`
+  still targets the shared or project file), and `crew doctor`'s `config` census
+  shows which layers this host reads and which loaded. Every per-file config
+  warning names its file (`(config file: <path>)`), per-file seat warnings
+  included; the merged-catalog sweep warnings (`no-model:`, `task-model:merged:`)
+  judge the folded result and name no file. Knobs: `default_panel`, `[debate].panel`, `[dispatch].seat`
   (the `/crew:dispatch` default seat, validated against `known_seat_names()` —
   a panel name / group token like `cursor` is rejected), `[dispatch].timeout`
   (dispatch WORK only, default 1800 seconds; provider floors raise the effective
@@ -601,9 +609,10 @@ Key contracts (do NOT regress):
   `[tuning].deadline_minutes` (the persistence loops' wall clock, read by `crew
   state init` when `--deadline-minutes` is not passed; validated 1..1440, plus
   exactly 0 as the deliberate no-deadline opt-out for remote or
-  intermittently-attended sessions, honored from the GLOBAL file ONLY: the
-  per-repo file sits in the tree the bounded agent writes to, so a repo 0 is
-  dropped with a warn and cannot mask a global bound. The stop-fires cap still
+  intermittently-attended sessions, honored from the USER files ONLY (the
+  harness or shared file): the project file sits in the tree the bounded agent
+  writes to, so a project 0 is dropped with a warn and cannot mask a user-file
+  bound. The stop-fires cap still
   bounds an unclocked loop; a non-int, a negative value, or one past the
   ceiling is dropped with a one-time warn, never clamped silently),
   A table must not contain both `provider` and `via`: that row is ignored with
@@ -616,14 +625,14 @@ Key contracts (do NOT regress):
   no registry knows), `[build].resume_executor` (bool, default `true`; whether
   external executor rounds reuse the provider conversation),
   `[build].executor_retries` (int `0..2`; the seam's bounded
-  retry count, resolved per-repo THEN global before the built-in default `0`, like
+  retry count, resolved layer by layer before the built-in default `0`, like
   `deadline_minutes`/`timeout`. An out-of-range/non-int value in ONE layer is
-  dropped with a warn and that layer is SKIPPED, so an invalid per-repo value can
-  still pick up a valid global value; only when every layer is unset/invalid does
+  dropped with a warn and that layer is SKIPPED, so an invalid project value can
+  still pick up a valid lower-layer value; only when every layer is unset/invalid does
   the command fall to `0`. It is never clamped to `2`), and the
-  global-tier `[panels]` roster.
+  `[panels]` roster (overridden per NAME, the higher layer winning each name).
   Resolution is PER-KEY (per-seat-per-key
-  for `[seats.<name>]`): CLI flag > per-repo > global > builtin. The old tuning
+  for `[seats.<name>]`): CLI flag > project > harness > shared > builtin. The old tuning
   env surface is RETIRED — consulted at no call site. `[panels]` redefines a
   built-in preset or adds a custom one (validated vs known seats; unknown dropped
   + one-time warn); `available = false` opt-outs a seat (filtered from any
@@ -637,7 +646,10 @@ Key contracts (do NOT regress):
   carries ONLY the machine payload; EVERY note/error goes to stderr** (init.md parses
   stdout).
   - **`doctor`** iterates registered seats through `get_provider(n).is_available()` into a
-    `{session_segment, subprocess, task}` JSON map. The `subprocess` map contains seats
+    `{session_segment, subprocess, task, config}` JSON map. `config` is the layer census:
+    `{host, layers: [{scope, path, loaded}]}`, every layer this host reads, highest
+    first (`scope` is `project` or `user`; `loaded` is false for an absent or malformed
+    file). `scaffold-config --detection` reads only the two seat maps. The `subprocess` map contains seats
     resolved external for the current host, including Claude seats when the host has no
     native Claude channel; the `task` block contains seats resolved native, in
     sorted registered-seat name order. `session_segment` is the top-level
@@ -824,8 +836,8 @@ crew state init mt --task "Add user profiles" --auto-plan --session-id abc123
 crew state init bl -f .crew/task-bl-abc123.txt --session-id abc123 --consume
 
 # The loop's wall clock: --deadline-minutes (1..1440; the flag REJECTS 0, the
-# agent invokes init) > [tuning].deadline_minutes (per-repo, then global; 0 here
-# is the operator's no-deadline opt-out) > the built-in 240. With the clock off
+# agent invokes init) > [tuning].deadline_minutes (project, then harness, then
+# shared; 0 in a user file is the operator's no-deadline opt-out) > the built-in 240. With the clock off
 # the stop-fires cap still bounds the loop. `init` REFUSES (exit 1) when the
 # state file it would replace records a force-exit (the Stop hook's bound tripped),
 # because a fresh loop zeroes stop_fires and restarts the clock: that IS the way
@@ -1163,7 +1175,7 @@ fires and no bound (deadline included) is ever evaluated. That case is bounded b
 `max_parked_fires` once the session takes turns again, and by the session-start
 orphan sweep (an active state file is force-deleted after 7 days), NOT by the
 deadline. The deadline is an absolute ceiling on a loop that keeps *running*, not
-on one that is asleep, and only while the clock is ON: the global-config
+on one that is asleep, and only while the clock is ON: the user-config
 no-deadline opt-out turns it off entirely, leaving the stop-fires cap as the
 sole running-loop bound.
 

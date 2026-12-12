@@ -241,9 +241,9 @@ def _resolve_timeout(arg: int | None) -> int:
     # bigger jobs) or the config [tuning].timeout knob.
     if arg is not None:
         return arg
-    # Precedence: --timeout arg (above) > per-repo .crew/config.toml > global
-    # ~/.crew-config.toml ([tuning].timeout, both via config.default_timeout())
-    # > built-in 600s floor.
+    # Precedence: --timeout arg (above) > project .crew/config.toml > the
+    # host's harness file > shared ~/.crew-config.toml ([tuning].timeout, all
+    # via config.default_timeout()) > built-in 600s floor.
     cfg = config.default_timeout()
     if cfg is not None:
         return cfg
@@ -259,9 +259,9 @@ def _resolve_dispatch_timeout(arg: int | None) -> int:
     # default is not floored.
     if arg is not None:
         return arg
-    # Precedence: --timeout arg (above) > per-repo .crew/config.toml > global
-    # ~/.crew-config.toml ([dispatch].timeout, via config.dispatch_timeout())
-    # > built-in 1800s dispatch WORK ceiling.
+    # Precedence: --timeout arg (above) > project .crew/config.toml > the
+    # host's harness file > shared ~/.crew-config.toml ([dispatch].timeout, via
+    # config.dispatch_timeout()) > built-in 1800s dispatch WORK ceiling.
     cfg = config.dispatch_timeout()
     if cfg is not None:
         return cfg
@@ -1463,7 +1463,9 @@ def _print_dispatch_options() -> None:
     """The ``dispatch --options`` listing: every provider kind's declared
     ``[dispatch.<kind>]`` keys, kinds sorted, keys in declaration order."""
     print("dispatch options: set per provider KIND under [dispatch.<kind>] in")
-    print(".crew/config.toml (per-repo) or ~/.crew-config.toml (global); repo wins per key.")
+    print(".crew/config.toml (project), the host's ~/.claude/crew-config.toml or")
+    print("~/.codex/crew-config.toml (harness), or ~/.crew-config.toml (shared); the")
+    print("higher layer wins per key.")
     print()
     by_kind = dispatch_options_by_kind()
     for kind in sorted(by_kind):
@@ -1985,7 +1987,7 @@ def cmd_build_executor(args: argparse.Namespace) -> int:
     it runs NOTHING (mirrors review-prep's resolve + validate + emit shape).
 
     On a fresh resolve, precedence is ``--executor`` flag >
-    ``config.build_executor()`` (``[build].executor``, per-repo > global) > the
+    ``config.build_executor()`` (``[build].executor``, project > harness > shared) > the
     builtin ``crew:executor`` sentinel. An active, valid build loop with a
     non-empty matching executor stamp is authoritative as ``source: "state"``
     above that fresh chain, so a resumed loop cannot drift its executor. An
@@ -3690,8 +3692,8 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     #      * --seats <given> (incl. "")  -> seats_given; classify ITS names
     #      * --panel P (named)           -> preset_names = _panel_seat_list(P)
     #      * BOTH omitted                -> preset_names = _panel_seat_list(
-    #                                       default_panel → "full"; per-repo → global
-    #                                       → built-in)
+    #                                       default_panel → "full"; project → harness
+    #                                       → shared → built-in)
     #    preset_names is the SINGLE panel-resolved backing list feeding BOTH the
     #    subprocess (2a) and task (2b) splits (refinement 5). Panel-name resolution
     #    goes through the shared _panel_seat_list (consults [panels] before
@@ -4170,7 +4172,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     availability is probed. The top-level ``session_segment`` is the sanitized
     reviews-dir stem for the given ``--session-id``, else ``""`` (empty string,
     the flat/sessionless layout), so the orchestrator can rebuild the written
-    path.
+    path. ``config`` is the layer census: the resolved ``host`` and every config
+    layer it reads, highest precedence first, as ``{scope, path, loaded}``.
 
     Availability is probed once per provider KIND, not once per seat: seats of one
     kind share a binary and answer identically, so the first seat's result is
@@ -4235,6 +4238,14 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "subprocess": subprocess_map,
             "task": task_map,
             "session_segment": review_runs.session_segment(session_id),
+            # The layer census: which config files this host reads, and which loaded.
+            "config": {
+                "host": host,
+                "layers": [
+                    {"scope": layer.scope, "path": str(layer.path), "loaded": layer.loaded}
+                    for layer in config.raw_layers()
+                ],
+            },
         },
         ensure_ascii=False, indent=2,
     )
@@ -5361,7 +5372,7 @@ def build_parser() -> argparse.ArgumentParser:
              "applying debate precedence --seats > --panel > "
              "config.debate_panel() ([debate].panel) > config.default_panel() > "
              "built-in 'full'. The engine hook that lets debate.md honor "
-             ".crew/config.toml when no --panel/--seats is named.",
+             "the config layers when no --panel/--seats is named.",
     )
     seats_p.add_argument(
         "--json", action="store_true",
@@ -5645,7 +5656,8 @@ def build_parser() -> argparse.ArgumentParser:
              "name; unknown → 'full') or a channel group token (codex/agy/cursor: "
              "every seat on that channel) into BOTH subprocess and task seats. Default "
              "absent (None): with no --seats either, review-prep resolves the "
-             "default_panel (per-repo .crew/config.toml → global ~/.crew-config.toml), "
+             "default_panel (project .crew/config.toml → the host's harness "
+             "crew-config.toml → shared ~/.crew-config.toml), "
              "falling back to the built-in `full`. --seats overrides the subprocess "
              "subset; --task-seats overrides the task subset.",
     )
@@ -5658,8 +5670,8 @@ def build_parser() -> argparse.ArgumentParser:
              "split into subprocess_seats (registry-resolved) + task_seats "
              "(catalog Task seats), unknown names dropped (exit 2 when every "
              "requested name drops). Both --seats "
-             "and --panel omitted => the per-repo config's default_panel "
-             "(.crew/config.toml), falling back to the built-in `full`.",
+             "and --panel omitted => the configured default_panel (project, "
+             "then harness, then shared config), falling back to the built-in `full`.",
     )
     rp.add_argument(
         "--session-id", dest="session_id", default=None,

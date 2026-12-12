@@ -1638,9 +1638,9 @@ def main():
                              "exit 0, deadline_minutes=1440",
                              f"exit {code}, stderr={stderr[:120]!r}, state={stdout_dl[:160]}")
 
-                # The no-deadline opt-out arrives ONLY via the GLOBAL config
-                # (the per-repo file sits in the tree the agent writes to): a
-                # global [tuning].deadline_minutes = 0 init writes BOTH marker
+                # The no-deadline opt-out arrives ONLY via a USER config (the
+                # shared file here; the per-repo file sits in the tree the agent
+                # writes to): a shared [tuning].deadline_minutes = 0 init writes BOTH marker
                 # halves, and `show` reports the clock as off instead of a
                 # bound that will never trip.
                 for f in crew_dir.glob("*-state*.json"):
@@ -4758,7 +4758,7 @@ def main():
                 ("[tuning]\ndeadline_minutes = 2000\n", [], builtin_deadline,
                  "an out-of-policy config deadline is dropped for the builtin"),
                 ("[tuning]\ndeadline_minutes = 0\n", [], builtin_deadline,
-                 "a PER-REPO no-deadline 0 is refused for the builtin (global-only opt-out)"),
+                 "a PER-REPO no-deadline 0 is refused for the builtin (user-file-only opt-out)"),
                 ("[tuning]\ndeadline_minutes = \"soon\"\n", [], builtin_deadline,
                  "a non-int config deadline is dropped for the builtin"),
             ):

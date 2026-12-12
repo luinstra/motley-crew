@@ -40,7 +40,8 @@ $ARGUMENTS
   them): pass their exact names via `--seats`.
 - **Config-aware default**: when you name NEITHER flag, the panel is NOT
   hard-`full`; the engine resolves `CLI flag > [debate].panel > default_panel
-  > built-in full`, per-repo config over global at each tier. So a repo can
+  > built-in full`, per-repo config over the harness file over the shared file
+  at each tier. So a repo can
   default its debates fuller than its reviews.
 - **Mode**: inferred, not flagged. A free-form **question** = **discuss** mode
   (seats give a take; dispatch `crew:panelist`). A **diff / branch / plan

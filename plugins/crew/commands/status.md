@@ -33,7 +33,7 @@ not the hook), and `last_verdict` (APPROVED/REVISE/REJECT/FAILED): surface those
 so the user can see where in the draft-review-done cycle the loop sits, but do NOT
 present `revision_round` as a bound (it never ends the loop). The wall clock can be
 OFF: when the state carries BOTH `deadline_minutes: 0` AND `no_deadline: true` (the
-operator's global-config opt-out), report the deadline as "none (clock off,
+operator's opt-out from a user config file, harness or shared), report the deadline as "none (clock off,
 stop-fires cap still applies)", never as elapsed-vs-0. A lone `deadline_minutes: 0`
 without the marker is a corruption-shaped value the hook treats as the bounded
 default, so report the default in that case.
