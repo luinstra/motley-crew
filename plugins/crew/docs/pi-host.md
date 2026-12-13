@@ -96,3 +96,11 @@ run. In RPC mode it reaps any call.
 
 Crew's own Pi children (seats, dispatch, roles) run with
 `CREW_DELEGATED_CHILD=1`, which keeps this extension inert inside them.
+
+## Troubleshooting CPU usage
+
+High CPU in a delegated Pi agent while it emits a large tool argument is a Pi
+parser cost, not a crew busy-wait, and Pi 1.5.0 fixed it upstream: upgrade. [The
+Pi streaming JSON CPU note](pi-streaming-json-cpu.md) records the Pi 1.4.0
+investigation, the local patch used before that release, and how to roll the
+patch back.
