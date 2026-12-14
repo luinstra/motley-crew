@@ -727,30 +727,6 @@ def deadline_minutes() -> int | None:
     return _resolve(_extract_deadline_minutes)
 
 
-# --- [pi.models] ----------------------------------------------------------------
-
-def pi_models() -> dict[str, str]:
-    """``[pi.models]``: a role's model alias (the ``model:`` an agent file pins)
-    to the exact Pi ``provider/id`` that ``crew agent-run`` passes. Merged per
-    key, project > harness > shared; a non-string or blank value is dropped with
-    a warn so a lower layer's mapping still applies."""
-    merged: dict[str, str] = {}
-    for layer in reversed(raw_layers()):
-        pi = layer.data.get("pi")
-        models = pi.get("models") if isinstance(pi, dict) else None
-        if not isinstance(models, dict):
-            continue
-        for alias, model in models.items():
-            if isinstance(model, str) and model.strip():
-                merged[alias] = model.strip()
-            else:
-                _warn_once(
-                    f"pi_models:{layer.path}:{alias}",
-                    f"[pi.models].{alias} must be a non-empty string; ignoring {model!r}",
-                )
-    return merged
-
-
 # --- [panels] roster (new) ----------------------------------------------------
 
 def _extract_panels(data: dict, layer: str) -> dict[str, list[str]] | None:

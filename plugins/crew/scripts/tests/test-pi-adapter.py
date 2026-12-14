@@ -154,25 +154,42 @@ if hang:
 print("fake role result")
 """
 
+# A fake `claude` that records its argv, stdin, cwd and the two crew env names
+# into $CLAUDE_LOG and prints a result, so no test reaches the real, billing CLI.
+_FAKE_CLAUDE = """\
+import json, os, sys
+record = {"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd(),
+          "delegated": os.environ.get("CREW_DELEGATED_CHILD"),
+          "host": os.environ.get("CREW_HOST")}
+with open(os.environ["CLAUDE_LOG"], "w", encoding="utf-8") as fh:
+    json.dump(record, fh)
+print("fake claude result")
+"""
+
 PI_MODEL = "provider/model-id"
 
 
 def pi_sandbox(td: str):
-    """``(env, project, log)``: an isolated HOME and project, a fake ``pi`` first
-    on PATH, and CREW_HOST=pi."""
+    """``(env, project, log)``: an isolated HOME and project, fake ``pi`` and
+    ``claude`` first on PATH (the claude record lands at ``env["CLAUDE_LOG"]``),
+    and CREW_HOST=pi."""
     root = Path(td)
     home, project, bin_dir = root / "home", root / "project", root / "bin"
     for d in (home, project, bin_dir):
         d.mkdir()
-    fake = bin_dir / "pi"
-    fake.write_text(f"#!{sys.executable}\n" + _FAKE_PI, encoding="utf-8")
-    fake.chmod(0o755)
+    for name, source in (("pi", _FAKE_PI), ("claude", _FAKE_CLAUDE)):
+        fake = bin_dir / name
+        fake.write_text(f"#!{sys.executable}\n" + source, encoding="utf-8")
+        fake.chmod(0o755)
     log = root / "pi-log.json"
     env = base_env(home)
     env.pop("CREW_DELEGATED_CHILD", None)
     env.update({"PATH": str(bin_dir) + os.pathsep + env.get("PATH", os.defpath),
                 "CREW_HOST": "pi", "CLAUDE_PROJECT_DIR": str(project),
-                "PI_LOG": str(log)})
+                "PI_LOG": str(log), "CLAUDE_LOG": str(root / "claude-log.json")})
+    for name in ("pi", "claude"):
+        # A fake PATH would skip (a noexec temp dir) must fail here, not bill.
+        assert shutil.which(name, path=env["PATH"]) == str(bin_dir / name), name
     return env, project, log
 
 
@@ -442,78 +459,109 @@ def test_agent_run_role_via_stdin():
 
 
 def test_agent_run_models():
-    log_section("agent-run: model resolution")
+    log_section("agent-run: model resolution and the claude route")
     with tempfile.TemporaryDirectory() as td:
         env, project, log = pi_sandbox(td)
-        missing = run_crew(["agent-run", "reader", "--json"], env=env, cwd=project,
-                           stdin="task")
-        err = (one_json(missing.stdout) or {}).get("error", "")
-        check("a role pinning an alias with no [pi.models] mapping exits 2 naming it",
-              missing.returncode == 2 and "[pi.models]" in err and "'sonnet'" in err
+        claude_log = Path(env["CLAUDE_LOG"])
+
+        def agent_run(role, *flags, run_env=None):
+            """One run with both logs cleared first: ``(result, payload, claude record)``."""
+            log.unlink(missing_ok=True)
+            claude_log.unlink(missing_ok=True)
+            result = run_crew(["agent-run", role, *flags, "--json"], env=run_env or env,
+                              cwd=project, stdin="task")
+            return result, one_json(result.stdout) or {}, read_log(claude_log)
+
+        def value(argv, flag):
+            return argv[argv.index(flag) + 1] if flag in argv[:-1] else None
+
+        reader, payload, rec = agent_run("reader", "--parent-thinking", "low")
+        argv = rec["argv"] if rec else []
+        expected = ["-p", "--restricted", "--no-session-persistence", "--model", "sonnet",
+                    "--tools", "Read,Grep,Glob,WebSearch,WebFetch,Bash",
+                    "--permission-mode", "manual", "--strict-mcp-config",
+                    "--allowedTools", "Read,Grep,Glob,WebSearch,WebFetch",
+                    "--append-system-prompt"]
+        check("a role pinned to a Claude alias runs a restricted claude child at that alias, "
+              "with no thinking flag",
+              reader.returncode == 0 and payload.get("ok") is True
+              and payload.get("model") == "sonnet"
+              and payload.get("summary") == "fake claude result" and argv[:-1] == expected,
+              repr(expected), repr(argv) + reader.stdout + reader.stderr)
+        check("its system prompt is the reader body plus the claude note, not the Pi note",
+              bool(argv) and "# Reader" in argv[-1]
+              and "You run as a restricted claude CLI child" in argv[-1]
+              and "UNCOMMITTED and UNSTAGED" in argv[-1]
+              and "Pi CLI child" not in argv[-1] and "name: reader" not in argv[-1],
+              "body + claude note + guard note", repr(argv[-1:])[:200])
+        check("the task rides on stdin; the child has the marker, no host, the project cwd; "
+              "no pi run",
+              rec is not None and rec["stdin"] == "task" and rec["delegated"] == "1"
+              and rec["host"] is None
+              and os.path.realpath(rec["cwd"]) == os.path.realpath(project)
               and not log.exists(),
-              "exit 2, error names [pi.models] and sonnet, pi not run",
+              "stdin task, delegated 1, host None, cwd project, no pi log", repr(rec))
+
+        scribe, _, rec = agent_run("scribe")
+        scribe_argv = rec["argv"] if rec else []
+        formatter, _, rec = agent_run("formatter")
+        formatter_argv = rec["argv"] if rec else []
+        check("haiku roles: scribe and formatter run at haiku with their own tools",
+              scribe.returncode == 0 and formatter.returncode == 0
+              and value(scribe_argv, "--model") == "haiku"
+              and value(scribe_argv, "--tools") == "Write"
+              and value(scribe_argv, "--allowedTools") == "Write"
+              and value(formatter_argv, "--model") == "haiku"
+              and value(formatter_argv, "--tools") == "Read",
+              "haiku, Write/Write; haiku, Read", repr((scribe_argv, formatter_argv)))
+
+        empty = Path(td) / "empty"
+        empty.mkdir()
+        missing, payload, rec = agent_run("reader", run_env={**env, "PATH": str(empty)})
+        err = payload.get("error", "")
+        check("a pinned role with no claude on PATH exits 2 naming the role and the claude CLI",
+              missing.returncode == 2 and "'reader'" in err and "claude CLI" in err
+              and rec is None and not log.exists(),
+              "exit 2, error names reader and the claude CLI, nothing run",
               missing.stdout + missing.stderr)
-        inherit = run_crew(["agent-run", "advisor", "--json"], env=env, cwd=project,
-                           stdin="task")
+
+        inherit, payload, _ = agent_run("advisor")
         check("an inherit role with no --parent-model exits 2",
-              inherit.returncode == 2
-              and "--parent-model" in (one_json(inherit.stdout) or {}).get("error", ""),
+              inherit.returncode == 2 and "--parent-model" in payload.get("error", ""),
               "exit 2 naming --parent-model", inherit.stdout + inherit.stderr)
-        aliased = run_crew(["agent-run", "advisor", "--parent-model", "sonnet", "--json"],
-                           env=env, cwd=project, stdin="task")
-        err = (one_json(aliased.stdout) or {}).get("error", "")
-        check("an inherited alias still needs a [pi.models] mapping (exit 2 naming it)",
-              aliased.returncode == 2 and "[pi.models]" in err and "'sonnet'" in err
-              and not log.exists(),
-              "exit 2, error names [pi.models] and sonnet, pi not run",
+        aliased, payload, rec = agent_run("advisor", "--parent-model", "sonnet")
+        err = payload.get("error", "")
+        check("an inherited bare alias exits 2: the parent model must be a Pi provider/model-id",
+              aliased.returncode == 2 and "'sonnet'" in err and "provider/model-id" in err
+              and rec is None and not log.exists(),
+              "exit 2, error names sonnet and provider/model-id, nothing run",
               aliased.stdout + aliased.stderr)
 
-        (project / ".crew").mkdir()
-        (project / ".crew" / "config.toml").write_text(
-            f'[pi.models]\nsonnet = "{PI_MODEL}"\n', encoding="utf-8")
-        (Path(env["HOME"]) / ".crew-config.toml").write_text(
-            '[pi.models]\nsonnet = "provider/shared-id"\nhaiku = "provider/haiku-id"\n'
-            'opus = 3\n', encoding="utf-8")
-        mapped = run_crew(["agent-run", "reader", "--json"], env=env, cwd=project,
-                          stdin="task")
-        rec = read_log(log)
-        argv = rec["argv"] if rec else []
-        check("the project mapping wins and reaches --model",
-              mapped.returncode == 0 and (one_json(mapped.stdout) or {}).get("model") == PI_MODEL
-              and argv[argv.index("--model") + 1] == PI_MODEL,
-              PI_MODEL, mapped.stdout + mapped.stderr)
+        advisor, _, rec = agent_run("advisor", "--parent-model", PI_MODEL)
+        pi_rec = read_log(log)
+        argv = pi_rec["argv"] if pi_rec else []
         check("a web role keeps extensions (they provide the web tools) but not MCP, "
               "with its frontmatter tools and CREW_HOST=pi",
-              "--no-extensions" not in argv and "--no-mcp" in argv
-              and argv[argv.index("--tools") + 1] == "read,grep,find,web_search,web_fetch,bash"
-              and rec["host"] == "pi",
-              "no --no-extensions, --no-mcp, reader tools, host pi", repr(argv))
-        bare = run_crew(["agent-run", "formatter", "--json"], env=env, cwd=project,
-                        stdin="task")
-        rec = read_log(log)
-        argv = rec["argv"] if rec else []
-        check("a bare non-web role: no extensions, skills or context files, shared mapping",
-              bare.returncode == 0 and "--no-extensions" in argv
-              and "--no-skills" in argv and "--no-context-files" in argv
-              and argv[argv.index("--tools") + 1] == "read"
-              and argv[argv.index("--model") + 1] == "provider/haiku-id",
-              "--no-extensions --no-skills --no-context-files, tools read",
-              repr(argv) + bare.stderr)
+              advisor.returncode == 0 and rec is None
+              and "--no-extensions" not in argv and "--no-mcp" in argv
+              and value(argv, "--tools") == "read,grep,find,web_search,web_fetch,write,bash"
+              and pi_rec["host"] == "pi",
+              "no --no-extensions, --no-mcp, advisor tools, host pi", repr(argv))
 
-        config._reset_cache_for_tests()
-        try:
-            with mock.patch.dict(os.environ, {"HOME": env["HOME"], "CREW_HOST": "pi",
-                                              "CLAUDE_PROJECT_DIR": str(project)}):
-                err_buf = io.StringIO()
-                with contextlib.redirect_stderr(err_buf):
-                    models = config.pi_models()
-        finally:
-            config._reset_cache_for_tests()
-    check("pi_models merges per key across layers and drops a non-string with a warn",
-          models == {"sonnet": PI_MODEL, "haiku": "provider/haiku-id"}
-          and "[pi.models].opus" in err_buf.getvalue(),
-          "{sonnet: project, haiku: shared}, opus warned",
-          f"{models} {err_buf.getvalue()!r}")
+        git_init(project, env)
+        git_commit_empty(project, env)
+        (project / ".crew").mkdir()
+        (project / ".crew" / "config.toml").write_text(
+            '[pi.models]\nsonnet = "x/y"\n', encoding="utf-8")
+        writer, payload, rec = agent_run("document-writer")
+        argv = rec["argv"] if rec else []
+        check("a leftover Pi model table is ignored, and the guard wraps a claude role",
+              writer.returncode == 0 and value(argv, "--model") == "sonnet"
+              and payload.get("head_before") is not None
+              and payload.get("guard_warnings") == []
+              and "crew config:" not in writer.stderr,
+              "exit 0, --model sonnet, head_before set, no warnings, no config warn",
+              writer.stdout + writer.stderr)
 
 
 def test_agent_run_git_guard():
@@ -562,7 +610,7 @@ def test_role_profiles_and_run_settings():
         "formatter": ("read", "haiku"),
         "scribe": ("write", "haiku"),
     }
-    profiles = {role: cli._agent_profile(role)[1:] for role in cli._PI_ROLES}
+    profiles = {role: cli._agent_profile(role)[1:3] for role in cli._PI_ROLES}
     check("each role's Pi tools and model match its agents/*.md frontmatter",
           profiles == expected, repr(expected), repr(profiles))
 
@@ -579,6 +627,9 @@ def test_role_profiles_and_run_settings():
         try:
             with mock.patch.dict(os.environ, env), \
                     mock.patch("multiagent.providers.pi.PiProvider.run", fake_run), \
+                    mock.patch("multiagent.providers.claude.ClaudeProvider.run", fake_run), \
+                    mock.patch("multiagent.providers.claude.ClaudeProvider.is_available",
+                               lambda self: (True, "")), \
                     contextlib.redirect_stdout(io.StringIO()):
                 os.environ.pop("CREW_DELEGATED_CHILD", None)
                 for role in cli._PI_ROLES:
@@ -592,11 +643,9 @@ def test_role_profiles_and_run_settings():
         home, project = Path(td) / "home", Path(td) / "project"
         (project / ".crew").mkdir(parents=True)
         home.mkdir()
-        cfg = project / ".crew" / "config.toml"
-        cfg.write_text(f'[pi.models]\nsonnet = "{PI_MODEL}"\nhaiku = "{PI_MODEL}"\n',
-                       encoding="utf-8")
         runs = run_roles(project, home)
-        cfg.write_text(cfg.read_text() + "[dispatch]\ntimeout = 47\n", encoding="utf-8")
+        (project / ".crew" / "config.toml").write_text(
+            "[dispatch]\ntimeout = 47\n", encoding="utf-8")
         tuned = run_roles(project, home)
 
     timeouts = {role: kw["timeout"] for role, kw in runs.items()}
@@ -610,26 +659,27 @@ def test_role_profiles_and_run_settings():
           and tuned.get("advisor", {}).get("timeout") == 600,
           "executor 47, document-writer 47, advisor 600",
           repr({r: kw["timeout"] for r, kw in tuned.items()}))
-    shape = {role: (kw["sandbox"], kw["bare"], kw["web"], kw["restricted"], kw["role_child"])
-             for role, kw in runs.items()}
-    want = {role: ("workspace-write" if role in ("executor", "plan", "document-writer")
-                   else "read-only",
-                   role in ("formatter", "scribe"),
-                   role in ("advisor", "analyze", "plan", "reader"),
-                   True, True)
-            for role in cli._PI_ROLES}
-    check("sandbox, bare, web, restricted and role_child per role",
+    inherit_roles = ("advisor", "analyze", "plan", "executor")
+    shape = {role: (kw.get("sandbox"), kw.get("web"), kw.get("restricted"),
+                    kw.get("role_child"))
+             for role, kw in runs.items() if role in inherit_roles}
+    want = {role: ("workspace-write" if role in ("executor", "plan") else "read-only",
+                   role != "executor", True, True)
+            for role in inherit_roles}
+    check("sandbox, web, restricted and role_child per pi role",
           shape == want, repr(want), repr(shape))
 
 
 def test_seat_child_carries_delegated_marker():
-    log_section("pi seat child: the delegated marker, no host")
+    log_section("seat children: the delegated marker on pi only, no host")
+    from multiagent.providers.claude import ClaudeProvider
     from multiagent.providers.pi import PiProvider
 
     with tempfile.TemporaryDirectory() as td:
         env, project, log = pi_sandbox(td)
         marks = {}
         with mock.patch.dict(os.environ, {"PATH": env["PATH"], "PI_LOG": env["PI_LOG"],
+                                          "CLAUDE_LOG": env["CLAUDE_LOG"],
                                           "CLAUDE_PROJECT_DIR": str(project),
                                           "CLAUDE_WORKING_DIRECTORY": str(project)}):
             os.environ.pop("CREW_DELEGATED_CHILD", None)
@@ -637,9 +687,14 @@ def test_seat_child_carries_delegated_marker():
                 result = PiProvider("p1", PI_MODEL).run("x", sandbox=sandbox, timeout=20)
                 rec = read_log(log)
                 marks[sandbox] = (result.ok, rec and rec["delegated"], rec and rec["host"])
+            claude_result = ClaudeProvider("s").run("x", timeout=20)
+            claude_rec = read_log(Path(env["CLAUDE_LOG"]))
     check("read-only and write seat children get CREW_DELEGATED_CHILD=1 and no CREW_HOST",
           marks == {"read-only": (True, "1", None), "workspace-write": (True, "1", None)},
           "(True, '1', None) for both", repr(marks))
+    check("a claude seat child stays marker-free",
+          claude_result.ok and claude_rec is not None and claude_rec["delegated"] is None,
+          "ok, delegated None", repr((claude_result, claude_rec)))
 
 
 def test_lifecycle_stop():

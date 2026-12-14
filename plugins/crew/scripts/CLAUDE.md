@@ -54,8 +54,9 @@ calls re-detect their host. The project-dir names go too, so a nested crew in a
 write-mode seat roots at the cwd the provider pinned. Billing, auth and PATH are
 never scrubbed. One deliberate exception: `pi.py` sets `CREW_DELEGATED_CHILD=1` on
 every Pi child after the scrub (and `CREW_HOST=pi` on an `agent-run` role child),
-so a crew extension loaded into the child stays inert and the child cannot start
-another role.
+and `claude.py` sets it on an `agent-run` role child only (a claude seat stays
+marker-free), so a crew extension loaded into the child stays inert and the child
+cannot start another role.
 
 A crew call from Pi's bash tool carries the live `PI_SESSION_ID`. The dispatcher
 (`pi_context.apply_bash_context`, before the engine import) maps it to
@@ -90,7 +91,7 @@ multiagent/
     ├── cursor.py        # CursorProvider — the live cursor model-seats; each seat is driven by its SeatSpec, so a `[seats.<name>]` cursor row in config is a first-class seat
     ├── agy.py           # AgyProvider (default panel) - `agy -p <prompt> --model … --sandbox` (NOT --dangerously-skip-permissions)
     ├── pi.py            # PiProvider - `pi -p --no-session` with the prompt on stdin; read-only adds `--no-approve --no-mcp --no-extensions --tools read,grep,find,ls` (no extensions, MCP or bash, so it reads review-prep's frozen snapshot; ad-hoc review/debate need `--inline-diff`); write mode drops them and is NOT OS-sandboxed; no shipped seat, config-routed only (docs/pi-seats.md). Every Pi child gets `CREW_DELEGATED_CHILD=1` after the scrub; an `agent-run` role child also gets `CREW_HOST=pi`, its own `--tools`, and `--append-system-prompt`
-    └── claude.py        # ClaudeProvider - read-only `claude -p` external seat; used when a Claude seat does not resolve native, with no continuation or write mode
+    └── claude.py        # ClaudeProvider - read-only `claude -p` external seat; used when a Claude seat does not resolve native, with no continuation or write mode. Its `agent-run` role path (`tools` set) runs a `--restricted` role child with the role's own tools, `Write` included when the role holds it, and `CREW_DELEGATED_CHILD=1`
 ```
 
 Per-subcommand one-liners (do NOT regress the behavior each names):
@@ -218,17 +219,28 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
 - `agent-run <role> [--parent-model M] [--parent-thinking T] [--json]`: the Pi
   host's stand-in for a Task subagent. Runs one crew role (advisor, analyze and
   plan share `agents/advisor.md`; executor, reader, document-writer, formatter,
-  scribe) as an isolated `pi` child with the task on stdin. The role file's body
-  becomes `--append-system-prompt`, its frontmatter `tools` map to a Pi
-  `--tools` allowlist (an unmappable tool exits 2), and extensions, MCP and
-  project-local Pi files stay out (extensions stay on only for a role with a web
-  tool). Model: `inherit` takes `--parent-model` (exit 2 without it); a model
-  alias needs a `[pi.models]` mapping (exit 2 naming it). `--parent-thinking`
-  passes through as `--thinking`. Timeout: `[dispatch].timeout` or 1800 for
-  executor and document-writer, 600 otherwise. A role holding bash, write or
-  edit runs inside the dispatch HEAD/staged/branch guard, and a fired guard
-  makes the result `ok:false` (exit 1). Refuses (exit 2) under
-  `CREW_DELEGATED_CHILD`, so a Pi child cannot start another role.
+  scribe) as an isolated child with the task on stdin. Routing keys on the role
+  file's own `model:`, never on `--parent-model`. A role pinned to a Claude
+  alias runs as a `claude` child at that alias:
+  `claude -p --restricted --no-session-persistence --model <alias> --tools <T>
+  --permission-mode manual --strict-mcp-config --allowedTools <T minus Bash>
+  --append-system-prompt <body plus notes>`, where `<T>` is the frontmatter tool
+  names. `--restricted` ignores the user, project and local settings files (no
+  inherited allow rule approves its `Bash`, and file tools stay in the cwd), so
+  `Bash` runs only commands the CLI admits without a prompt. It ignores
+  `--parent-thinking`, never falls back to `pi`, and exits 2 naming the role and
+  the claude CLI when `claude` is not on PATH. Every other role runs as a `pi`
+  child: the role file's body becomes `--append-system-prompt`, its frontmatter
+  `tools` map to a Pi `--tools` allowlist (an unmappable tool exits 2), and
+  extensions, MCP and project-local Pi files stay out (extensions stay on only
+  for a role with a web tool). Model: `inherit` takes `--parent-model` (exit 2
+  without it), which must be a Pi `provider/model-id`: a bare Claude alias
+  exits 2. `--parent-thinking` passes through as `--thinking`. Timeout:
+  `[dispatch].timeout` or 1800 for executor and document-writer, 600 otherwise.
+  A role holding bash, write or edit runs inside the dispatch
+  HEAD/staged/branch guard, and a fired guard makes the result `ok:false`
+  (exit 1). Refuses (exit 2) under `CREW_DELEGATED_CHILD`, so a role child
+  cannot start another role.
 - `lifecycle stop`: the Pi host's Stop hook. Reads the loop state JSON on stdin
   (its `loop` and `session_id`, falling back to `CLAUDE_SESSION_ID`) and applies
   `persistent-mode.py`'s own writers to that session's state file: a done loop
@@ -685,10 +697,7 @@ Key contracts (do NOT regress):
   `deadline_minutes`/`timeout`. An out-of-range/non-int value in ONE layer is
   dropped with a warn and that layer is SKIPPED, so an invalid project value can
   still pick up a valid lower-layer value; only when every layer is unset/invalid does
-  the command fall to `0`. It is never clamped to `2`), `[pi.models]`
-  (`crew agent-run` only: maps a role file's model alias to the exact Pi
-  `provider/model-id`, merged per key by `config.pi_models()`; a non-string or
-  blank value is dropped with a warn), and the
+  the command fall to `0`. It is never clamped to `2`), and the
   `[panels]` roster (overridden per NAME, the higher layer winning each name).
   Resolution is PER-KEY (per-seat-per-key
   for `[seats.<name>]`): CLI flag > project > harness > shared > builtin. The old tuning

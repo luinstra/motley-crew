@@ -308,7 +308,7 @@ export default function crewExtension(pi) {
   pi.registerTool({
     name: "crew_agent",
     label: "Crew role agent",
-    description: "Run one isolated Crew role through the Python engine and Pi CLI. Role children cannot delegate recursively.",
+    description: "Run one isolated Crew role through the Python engine as a Pi or claude CLI child. Role children cannot delegate recursively.",
     parameters: Type.Object({
       role: Type.Union(AGENT_ROLES.map((role) => Type.Literal(role))),
       task: Type.String({ minLength: 1, description: "Task text passed to the child over stdin." }),

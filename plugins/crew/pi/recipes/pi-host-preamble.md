@@ -24,7 +24,7 @@ You are running a shared Crew command doc on the Pi host. These rules adapt it t
 
 - On Pi, `review-prep` and `seats --debate` return no Task seats, so the Task-seat, scribe and `persist-seat` steps do not apply. Never emulate a seat with `crew_agent` or any sub-agent.
 - A doc's `Task(subagent_type="crew:<role>", prompt=...)` for the executor, advisor or formatter role becomes the `crew_agent` tool with `{role: "<role>", task: <prompt>}`. Its returned text is the Task result.
-- If the formatter role fails (for example, no `[pi.models]` mapping for its model alias), reformat the seat output faithfully yourself. That repair is non-destructive.
+- If the formatter role fails (for example, the `claude` CLI it runs through is missing), reformat the seat output faithfully yourself. That repair is non-destructive.
 
 ### Session ids and human handoffs
 

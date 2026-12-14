@@ -126,7 +126,6 @@ class PiProvider(Provider):
         restricted: bool = False,
         web: bool = False,
         cwd: str | None = None,
-        bare: bool = False,
         role_child: bool = False,
     ) -> ProviderResult:
         """Run one Pi turn and normalize its result.
@@ -148,9 +147,6 @@ class PiProvider(Provider):
                                restricted=restricted, web=web)
         if system_prompt_file:
             argv += ["--append-system-prompt", system_prompt_file]
-        if bare:
-            # A mechanical text transform needs neither repo instructions nor skills.
-            argv += ["--no-skills", "--no-context-files"]
         # A WORK seat edits CLAUDE_WORKING_DIRECTORY (the dispatch guard's tree);
         # a read-only seat pins to crew_base() so a divergent process cwd cannot
         # review the wrong repository.

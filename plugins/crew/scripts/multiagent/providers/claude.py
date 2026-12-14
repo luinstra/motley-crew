@@ -3,6 +3,9 @@
 The adapter intentionally uses ``--permission-mode plan`` as its sole
 read-only boundary. Prompt text is delivered through stdin and the CLI's
 default text output is normalized into the shared ProviderResult contract.
+
+A separate role path serves ``crew agent-run`` only: it runs ``--restricted``
+with the role's own tool list, which may hold ``Write``.
 """
 
 from __future__ import annotations
@@ -32,9 +35,10 @@ def strip_ansi(text: str) -> str:
 
 
 class ClaudeProvider(Provider):
-    """A read-only review seat backed by the ``claude`` CLI."""
+    """A read-only review seat backed by the ``claude`` CLI. Its ``crew
+    agent-run`` role path runs restricted and may hold ``Write``."""
 
-    # Read-only by design; write support is a deliberate non-goal here.
+    # Seats are read-only by design; write support stays a non-goal for seats.
     supports_workspace_write = False
     # The CLI exposes resume flags, but continuation is deliberately not driven
     # by this adapter.
@@ -60,8 +64,17 @@ class ClaudeProvider(Provider):
         timeout: int = 300,
         dispatch_options: dict | None = None,
         continuation: ProviderContinuation | None = None,
+        system_prompt: str | None = None,
+        tools: str | None = None,
+        cwd: str | None = None,
     ) -> ProviderResult:
-        """Run one read-only Claude turn and normalize its result."""
+        """Run one Claude turn and normalize its result.
+
+        The keyword params after ``continuation`` serve ``crew agent-run`` only:
+        ``tools`` selects the role path, which runs ``--restricted`` with that
+        tool list (``Write`` included when the role holds it). A seat run passes
+        none of them.
+        """
         del dispatch_options, continuation
         start = time.monotonic()
         chosen_model = model or self._default_model
@@ -76,24 +89,48 @@ class ClaudeProvider(Provider):
                 elapsed=time.monotonic() - start,
             )
 
-        argv = [
-            "claude",
-            "-p",
-            "--permission-mode",
-            "plan",
-            "--allowedTools",
-            _ALLOWED_TOOLS,
-        ]
-        if chosen_model:
-            argv += ["--model", chosen_model]
+        env = clean_child_env()
+        if tools:
+            if not chosen_model or system_prompt is None:
+                return ProviderResult(
+                    name=self.name,
+                    model=chosen_model,
+                    ok=False,
+                    output="",
+                    error="a claude role run needs a model and a system prompt",
+                    elapsed=time.monotonic() - start,
+                )
+            # --tools and --allowedTools take several values, so each must be
+            # followed by another option. Bash stays unapproved: only the
+            # read-only commands the CLI admits without a prompt run.
+            argv = [
+                "claude", "-p", "--restricted", "--no-session-persistence",
+                "--model", chosen_model, "--tools", tools,
+                "--permission-mode", "manual", "--strict-mcp-config",
+                "--allowedTools", ",".join(t for t in tools.split(",") if t != "Bash"),
+                "--append-system-prompt", system_prompt,
+            ]
+            # Set after the scrub, which removes it; a seat stays marker-free.
+            env["CREW_DELEGATED_CHILD"] = "1"
+        else:
+            argv = [
+                "claude",
+                "-p",
+                "--permission-mode",
+                "plan",
+                "--allowedTools",
+                _ALLOWED_TOOLS,
+            ]
+            if chosen_model:
+                argv += ["--model", chosen_model]
 
         try:
             result = run_reaped(
                 argv,
                 input_text=prompt,
                 timeout=timeout,
-                cwd=str(crew_base()),
-                env=clean_child_env(),
+                cwd=cwd or str(crew_base()),
+                env=env,
             )
         except OSError as exc:
             return ProviderResult(
@@ -118,7 +155,8 @@ class ClaudeProvider(Provider):
         returncode, stdout, stderr = result
         output = strip_ansi(stdout or "").strip()
         if returncode != 0:
-            error = strip_ansi(stderr or "").strip()
+            # A print-mode failure (sign-in, API) can arrive on stdout alone.
+            error = strip_ansi(stderr or "").strip() or output
             return ProviderResult(
                 name=self.name,
                 model=chosen_model,

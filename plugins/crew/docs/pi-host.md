@@ -33,8 +33,9 @@ and print and JSON modes exit without running it.
   `.crew/pi-recipe-<command>-<session>.md` so the model can re-read it after
   compaction; `crew swab` lists copies older than seven days.
 - `/crew:plan`, `/crew:analyze`, `/crew:code-search`, `/crew:execute` run one
-  crew role as an isolated Pi child (`crew agent-run`). The model may call the
-  same roles through the `crew_agent` tool.
+  crew role as an isolated child (`crew agent-run`): a Pi child, or a `claude`
+  CLI child for a role pinned to a Claude model (see Role models below). The
+  model may call the same roles through the `crew_agent` tool.
 - `/crew:init [--repo]` scaffolds crew's TOML config, without provider
   detection, so the scaffold carries no per-seat availability flags.
   `/crew:status`, `/crew:dispatch` and the two cancel commands call the engine
@@ -51,17 +52,26 @@ uses (`crew pi-root`). Crew refuses to run from a root whose path holds a
 double quote, `$`, backtick, backslash or newline, because recipes paste it
 into double-quoted shell arguments.
 
-## Role models: `[pi.models]`
+## Role models
 
-A role whose agent file says `model: inherit` runs on the current Pi model.
-A role pinned to a Claude alias needs that alias mapped to an exact Pi model in
-any crew config file, or it fails naming the missing key:
+The role's own agent file decides where it runs. A role that says
+`model: inherit` (advisor, analyze, plan, executor) runs as a Pi child on the
+current Pi model, which must be a Pi `provider/model-id`: a bare Claude alias
+passed as the parent model is refused. A role pinned to a Claude model (reader
+and document-writer at `sonnet`, formatter and scribe at `haiku`) runs as a
+`claude` CLI child at that model, and ignores the Pi thinking level.
 
-```toml
-[pi.models]
-sonnet = "provider/model-id"
-haiku = "provider/model-id"
-```
+Those four roles need a `claude` CLI new enough to have `--restricted`, signed
+in through OAuth or the shell environment: the user settings file (its `env`
+and `apiKeyHelper` included) is not read. So `/crew:code-search` needs it. A
+missing CLI fails the role naming it, with no fallback to Pi, and an older CLI
+rejects the flag, so the role fails with that error.
+
+The `claude` child is restricted: it loads none of your Claude settings,
+plugins, hooks or permission allow rules (admin-managed settings still apply).
+It gets only the tools its agent file lists, no MCP servers, and no saved
+session. Reads and writes stay inside the project folder, and `Bash` runs only
+read-only commands.
 
 ## Seat fan-out
 
@@ -95,7 +105,9 @@ command. There, cancel reaps only `crew_agent` calls made during a streaming
 run. In RPC mode it reaps any call.
 
 Crew's own Pi children (seats, dispatch, roles) run with
-`CREW_DELEGATED_CHILD=1`, which keeps this extension inert inside them.
+`CREW_DELEGATED_CHILD=1`, which keeps this extension inert inside them. A
+`claude` role child carries the marker too, so a crew call inside it refuses
+`agent-run` and `lifecycle stop`.
 
 ## Troubleshooting CPU usage
 

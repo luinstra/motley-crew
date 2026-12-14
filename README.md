@@ -23,7 +23,7 @@ A Claude Code plugin for persistence, specialized agents, and tech-stack guidanc
 
 ### Pi host
 
-Load crew into Pi with `pi --extension <abs path>/plugins/crew/pi/index.js` (interactive or RPC mode). It registers every `/crew:*` command plus a `crew_agent` tool: review, debate, build and measure-twice run the shared command docs rendered for Pi, the agent commands run one crew role as an isolated Pi child, and a finishing run in an active loop goes through the same bounds the Stop hook applies. Roles pinned to a Claude alias need a `[pi.models]` mapping. Details and caveats: [`plugins/crew/docs/pi-host.md`](plugins/crew/docs/pi-host.md).
+Load crew into Pi with `pi --extension <abs path>/plugins/crew/pi/index.js` (interactive or RPC mode). It registers every `/crew:*` command plus a `crew_agent` tool: review, debate, build and measure-twice run the shared command docs rendered for Pi, the agent commands run one crew role as an isolated Pi child (or a restricted `claude` CLI child, for a role pinned to a Claude model), and a finishing run in an active loop goes through the same bounds the Stop hook applies. Details and caveats: [`plugins/crew/docs/pi-host.md`](plugins/crew/docs/pi-host.md).
 
 ## The Workflow
 

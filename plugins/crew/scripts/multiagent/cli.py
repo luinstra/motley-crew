@@ -5270,14 +5270,15 @@ _PI_TOOL_MAP = {
 }
 _PI_WRITE_ROLES = frozenset({"executor", "plan", "document-writer"})
 _PI_LONG_ROLES = frozenset({"executor", "document-writer"})
-_PI_BARE_ROLES = frozenset({"formatter", "scribe"})
-_PI_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku"})
+# A role whose own file pins one of these runs through the claude CLI.
+_CLAUDE_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku"})
 
 
-def _agent_profile(role: str) -> tuple[str, str, str]:
-    """``(instructions, pi_tools, model)`` for ``role`` from its
+def _agent_profile(role: str) -> tuple[str, str, str, str]:
+    """``(instructions, pi_tools, model, tools)`` for ``role`` from its
     ``agents/<name>.md``: the body, the frontmatter tools mapped to Pi names,
-    and the frontmatter model (``inherit`` when unset)."""
+    the frontmatter model (``inherit`` when unset), and the frontmatter tool
+    names as written, comma-joined."""
     profile = "advisor" if role in {"analyze", "plan"} else role
     role_file = Path(__file__).resolve().parents[2] / "agents" / f"{profile}.md"
     text = role_file.read_text(encoding="utf-8")
@@ -5290,9 +5291,10 @@ def _agent_profile(role: str) -> tuple[str, str, str]:
             if sep:
                 frontmatter[key.strip()] = value.strip().strip("'\"")
         body = match.group(2)
+    named = [part.strip() for part in frontmatter.get("tools", "").split(",") if part.strip()]
     tools: list[str] = []
-    for tool in (part.strip() for part in frontmatter.get("tools", "").split(",")):
-        if not tool or tool == "TodoWrite":
+    for tool in named:
+        if tool == "TodoWrite":
             continue
         name = _PI_TOOL_MAP.get(tool)
         if name is None:
@@ -5301,34 +5303,38 @@ def _agent_profile(role: str) -> tuple[str, str, str]:
             tools.append(name)
     if not tools:
         raise ValueError(f"{role_file} names no tool Pi can provide")
-    body += (
-        "\n\nYou run as a Pi CLI child: no Claude Code tools, Task delegation or "
-        "TodoWrite are available. Track multi-step work as a short checklist in "
-        "your replies.\n"
-    )
-    return body, ",".join(tools), frontmatter.get("model", "inherit")
+    return body, ",".join(tools), frontmatter.get("model", "inherit"), ",".join(named)
 
 
 def cmd_agent_run(args: argparse.Namespace) -> int:
-    """Run one crew role as an isolated Pi child, the Pi host's stand-in for a
-    Task subagent. The task comes on stdin; a role holding bash, write or edit
-    gets the dispatch HEAD/staged/branch guard around the run."""
+    """Run one crew role as an isolated child, the Pi host's stand-in for a
+    Task subagent: a ``pi`` child, or a ``claude`` CLI child for a role whose
+    own file pins a Claude model (that child ignores ``--parent-thinking``).
+    The task comes on stdin; a role holding bash, write or edit gets the
+    dispatch HEAD/staged/branch guard around the run."""
     try:
         if os.environ.get("CREW_DELEGATED_CHILD"):
             raise ValueError("a delegated crew child cannot start another role")
-        instructions, tools, model = _agent_profile(args.role)
+        instructions, tools, model, claude_tools = _agent_profile(args.role)
+        via_claude = model in _CLAUDE_MODEL_ALIASES
         if model == "inherit":
             model = args.parent_model
             if not model:
                 raise ValueError(
                     f"role {args.role!r} inherits the session model; pass --parent-model")
-        if model in _PI_MODEL_ALIASES:
-            mapped = config.pi_models().get(model)
-            if not mapped:
+            if model in _CLAUDE_MODEL_ALIASES:
                 raise ValueError(
-                    f"role {args.role!r} resolves to model alias {model!r}, which needs a "
-                    f"[pi.models] mapping ({model} = \"provider/model-id\")")
-            model = mapped
+                    f"role {args.role!r} inherits the parent model, which must be a Pi "
+                    f"provider/model-id, not the alias {model!r}")
+        if via_claude:
+            from multiagent.providers.claude import ClaudeProvider
+
+            claude = ClaudeProvider(name=f"role:{args.role}")
+            available, why = claude.is_available()
+            if not available:
+                raise ValueError(
+                    f"role {args.role!r} pins {model!r}, which runs through the "
+                    f"claude CLI: {why}")
         task = sys.stdin.read()
         if not task:
             raise ValueError("task text must be provided on stdin")
@@ -5348,26 +5354,44 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
             return (_git_head(execution_dir), _git_staged(execution_dir),
                     _git_branch(execution_dir))
 
-        from multiagent.providers.pi import PiProvider
-
+        if via_claude:
+            instructions = instructions.rstrip() + (
+                "\n\nYou run as a restricted claude CLI child: no Task delegation, file "
+                "tools reach only the working directory, and a shell command that "
+                "changes anything is denied (do not retry it).\n"
+            )
+        else:
+            instructions += (
+                "\n\nYou run as a Pi CLI child: no Claude Code tools, Task delegation or "
+                "TodoWrite are available. Track multi-step work as a short checklist in "
+                "your replies.\n"
+            )
         if guarded:
             instructions += ("Leave ALL of your changes UNCOMMITTED and UNSTAGED, and stay "
                              "on the SAME branch.\n")
         head_before, staged_before, branch_before = snapshot()
-        with tempfile.NamedTemporaryFile(
-                "w", encoding="utf-8", suffix=".md", delete=False) as prompt_file:
-            prompt_file.write(instructions)
-        try:
-            result = PiProvider(
-                name=f"role:{args.role}", reasoning_effort=args.parent_thinking,
-            ).run(
-                task, sandbox=sandbox, model=model, timeout=timeout,
-                system_prompt_file=prompt_file.name, tools=tools, restricted=True,
-                web=bool(tool_set & {"web_search", "web_fetch"}), cwd=execution_dir,
-                bare=args.role in _PI_BARE_ROLES, role_child=True,
-            )
-        finally:
-            Path(prompt_file.name).unlink(missing_ok=True)
+        if via_claude:
+            # No sandbox argument: the provider refuses workspace-write.
+            result = claude.run(task, model=model, timeout=timeout,
+                                system_prompt=instructions, tools=claude_tools,
+                                cwd=execution_dir)
+        else:
+            from multiagent.providers.pi import PiProvider
+
+            with tempfile.NamedTemporaryFile(
+                    "w", encoding="utf-8", suffix=".md", delete=False) as prompt_file:
+                prompt_file.write(instructions)
+            try:
+                result = PiProvider(
+                    name=f"role:{args.role}", reasoning_effort=args.parent_thinking,
+                ).run(
+                    task, sandbox=sandbox, model=model, timeout=timeout,
+                    system_prompt_file=prompt_file.name, tools=tools, restricted=True,
+                    web=bool(tool_set & {"web_search", "web_fetch"}), cwd=execution_dir,
+                    role_child=True,
+                )
+            finally:
+                Path(prompt_file.name).unlink(missing_ok=True)
         head_after, staged_after, branch_after = snapshot()
     # shortcut: an argparse rejection (bad role or flag) exits 2 with usage on stderr and no
     # JSON, add a parser error hook if a --json caller needs JSON on that path too.
@@ -5403,7 +5427,7 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
         if result.ok:
             print(result.output)
         else:
-            print(result.error or "pi role failed", file=sys.stderr)
+            print(result.error or "role failed", file=sys.stderr)
         for warning in guard_warnings:
             print(warning, file=sys.stderr)
     return 0 if ok else 1
@@ -6332,8 +6356,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     agent_run = sub.add_parser(
         "agent-run",
-        help="Pi host: run one crew role as an isolated pi child (the task is "
-             "read from stdin; the role's tools and model come from its agent file).",
+        help="Pi host: run one crew role as an isolated pi child, or a claude CLI "
+             "child for a role pinned to a Claude model (the task is read from "
+             "stdin; the role's tools and model come from its agent file).",
     )
     agent_run.add_argument("role", choices=_PI_ROLES)
     agent_run.add_argument(
@@ -6342,7 +6367,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     agent_run.add_argument(
         "--parent-thinking", default=None,
-        help="the Pi session's thinking level, passed to the child as --thinking",
+        help="the Pi session's thinking level, passed to a pi child as --thinking "
+             "(a claude child ignores it)",
     )
     agent_run.add_argument("--json", action="store_true", help="emit a structured result")
     agent_run.set_defaults(func=cmd_agent_run)
