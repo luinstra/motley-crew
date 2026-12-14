@@ -121,7 +121,6 @@ repo-relative path.
 
 | Command | Description |
 |---------|-------------|
-| `/crew:code-search "query"` | Search codebase via reader agent |
 | `/crew:analyze "target"` | Deep analysis via advisor agent |
 | `/crew:status` | Show active loops and crew state |
 | `/crew:deepinit` | Initialize CLAUDE.md hierarchy for a codebase |

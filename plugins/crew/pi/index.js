@@ -10,11 +10,11 @@ import { CREW, formatResult, piModel, projectRoot, runCrew, shutdownCrewChildren
 
 const COMMANDS = [
   "init", "status", "cancel-build", "cancel-measure-twice", "review", "debate",
-  "dispatch", "plan", "analyze", "code-search", "execute", "build",
+  "dispatch", "plan", "analyze", "execute", "build",
   "measure-twice", "save-context", "restore-context", "crew-config", "deepinit",
 ];
 const ROLE_COMMANDS = new Map([
-  ["plan", "plan"], ["analyze", "analyze"], ["code-search", "reader"], ["execute", "executor"],
+  ["plan", "plan"], ["analyze", "analyze"], ["execute", "executor"],
 ]);
 const WORKFLOW_COMMANDS = new Set(["review", "debate", "build", "measure-twice"]);
 const AGENT_ROLES = ["advisor", "executor", "reader", "document-writer", "formatter", "scribe"];

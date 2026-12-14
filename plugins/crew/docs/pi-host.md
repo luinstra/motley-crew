@@ -32,7 +32,7 @@ and print and JSON modes exit without running it.
   native Task-seat steps (every seat runs external on Pi). A copy is saved as
   `.crew/pi-recipe-<command>-<session>.md` so the model can re-read it after
   compaction; `crew swab` lists copies older than seven days.
-- `/crew:plan`, `/crew:analyze`, `/crew:code-search`, `/crew:execute` run one
+- `/crew:plan`, `/crew:analyze` and `/crew:execute` run one
   crew role as an isolated child (`crew agent-run`): a Pi child, or a `claude`
   CLI child for a role pinned to a Claude model (see Role models below). The
   model may call the same roles through the `crew_agent` tool.
@@ -63,9 +63,9 @@ and document-writer at `sonnet`, formatter and scribe at `haiku`) runs as a
 
 Those four roles need a `claude` CLI new enough to have `--restricted`, signed
 in through OAuth or the shell environment: the user settings file (its `env`
-and `apiKeyHelper` included) is not read. So `/crew:code-search` needs it. A
-missing CLI fails the role naming it, with no fallback to Pi, and an older CLI
-rejects the flag, so the role fails with that error.
+and `apiKeyHelper` included) is not read. A missing CLI fails the role naming
+it, with no fallback to Pi, and an older CLI rejects the flag, so the role
+fails with that error.
 
 The `claude` child is restricted: it loads none of your Claude settings,
 plugins, hooks or permission allow rules (admin-managed settings still apply).
@@ -99,8 +99,7 @@ through Pi's bash tool are Pi's to stop. If the Pi process itself is killed
 outright, an engine call it started keeps running until it finishes.
 
 In the interactive TUI, a `/crew:cancel-*` typed while a role command
-(`/crew:execute`, `/crew:plan`, `/crew:analyze`, `/crew:code-search`,
-`/crew:dispatch`) runs is queued behind it, and Esc cannot abort an idle
+(`/crew:execute`, `/crew:plan`, `/crew:analyze`, `/crew:dispatch`) runs is queued behind it, and Esc cannot abort an idle
 command. There, cancel reaps only `crew_agent` calls made during a streaming
 run. In RPC mode it reaps any call.
 
