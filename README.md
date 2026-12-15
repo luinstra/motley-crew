@@ -518,7 +518,7 @@ Hooks run automatically at specific points in the session.
 
 | Plugin | Hook | When | What It Does |
 |--------|------|------|--------------|
-| crew | **SessionStart** | Session begins | Restores build loop / measure-twice state |
+| crew | **SessionStart** | Session begins | Reports this session's active build / measure-twice loop and names crew's agents |
 | crew | **Stop** | Claude tries to stop | Enforces build loop / measure-twice continuation |
 | sk | **SessionStart** | Session begins | Detects the project's stack and names the matching sk skills |
 
@@ -606,10 +606,10 @@ claude-crew/
 │   │   │   ├── crew-state.py       # Loop state CLI
 │   │   │   ├── models.py           # Dataclasses for JSON structures
 │   │   │   ├── persistent-mode.py  # Build + measure-twice loop enforcement
-│   │   │   ├── session-start.py    # State restoration
+│   │   │   ├── session-start.py    # Loop status, agent guidance, cleanup
 │   │   │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
 │   │   └── docs/
-│   │       └── CLAUDE.md     # User config template
+│   │       └── CLAUDE.md     # Operating instructions (installed by /crew:crew-config)
 │   └── sk/
 │       ├── .claude-plugin/
 │       │   └── plugin.json   # Plugin manifest
@@ -685,7 +685,7 @@ inactive files after a day.
 - Check the skill's `description` matches conversation keywords
 - Skills auto-activate; no explicit invocation needed
 
-**Session state not restored**
+**Active loop not reported at session start**
 - Verify the project root's `.crew/` directory exists and is writable
 
 ## Uninstallation

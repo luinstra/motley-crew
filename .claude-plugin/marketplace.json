@@ -14,7 +14,7 @@
     {
       "name": "crew",
       "source": "./plugins/crew",
-      "description": "Specialized agents, slash commands, multi-model review panels, build loops, and session persistence"
+      "description": "Specialized agents, slash commands, multi-model review panels, and build / measure-twice persistence loops"
     },
     {
       "name": "sk",

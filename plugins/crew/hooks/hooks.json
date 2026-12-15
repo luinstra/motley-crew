@@ -1,5 +1,5 @@
 {
-  "description": "Claude Crew hooks for session restoration and persistence enforcement",
+  "description": "Claude Crew hooks: SessionStart loop status and agent guidance, Stop persistence enforcement",
   "hooks": {
     "SessionStart": [
       {

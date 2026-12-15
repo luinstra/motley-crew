@@ -20,7 +20,7 @@ scripts/
 ├── crew-state.py        # CLI for loop state management (reached via `crew state …`)
 ├── models.py            # Dataclasses for all JSON structures
 ├── persistent-mode.py   # Stop hook: enforces continuation
-├── session-start.py     # SessionStart hook: restores state
+├── session-start.py     # SessionStart hook: reports active loops, names agents, sweeps stale state
 ├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Pi > Codex > Cursor > Claude (stdlib, shared by hooks and engine)
 ├── pi_context.py        # Pi bash-tool identity: maps PI_SESSION_ID to the session, CREW_HOST=pi and the project root before the engine loads (stdlib; the dispatcher calls it, and `crew pi-root <dir>` exposes its root rule)
 ├── host_detect.py       # Hook-side host detector, a thin wrapper over host_policy (never imports the engine)
@@ -833,8 +833,8 @@ from models import SessionStartResult
 
 # Inject context into Claude's session
 result = SessionStartResult.with_context("""
-[Previous session context restored]
-You were working on: fixing the auth bug
+[Build Loop Active]
+Task: fix the auth bug
 """)
 # The entry script routes through its host-conditional _emit helper.
 _emit(result)  # to_json() is the Claude output shape
@@ -1257,12 +1257,12 @@ denominated in the one unit the agent cannot spend, and it does the job.
 ❌ **Using `message` for SessionStart context**
 ```python
 # WRONG - message is for PermissionRequest, not context injection
-print(json.dumps({"message": "You were working on X"}))
+print(json.dumps({"message": "[Build Loop Active] Task: X"}))
 ```
 
 ✅ **Use `additionalContext` via SessionStartResult**
 ```python
-result = SessionStartResult.with_context("You were working on X")
+result = SessionStartResult.with_context("[Build Loop Active] Task: X")
 # The entry script routes through its host-conditional _emit helper.
 _emit(result)  # to_json() is the Claude output shape
 ```

@@ -1,6 +1,6 @@
 # Claude Crew
 
-You have access to specialized agents, persistence tools, and tech-stack guidance.
+You have access to crew's specialized agents and persistence loops.
 
 ## Interaction Style
 
@@ -37,7 +37,7 @@ Delegate to specialists when the task warrants it. Do simple things directly.
 
 ## What crew provides
 
-Crew ships agents, skills, and `/crew:*` slash commands. That inventory is NOT
+Crew ships agents and `/crew:*` slash commands. That inventory is NOT
 listed here on purpose: the harness already advertises the live set, and a
 hand-maintained copy in your CLAUDE.md goes stale the moment crew updates (it
 has, naming agents and commands that no longer existed). Read it from the
@@ -48,7 +48,6 @@ source instead:
   (review-panel seats and their helpers) are driven by the commands, not called
   by hand.
 - **Slash commands**: `/help`, or the command list in the crew README.
-- **Skills**: they self-activate from their own description; no roster needed.
 
 What follows is the part no registry can tell you: how to drive the panel, and
 the working style crew expects.
@@ -67,7 +66,7 @@ In `/crew:build` and `/crew:measure-twice` completion is normally reached by a c
 
 For `[seats.<name>]`, `via = ["<channel>"]` is the current execution key and must name exactly one known channel (`codex`, `cursor`, `agy`, `pi`, or `claude`); `provider` is accepted as the legacy spelling. A declared seat also needs an explicit `model`. Do not put both `provider` and `via` in the same table: that row is ignored with a migration warning. A legacy `provider` in a user layer may legally override a shipped seat's `via`; it translates mechanically to the equivalent one-element channel.
 
-**Onboarding:** `/crew:init` detects which provider CLIs are installed and writes a commented config file, never clobbering an existing one silently. A fresh scaffold (`~/.crew-config.toml`, or `.crew/config.toml` with `--repo` when no global exists) gets cost-safe defaults + honest per-seat `available` flags; with `--repo` AND an existing global `~/.crew-config.toml`, the per-repo file is instead seeded from that global verbatim (comments preserved), then lightly adjusted. (Distinct from `/crew:crew-config`, which copies this `CLAUDE.md`, not the engine-tuning `.toml`.)
+**Onboarding:** `/crew:init` detects which provider CLIs are installed and writes a commented config file, never clobbering an existing one silently. A fresh scaffold (`~/.crew-config.toml`, or `.crew/config.toml` with `--repo` when no global exists) gets cost-safe defaults + honest per-seat `available` flags; with `--repo` AND an existing global `~/.crew-config.toml`, the per-repo file is instead seeded from that global verbatim (comments preserved), then lightly adjusted. (Distinct from `/crew:crew-config`, which installs this instructions file, not the engine-tuning `.toml`.)
 
 ## Planning Workflow
 
@@ -85,7 +84,7 @@ For tasks requiring multi-model panel verification before completion:
 3. A multi-model panel verifies completion; a completing verdict (`APPROVED`, or `REVISE --minor-only`) accepts "done" (a human may `--force` completion over an advisory, stamped for the audit trail)
 4. Use `/crew:cancel-build` to exit early if needed
 
-**Note:** For simpler persistence without panel verification, consider the official `ralph-wiggum` plugin.
+**Note:** For simpler persistence without panel verification, consider the official `ralph-loop` plugin.
 
 ## Working Principles
 

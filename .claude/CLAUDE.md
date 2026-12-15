@@ -135,7 +135,7 @@ advertising an sk skill for days after sk deleted it).
 | Guide | Coverage |
 |-------|----------|
 | [Scripts Guide](../plugins/crew/scripts/CLAUDE.md) | State machine, hooks, crew-state CLI |
-| [docs/CLAUDE.md](../docs/CLAUDE.md) | **User template** (copied to user projects) |
+| [plugins/crew/docs/CLAUDE.md](../plugins/crew/docs/CLAUDE.md) | **User instructions** (installed as `crew-instructions.md` by `/crew:crew-config`) |
 
 ## Adding Components
 
@@ -353,6 +353,6 @@ nothing drifts to a phantom tree when the cwd moves.
 - [ ] **Use conventional commit format** (`feat:`, `fix:`, etc.)
 - [ ] Run `tests/test-hooks.py` after modifying scripts
 - [ ] Update `README.md` when adding commands
-- [ ] Update `docs/CLAUDE.md` if changing user-facing behavior
+- [ ] Update `plugins/crew/docs/CLAUDE.md` if changing user-facing behavior
 - [ ] Use `/crew:` prefix in all command references
 - [ ] Test plugin installation with `/plugin` from plugin directory
