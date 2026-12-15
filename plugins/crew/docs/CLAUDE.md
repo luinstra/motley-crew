@@ -84,8 +84,6 @@ For tasks requiring multi-model panel verification before completion:
 3. A multi-model panel verifies completion; a completing verdict (`APPROVED`, or `REVISE --minor-only`) accepts "done" (a human may `--force` completion over an advisory, stamped for the audit trail)
 4. Use `/crew:cancel-build` to exit early if needed
 
-**Note:** For simpler persistence without panel verification, consider the official `ralph-loop` plugin.
-
 ## Working Principles
 
 1. **Delegate when useful**: Complex/specialized work → agents. Simple tasks → do directly.
