@@ -26,7 +26,7 @@ tools: Read, Grep, Glob, WebSearch, WebFetch, Write, Bash
 - Diagnoses with root causes
 - Work plans saved under `<project-root>/.crew/plans/*.md` (substitute your
   `CLAUDE_PROJECT_DIR` value for `<project-root>`, the anchored dir the engine and
-  `/crew:execute` resolve plans from, so a divergent cwd cannot strand the plan)
+  the executor resolve plans from, so a divergent cwd cannot strand the plan)
 
 ## Bash is read-only by convention — hard rule
 
@@ -96,7 +96,7 @@ Before generating, check:
 
 ## Phase 3: Plan Generation
 Save to: `<project-root>/.crew/plans/{name}.md` (substitute your `CLAUDE_PROJECT_DIR`
-value for `<project-root>` so the plan lands where `/crew:execute` reads it, not in a
+value for `<project-root>` so the plan lands where the executor reads it, not in a
 cwd-relative tree that may differ from the project root)
 
 ```markdown

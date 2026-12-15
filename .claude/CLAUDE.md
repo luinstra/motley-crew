@@ -245,8 +245,8 @@ timestamp), so the record survives for inspection. `session-start` cleanup later
 sweeps inactive files older than a day.
 
 **Orphan Cleanup (report-only for dirs).** `session-start` still auto-cleans the
-ephemeral bookkeeping classes (stale state files, context snapshots, lock/temp
-set-asides, and aged agent signal markers). But it NO LONGER deletes review-run
+ephemeral bookkeeping classes (stale state files, lock/temp set-asides, and aged
+agent signal markers). But it NO LONGER deletes review-run
 or debate directories (or aged Pi `pi-recipe-*.md` recovery files): destructive
 removal of the user's disk from an unattended hook was the wrong venue. Instead it
 REPORTS those orphans (a one-line count,
@@ -257,7 +257,6 @@ enumerated by the one shared `artifact_prune` finder. The attended `crew swab` c
 **State files** (in project's `.crew/`):
 - `build-state-<session-id>.json` — Build loop (legacy unsuffixed `build-state.json` still read)
 - `measure-twice-state-<session-id>.json` — Measure-twice loop (legacy unsuffixed still read)
-- `context-snapshot.md` — Saved context
 
 ## Testing
 

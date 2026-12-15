@@ -10,12 +10,8 @@ import { CREW, formatResult, piModel, projectRoot, runCrew, shutdownCrewChildren
 
 const COMMANDS = [
   "init", "status", "cancel-build", "cancel-measure-twice", "review", "debate",
-  "dispatch", "plan", "analyze", "execute", "build",
-  "measure-twice", "save-context", "restore-context", "crew-config", "deepinit",
+  "dispatch", "build", "measure-twice", "crew-config", "deepinit",
 ];
-const ROLE_COMMANDS = new Map([
-  ["plan", "plan"], ["analyze", "analyze"], ["execute", "executor"],
-]);
 const WORKFLOW_COMMANDS = new Set(["review", "debate", "build", "measure-twice"]);
 const AGENT_ROLES = ["advisor", "executor", "reader", "document-writer", "formatter", "scribe"];
 const PLUGIN_ROOT = dirname(CREW);
@@ -23,16 +19,6 @@ const RECIPES = join(dirname(fileURLToPath(import.meta.url)), "recipes");
 const injectedLoopContext = new Map();
 const rootFailuresShown = new Set();
 let codemodeNotified = false;
-
-function roleTask(command, rawArgs) {
-  if (command === "plan") {
-    return `Produce a step-by-step plan and save it under .crew/plans/.\n\nUser request (verbatim):\n${rawArgs}`;
-  }
-  if (command === "analyze") {
-    return `Provide analysis only. Do not create a plan file.\n\nUser request (verbatim):\n${rawArgs}`;
-  }
-  return rawArgs;
-}
 
 // stderr without a UI: stdout belongs to Pi's JSON and RPC protocols.
 function show(ctx, text, level = "info") {
@@ -198,13 +184,6 @@ function activateCodemode(pi, ctx) {
 }
 
 async function runCommand(command, rawArgs, ctx, pi) {
-  if (ROLE_COMMANDS.has(command)) {
-    const role = ROLE_COMMANDS.get(command);
-    show(ctx, `Crew running ${role}...`);
-    const result = await runRole(role, roleTask(command, rawArgs), ctx, ctx.signal);
-    showResult(ctx, pi, result.summary || "Role completed.");
-    return;
-  }
   if (command === "init") {
     show(ctx, await invoke(commandInvocation(command, rawArgs), "", ctx));
     return;
@@ -237,7 +216,7 @@ async function runCommand(command, rawArgs, ctx, pi) {
     show(ctx, await readFile(join(RECIPES, "crew-config.md"), "utf8"));
     return;
   }
-  // The rest (workflows, save-context, restore-context, deepinit) run as a model turn.
+  // The rest (workflows, deepinit) run as a model turn.
   const codemode = WORKFLOW_COMMANDS.has(command) && activateCodemode(pi, ctx);
   pi.sendUserMessage(await recipeText(command, rawArgs, session, ctx, { codemode }), { deliverAs: "followUp" });
 }

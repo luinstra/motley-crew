@@ -5256,10 +5256,9 @@ def cmd_swab(args: argparse.Namespace) -> int:
 
 # --- Pi host bridges: agent-run and lifecycle stop ---------------------------
 
-# The crew roles a Pi host can delegate; analyze and plan run the advisor file.
+# The crew roles a Pi host can delegate.
 _PI_ROLES = (
-    "advisor", "analyze", "plan", "executor", "reader",
-    "document-writer", "formatter", "scribe",
+    "advisor", "executor", "reader", "document-writer", "formatter", "scribe",
 )
 # Agent frontmatter tool names to Pi tool names. TodoWrite has no Pi tool and is
 # dropped; any other unmapped name refuses the role rather than run it short.
@@ -5268,7 +5267,7 @@ _PI_TOOL_MAP = {
     "Edit": "edit", "Bash": "bash", "WebFetch": "web_fetch",
     "WebSearch": "web_search",
 }
-_PI_WRITE_ROLES = frozenset({"executor", "plan", "document-writer"})
+_PI_WRITE_ROLES = frozenset({"executor", "document-writer"})
 _PI_LONG_ROLES = frozenset({"executor", "document-writer"})
 # A role whose own file pins one of these runs through the claude CLI.
 _CLAUDE_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku"})
@@ -5279,8 +5278,7 @@ def _agent_profile(role: str) -> tuple[str, str, str, str]:
     ``agents/<name>.md``: the body, the frontmatter tools mapped to Pi names,
     the frontmatter model (``inherit`` when unset), and the frontmatter tool
     names as written, comma-joined."""
-    profile = "advisor" if role in {"analyze", "plan"} else role
-    role_file = Path(__file__).resolve().parents[2] / "agents" / f"{profile}.md"
+    role_file = Path(__file__).resolve().parents[2] / "agents" / f"{role}.md"
     text = role_file.read_text(encoding="utf-8")
     frontmatter: dict[str, str] = {}
     body = text

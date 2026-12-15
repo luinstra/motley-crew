@@ -884,17 +884,8 @@ def main():
                 )
             (test_path / "Leak.kt").unlink()
 
-            # Test with context snapshot
             crew_dir = test_path / ".crew"
             crew_dir.mkdir(parents=True, exist_ok=True)
-            (crew_dir / "context-snapshot.md").write_text("# Test snapshot")
-
-            test_contains(
-                "Detects context snapshot",
-                session_start,
-                json.dumps({"directory": str(test_path)}),
-                "Context Snapshot Available",
-            )
 
             # Test with build loop state
             (crew_dir / "build-state.json").write_text(
@@ -2475,48 +2466,26 @@ def main():
             for f in crew_dir.glob("*.corrupt"):
                 f.unlink()
 
-            # --- context-snapshot .md + .restored.md + orphaned .tmp sweep ---
-            # The real save-context artifact is `.crew/context-snapshot.md`, and
-            # restore renames it to `.crew/context-snapshot.restored.md`, which
-            # accumulated forever under the old `context-snapshot-*.json`-only
-            # pattern. A stale restored snapshot IS now swept; an ACTIVE state
-            # file in the same pass survives untouched.
-            stale_restored = crew_dir / "context-snapshot.restored.md"
-            stale_restored.write_text("# old restored snapshot")
-            stale_snapshot = crew_dir / "context-snapshot.md"
-            stale_snapshot.write_text("# old snapshot")
+            # --- orphaned atomic-write .tmp sweep ---
+            # A stale crew-anchored temp is swept; an ACTIVE state file in the
+            # same pass survives untouched.
             orphan_tmp = crew_dir / ".build-state-x.json.abc123.tmp"
             orphan_tmp.write_text("orphaned atomic-write temp")
             # FOREIGN files past the age threshold that share a bare suffix with
-            # crew's artifacts must be PRESERVED — the exact-name/anchored globs
-            # must NOT match them (mirrors the .corrupt prefix-collision negatives).
-            foreign_restored = crew_dir / "foo.restored.md"        # not context-snapshot.restored.md
-            foreign_restored.write_text("another tool's restored file")
-            foreign_snapshot = crew_dir / "context-snapshot-notes.md"  # user's notes, not the exact artifact
-            foreign_snapshot.write_text("user snapshot notes")
+            # crew's artifacts must be PRESERVED: the anchored globs must NOT
+            # match them (mirrors the .corrupt prefix-collision negatives).
             foreign_tmp = crew_dir / "random.tmp"                  # bare .tmp, no crew prefix
             foreign_tmp.write_text("some tool's temp")
             foreign_hidden_tmp = crew_dir / ".sometool.tmp"        # hidden bare .tmp, no crew prefix
             foreign_hidden_tmp.write_text("some tool's hidden temp")
-            snap_old_mtime = _time.time() - (8 * 86400)
-            for _sf in (stale_restored, stale_snapshot, orphan_tmp,
-                        foreign_restored, foreign_snapshot, foreign_tmp, foreign_hidden_tmp):
-                os.utime(_sf, (snap_old_mtime, snap_old_mtime))
+            tmp_old_mtime = _time.time() - (8 * 86400)
+            for _sf in (orphan_tmp, foreign_tmp, foreign_hidden_tmp):
+                os.utime(_sf, (tmp_old_mtime, tmp_old_mtime))
             # A live active loop from THIS pass must not be collateral.
             live_active = crew_dir / "build-state-liveL5.json"
             live_active.write_text('{"active": true, "prompt": "current task", "session_id": "liveL5"}')
 
             run_script(session_start, json.dumps({"directory": str(test_path)}))
-
-            if not stale_restored.exists():
-                log_pass("Cleanup sweeps stale context-snapshot.restored.md")
-            else:
-                log_fail("Cleanup sweeps stale context-snapshot.restored.md", "deleted", "still exists")
-
-            if not stale_snapshot.exists():
-                log_pass("Cleanup sweeps stale context-snapshot.md")
-            else:
-                log_fail("Cleanup sweeps stale context-snapshot.md", "deleted", "still exists")
 
             if not orphan_tmp.exists():
                 log_pass("Cleanup sweeps orphaned atomic-write .tmp")
@@ -2524,22 +2493,10 @@ def main():
                 log_fail("Cleanup sweeps orphaned atomic-write .tmp", "deleted", "still exists")
 
             if live_active.exists():
-                log_pass("Cleanup preserves an active state file during the .md sweep")
+                log_pass("Cleanup preserves an active state file during the .tmp sweep")
             else:
-                log_fail("Cleanup preserves an active state file during the .md sweep",
+                log_fail("Cleanup preserves an active state file during the .tmp sweep",
                          "file exists", "file wrongly deleted")
-
-            if foreign_restored.exists():
-                log_pass("Cleanup preserves foreign foo.restored.md (not context-snapshot.restored.md)")
-            else:
-                log_fail("Cleanup preserves foreign foo.restored.md",
-                         "file exists", "file wrongly swept by bare *.restored.md glob")
-
-            if foreign_snapshot.exists():
-                log_pass("Cleanup preserves user context-snapshot-notes.md (not the exact artifact)")
-            else:
-                log_fail("Cleanup preserves user context-snapshot-notes.md",
-                         "file exists", "file wrongly swept by context-snapshot*.md glob")
 
             if foreign_tmp.exists():
                 log_pass("Cleanup preserves foreign random.tmp (no crew prefix)")
@@ -3525,7 +3482,7 @@ def main():
 
             # is_loop_state_file — negative cases
             # A prefix collision is foreign (the sweep runs over the shared ~/.claude).
-            for fname in ["context-snapshot.json", "build-state.txt", "random.json",
+            for fname in ["notes.json", "build-state.txt", "random.json",
                           "build-statement.json", "build-statebackup.json",
                           "measure-twice-stateX.json"]:
                 if not is_loop_state_file(fname):

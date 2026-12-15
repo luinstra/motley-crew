@@ -11958,7 +11958,7 @@ def test_dispatch():
     # (preceded by whitespace or a backtick) — NOT a path component like
     # `.crew/dispatch/` or a slash-joined word pair like `review/debate`.
     bare = _re.findall(
-        r"(?<=[\s`])/(review|debate|dispatch|execute|build|measure-twice)\b", text)
+        r"(?<=[\s`])/(review|debate|dispatch|build|measure-twice)\b", text)
     check("dispatch.md: all command references use the /crew: prefix",
           not bare and "/crew:" in text, "no bare /command refs", str(bare))
 
@@ -12474,15 +12474,6 @@ def test_command_fences_no_expansions():
         subst = [l for l in fence_lines if "$(" in l or "`" in l]
         check(f"{md.name}: no $(…) or backtick substitution in any executed fence line",
               not subst, "no command substitutions", str(subst))
-
-    # The surviving pure-shell file op: restore-context's mv gets NO engine
-    # anchoring, so it targets the quoted <project-root> substituted literal.
-    rc_mv = [l for l in _fence_lines("restore-context.md")
-             if l.split()[:1] == ["mv"]]
-    check("restore-context.md: the snapshot mv targets quoted <project-root> literals",
-          bool(rc_mv) and all(
-              l.count('"<project-root>/.crew/') == 2 for l in rc_mv),
-          "<project-root>-anchored mv, both paths", str(rc_mv))
 
     # The previously expansion-pinned recipes, re-pinned in their RELATIVE
     # form (double-quoted: the quotes keep a substituted id's chars inert).

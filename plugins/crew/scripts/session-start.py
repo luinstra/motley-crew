@@ -159,7 +159,7 @@ def cleanup_stale_files(directory: Path) -> None:
     - Inactive state files older than 1 day: delete
     - Active state files older than MAX_AGE_DAYS (7): delete (no deactivate
       step: the file is simply removed)
-    - Non-state files (context-snapshot): delete if older than MAX_AGE_DAYS
+    - Non-state files (temps, set-asides, locks): delete if older than MAX_AGE_DAYS
     """
     if not directory.is_dir():
         return
@@ -167,7 +167,7 @@ def cleanup_stale_files(directory: Path) -> None:
     # Patterns for non-state crew files. EVERY glob here MUST be anchored to a
     # crew-specific literal or crew-prefixed pattern — this cleanup runs over BOTH
     # the project `.crew/` AND the SHARED `~/.claude` root (a dir owned by ALL
-    # Claude Code tools), so a bare-suffix glob (`*.restored.md`, `.*.tmp`) would
+    # Claude Code tools), so a bare-suffix glob (`.*.tmp`) would
     # delete a FOREIGN tool's / a user's files. No bare-suffix globs.
     #
     # The four `*-state.json.corrupt` / `*-state-*.json.corrupt` globs sweep the
@@ -178,15 +178,6 @@ def cleanup_stale_files(directory: Path) -> None:
     # legacy `build-state.json` and the session-scoped `build-state-<id>.json`
     # (note the HYPHEN before the id) — NOT a loose `build-state*.json.corrupt`
     # that would also match a foreign `build-stateEVIL.json.corrupt`.
-    #
-    # The context-snapshot globs are EXACT literals only: `context-snapshot.md`
-    # (what save-context.md writes) and `context-snapshot.restored.md` (the rename
-    # restore-context.md leaves behind — otherwise it accumulates forever). NOT
-    # `context-snapshot*.md` (would match a user's `context-snapshot-notes.md`)
-    # nor a bare `*.restored.md` (would match ANY tool's restored file). The
-    # legacy `context-snapshot-*.json` glob is kept (crew-prefixed, `.json`-tailed;
-    # it never matched the real `.md` artifacts but harmlessly sweeps any old JSON
-    # snapshot).
     #
     # The temp globs match ONLY what `atomic_write_json` (models.py) produces:
     # `tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp")` names each temp
@@ -205,9 +196,6 @@ def cleanup_stale_files(directory: Path) -> None:
     # absent and its flock free, both re-checked while holding it.
     # Same exact + `-<id>` anchoring as the rest, never a bare `*.lock`.
     non_state_patterns = [
-        "context-snapshot-*.json",
-        "context-snapshot.md",
-        "context-snapshot.restored.md",
         ".build-state.json.*.tmp",
         ".build-state-*.json.*.tmp",
         ".measure-twice-state.json.*.tmp",
@@ -617,16 +605,6 @@ def build_session_status(
             "any line below.\n"
             + "\n".join(other_session_loops)
         )
-
-    # Check for saved context snapshot
-    context_snapshot = crew_dir / "context-snapshot.md"
-    if context_snapshot.is_file():
-        age_days = get_file_age_days(context_snapshot)
-        if age_days < 7:
-            messages.append(
-                f"[Context Snapshot Available]\n"
-                f"`{context_snapshot}` ({age_days}d old) - read to restore context."
-            )
 
     # Check for incomplete todos (scoped to current session)
     todos_dir = home / ".claude" / "todos"

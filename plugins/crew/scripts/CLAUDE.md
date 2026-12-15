@@ -217,9 +217,9 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   (the Pi extension's recovery copy of a rendered workflow) and older than 7 days;
   a symlink, a dir, or any other name is never a candidate.
 - `agent-run <role> [--parent-model M] [--parent-thinking T] [--json]`: the Pi
-  host's stand-in for a Task subagent. Runs one crew role (advisor, analyze and
-  plan share `agents/advisor.md`; executor, reader, document-writer, formatter,
-  scribe) as an isolated child with the task on stdin. Routing keys on the role
+  host's stand-in for a Task subagent. Runs one crew role (advisor, executor,
+  reader, document-writer, formatter, scribe) as an isolated child with the task
+  on stdin. Routing keys on the role
   file's own `model:`, never on `--parent-model`. A role pinned to a Claude
   alias runs as a `claude` child at that alias:
   `claude -p --restricted --no-session-persistence --model <alias> --tools <T>
@@ -1324,11 +1324,6 @@ The `session-start.py` hook cleans up stale state files on every session start:
 - **Non-state artifacts older than 7 days** are also swept, but EVERY glob is
   anchored to a crew-specific name (cleanup runs over the SHARED `~/.claude` root
   too, so a bare-suffix glob would delete foreign files):
-  - context snapshots — the EXACT literals `context-snapshot.md` (save-context)
-    and `context-snapshot.restored.md` (the restore rename), plus the legacy
-    crew-prefixed `context-snapshot-*.json`. NOT `context-snapshot*.md` /
-    `*.restored.md` (those would match a user's `context-snapshot-notes.md` or any
-    tool's restored file).
   - `.corrupt` set-aside backups — the exact + `-<id>` forms only (see the
     crew-state schema section).
   - atomic-write temp orphans — `atomic_write_json` names each temp

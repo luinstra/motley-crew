@@ -602,8 +602,6 @@ def test_role_profiles_and_run_settings():
 
     expected = {
         "advisor": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
-        "analyze": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
-        "plan": ("read,grep,find,web_search,web_fetch,write,bash", "inherit"),
         "executor": ("read,grep,find,write,edit,bash", "inherit"),
         "reader": ("read,grep,find,web_search,web_fetch,bash", "sonnet"),
         "document-writer": ("read,grep,find,write,edit,bash", "sonnet"),
@@ -659,11 +657,11 @@ def test_role_profiles_and_run_settings():
           and tuned.get("advisor", {}).get("timeout") == 600,
           "executor 47, document-writer 47, advisor 600",
           repr({r: kw["timeout"] for r, kw in tuned.items()}))
-    inherit_roles = ("advisor", "analyze", "plan", "executor")
+    inherit_roles = ("advisor", "executor")
     shape = {role: (kw.get("sandbox"), kw.get("web"), kw.get("restricted"),
                     kw.get("role_child"))
              for role, kw in runs.items() if role in inherit_roles}
-    want = {role: ("workspace-write" if role in ("executor", "plan") else "read-only",
+    want = {role: ("workspace-write" if role == "executor" else "read-only",
                    role != "executor", True, True)
             for role in inherit_roles}
     check("sandbox, web, restricted and role_child per pi role",
@@ -881,11 +879,11 @@ _PRELUDE = """\
 import extension, { renderCommandDoc } from __EXTENSION__;
 import { runCrew } from __ENGINE__;
 import { existsSync, rmSync } from "node:fs";
-const commands = {}, handlers = {}, tools = [], sent = [], notices = [], activeCalls = [];
+const commands = {}, handlers = {}, tools = [], execs = {}, sent = [], notices = [], activeCalls = [];
 let active = [];
 const pi = {
   registerCommand: (name, command) => { commands[name] = command.handler; },
-  registerTool: (tool) => tools.push(tool.name),
+  registerTool: (tool) => { tools.push(tool.name); execs[tool.name] = tool.execute; },
   on: (name, handler) => { handlers[name] = handler; },
   sendUserMessage: (text, options) => sent.push({ text, options }),
   sendMessage() {},
@@ -1194,7 +1192,8 @@ def test_extension_cancel_and_abort():
         hang = Path(td) / "hang"
         hang.mkdir()
         result, out = run_node("""
-const running = commands["crew:execute"]("task", ctx(ROOT));
+const running = execs.crew_agent("id", { role: "executor", task: "task" }, undefined, undefined,
+  ctx(ROOT)).catch(() => null);
 const ready = await waitFor(HANG + "/ready");
 await commands["crew:cancel-build"]("", ctx(ROOT));
 await running;
@@ -1212,7 +1211,7 @@ console.log(JSON.stringify({ ready, cancelTerm, abortReady, signal: aborted.sign
 """, env={**env, "PI_HANG_DIR": str(hang)}, stub=stub, cwd=project,
             ROOT=str(project), HANG=str(hang))
     out = out or {}
-    check("cancel stops a running role: its provider gets SIGTERM",
+    check("cancel stops a running crew_agent role: its provider gets SIGTERM",
           out.get("ready") is True and out.get("cancelTerm") is True,
           "ready, then term", repr(out) + result.stderr[-400:])
     check("abort is graceful before kill: the engine ends on SIGTERM and the provider "

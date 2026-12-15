@@ -32,16 +32,15 @@ and print and JSON modes exit without running it.
   native Task-seat steps (every seat runs external on Pi). A copy is saved as
   `.crew/pi-recipe-<command>-<session>.md` so the model can re-read it after
   compaction; `crew swab` lists copies older than seven days.
-- `/crew:plan`, `/crew:analyze` and `/crew:execute` run one
-  crew role as an isolated child (`crew agent-run`): a Pi child, or a `claude`
-  CLI child for a role pinned to a Claude model (see Role models below). The
-  model may call the same roles through the `crew_agent` tool.
+- The `crew_agent` tool lets the model run one crew role as an isolated child
+  (`crew agent-run`): a Pi child, or a `claude` CLI child for a role pinned to a
+  Claude model (see Role models below).
 - `/crew:init [--repo]` scaffolds crew's TOML config, without provider
   detection, so the scaffold carries no per-seat availability flags.
   `/crew:status`, `/crew:dispatch` and the two cancel commands call the engine
   directly.
-- `/crew:save-context`, `/crew:restore-context` and `/crew:deepinit` send short
-  Pi recipes. `/crew:crew-config` only explains that it does not apply on Pi.
+- `/crew:deepinit` sends a short Pi recipe. `/crew:crew-config` only explains
+  that it does not apply on Pi.
   The deepinit guides are `CLAUDE.md` files written for Claude Code: Pi reads a
   directory's `CLAUDE.md` only when no `AGENTS.md` (or `AGENTS.override.md`)
   sits in the same directory.
@@ -55,7 +54,7 @@ into double-quoted shell arguments.
 ## Role models
 
 The role's own agent file decides where it runs. A role that says
-`model: inherit` (advisor, analyze, plan, executor) runs as a Pi child on the
+`model: inherit` (advisor, executor) runs as a Pi child on the
 current Pi model, which must be a Pi `provider/model-id`: a bare Claude alias
 passed as the parent model is refused. A role pinned to a Claude model (reader
 and document-writer at `sonnet`, formatter and scribe at `haiku`) runs as a
@@ -98,8 +97,8 @@ grace period). Session shutdown does the same. Engine commands the model ran
 through Pi's bash tool are Pi's to stop. If the Pi process itself is killed
 outright, an engine call it started keeps running until it finishes.
 
-In the interactive TUI, a `/crew:cancel-*` typed while a role command
-(`/crew:execute`, `/crew:plan`, `/crew:analyze`, `/crew:dispatch`) runs is queued behind it, and Esc cannot abort an idle
+In the interactive TUI, a `/crew:cancel-*` typed while `/crew:dispatch` runs
+is queued behind it, and Esc cannot abort an idle
 command. There, cancel reaps only `crew_agent` calls made during a streaming
 run. In RPC mode it reaps any call.
 

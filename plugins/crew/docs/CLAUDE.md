@@ -71,13 +71,10 @@ For `[seats.<name>]`, `via = ["<channel>"]` is the current execution key and mus
 
 ## Planning Workflow
 
-1. Use `/crew:plan` to start a planning session (or `/crew:measure-twice` for panel-verified plans)
-2. Answer clarifying questions about preferences and requirements
-3. Say "Create the plan" when ready
-4. Use `/crew:review` to evaluate the plan if needed
-5. Use `/crew:execute` to run the plan via executor agent (keeps main context clean)
+1. Use `/crew:measure-twice "task"` to draft the plan and loop it through the panel
+2. Use `/crew:build "Implement the plan at <plan path>"` to execute the approved plan (name the plan file: build hands the executor only the task text)
 
-**Measure-Twice Loop:** For critical tasks, `/crew:measure-twice` iterates toward a completing verdict on the plan (handling BLOCKING issues automatically, accepting MINOR issues), completed normally by an `APPROVED` (or `REVISE --minor-only`) or by a human `--force` over an advisory.
+**Measure-Twice Loop:** `/crew:measure-twice` iterates toward a completing verdict on the plan (handling BLOCKING issues automatically, accepting MINOR issues), completed normally by an `APPROVED` (or `REVISE --minor-only`) or by a human `--force` over an advisory.
 
 ## Build Loop (Verified Persistence)
 

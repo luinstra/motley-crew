@@ -12,7 +12,7 @@ A Claude Code plugin for persistence, specialized agents, and tech-stack guidanc
 - **Persistence**: loops persist toward completion (they won't stop on a premature stop), and also end on a completing verdict, your cancel, or a safety bound (build & measure-twice loops)
 - **Specialized Agents** — Delegate to focused agents for specific tasks
 - **Tech-Stack Skills** — Auto-injected guidance for Kotlin, Exposed, Gradle, Python (via `sk` plugin)
-- **Session Restoration** — Resume where you left off after restarts
+- **Loop Recovery**: an active build or measure-twice loop is reported again when its session resumes
 
 ## Hosts
 
@@ -23,7 +23,7 @@ A Claude Code plugin for persistence, specialized agents, and tech-stack guidanc
 
 ### Pi host
 
-Load crew into Pi with `pi --extension <abs path>/plugins/crew/pi/index.js` (interactive or RPC mode). It registers every `/crew:*` command plus a `crew_agent` tool: review, debate, build and measure-twice run the shared command docs rendered for Pi, the agent commands run one crew role as an isolated Pi child (or a restricted `claude` CLI child, for a role pinned to a Claude model), and a finishing run in an active loop goes through the same bounds the Stop hook applies. Details and caveats: [`plugins/crew/docs/pi-host.md`](plugins/crew/docs/pi-host.md).
+Load crew into Pi with `pi --extension <abs path>/plugins/crew/pi/index.js` (interactive or RPC mode). It registers every `/crew:*` command plus a `crew_agent` tool: review, debate, build and measure-twice run the shared command docs rendered for Pi, the `crew_agent` tool runs one crew role as an isolated Pi child (or a restricted `claude` CLI child, for a role pinned to a Claude model), and a finishing run in an active loop goes through the same bounds the Stop hook applies. Details and caveats: [`plugins/crew/docs/pi-host.md`](plugins/crew/docs/pi-host.md).
 
 ## The Workflow
 
@@ -32,7 +32,7 @@ The intended path for real work, in order:
 1. **Frame and discuss the problem** in plain conversation. No commands yet, just get the shape of it right.
 2. **`/crew:debate "question"`** at a decision point you're unsure about. A multi-model council argues it out and hands back where the seats agree, where they don't, and a recommendation.
 3. **`/crew:measure-twice "task"`** to loop on the *plan document*, revising until the loop completes (normally a review panel's completing verdict, or a human `--force` over an advisory — see the panel section below).
-4. **`/crew:build "task"`** to loop on *executing* that plan, persisting until the loop completes (same completing-verdict-or-`--force` rule).
+4. **`/crew:build "Implement the plan at <plan path>"`** to loop on *executing* that plan, persisting until the loop completes (same completing-verdict-or-`--force` rule).
 
 Steps 2 and 3 are cheap next to step 4. A decision settled in a debate costs one round; the same decision re-litigated mid-build costs a rewrite.
 
@@ -107,8 +107,6 @@ repo-relative path.
 
 | Command | Description |
 |---------|-------------|
-| `/crew:plan "description"` | Start a planning session with the advisor agent |
-| `/crew:execute "task or plan"` | Execute a task or plan via executor agent (keeps main context clean) |
 | `/crew:review "the plan \| the diff"` | Multi-model review of a plan OR code diff (natural-language dispatch) → `APPROVED`/`REVISE` verdict |
 | `/crew:debate "question"` | Crew-native council — single-round multi-model take on a question (the default review panel), synthesized into agreement/disagreement/recommendation |
 | `/crew:dispatch "[--seat <name>] <task>"` | Delegate a WORK task to ONE non-Claude seat (default `luna`) in write mode: it edits the working tree and leaves changes UNCOMMITTED + UNSTAGED for you to review (keep / revert / pipe into `/crew:review`) |
@@ -121,11 +119,8 @@ repo-relative path.
 
 | Command | Description |
 |---------|-------------|
-| `/crew:analyze "target"` | Deep analysis via advisor agent |
 | `/crew:status` | Show active loops and crew state |
 | `/crew:deepinit` | Initialize CLAUDE.md hierarchy for a codebase |
-| `/crew:save-context` | Save context snapshot for session recovery |
-| `/crew:restore-context` | Restore a previously saved context snapshot |
 
 ### Setup
 
@@ -523,7 +518,7 @@ Hooks run automatically at specific points in the session.
 
 | Plugin | Hook | When | What It Does |
 |--------|------|------|--------------|
-| crew | **SessionStart** | Session begins | Restores build loop / measure-twice state and saved context |
+| crew | **SessionStart** | Session begins | Restores build loop / measure-twice state |
 | crew | **Stop** | Claude tries to stop | Enforces build loop / measure-twice continuation |
 | sk | **SessionStart** | Session begins | Detects the project's stack and names the matching sk skills |
 
@@ -641,7 +636,6 @@ The plugin creates state files in `.crew/`:
 |------|---------|
 | `.crew/build-state-<session-id>.json` | Build loop state (session-scoped) |
 | `.crew/measure-twice-state-<session-id>.json` | Measure-twice loop state (session-scoped) |
-| `.crew/context-snapshot.md` | Saved context (via /crew:save-context) |
 | `.crew/plans/*.md` | Generated plans |
 
 State files are session-scoped (`-<session-id>` suffix) so concurrent sessions
@@ -706,4 +700,4 @@ claude plugin uninstall crew@claude-crew
 rm -rf "<project-root>/.crew"
 ```
 
-The `.crew/` directory contains project-specific state (build loop, context snapshots, plans). Remove it from any projects where you used the plugin.
+The `.crew/` directory contains project-specific state (build loop, plans). Remove it from any projects where you used the plugin.

@@ -470,7 +470,9 @@ refused there.
 2. **Present the final plan to the user:** read the plan file, summarize it,
    note the loop's cost against its budget (stop fires and elapsed vs the
    deadline, as `crew state show mt` reports; the only honest iteration count
-   is `revision_round`), and ask if they want to proceed with `/crew:execute`.
+   is `revision_round`), and ask if they want to build it with
+   `/crew:build "Implement the plan at <plan_file>"` (the plan path goes in the
+   task: build hands the executor only the task text).
 
 ## Exit Conditions
 
