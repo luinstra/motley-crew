@@ -1,7 +1,7 @@
 ---
 description: Start verified development loop with multi-model review before completion
 argument-hint: "<task description>"
-allowed-tools: Bash, Task, Read, Write, Glob
+allowed-tools: Bash, Task, Read, Write, Glob, Skill
 ---
 
 [BUILD LOOP STARTING]
@@ -132,9 +132,9 @@ successful init (a failed init leaves it for retry):
 
 ## The executor step (shared)
 
-Step 1 and the Step 3 revision both run the IMPLEMENT step through this ONE
-block, given a task PROMPT (do NOT duplicate the fork at the two sites). The
-step yields the round's **summary**.
+Step 1, the Step 3 revision, and Step 4's final minor pass all run the
+IMPLEMENT step through this ONE block, given a task PROMPT (do NOT duplicate
+the fork at those sites). The step yields the round's **summary**.
 
 **If `executor == "crew:executor"` (default) OR `task_model` is non-null** (a
 Claude seat resolved native; branch on `task_model`, never `channel`): spawn
@@ -493,6 +493,18 @@ seats produce usable output, skip the verdict and report:
 
 ## Step 3: Handle the Verdict
 
+**Triage the findings first.** If the `ponytail` skill is listed and not yet
+loaded this session, invoke it at `full` with the Skill tool; either way, apply
+these rules. Validate each finding against the code and list those worth
+fixing, `[MINOR]` included, plus any real bug you find, even outside the task;
+the revision round or the final pass fixes them, never before `record-verdict`.
+A real bug that is more than minor is `[BLOCKING]`: it takes a reviewed
+revision, never the final pass. A far-fetched edge case whose only fix is a new
+mechanism or a restructure does not reshape the design: keep the design and
+treat it as non-blocking. The
+verdict follows the triaged findings; the final summary names why any seat
+`[BLOCKING]` was set aside (rejected at validation or treated as non-blocking).
+
 | Verdict                             | Action                                                                       |
 | ----------------------------------- | ---------------------------------------------------------------------------- |
 | **APPROVED** (quorum MET)           | `record-verdict bl APPROVED`, then complete the loop (Step 4)                |
@@ -541,12 +553,15 @@ REVISION needed for previous task.
 Original task: <the task>
 
 The panel flagged these [BLOCKING] issues:
-[list each blocking issue verbatim]
+[list each blocking issue triage kept, verbatim]
+
+Also fix these:
+[each minor or real bug triage kept, verbatim; omit this block if none]
 
 [If several findings share one structural cause, name it here and instruct:
 fix that structure once, then re-check every listed finding against the fix.]
 
-Address each issue. Report what you changed and what you verified.
+Address each issue. Report what you changed and what you verified. Fix these issues, plus any real bug you hit while doing so; add no design beyond what each fix needs.
 ```
 
 ## Step 4: Complete the Loop
@@ -563,9 +578,19 @@ refused there.
 ```
    When the completion required `--force`, the `--reason` must name that:
    `--reason "Completion forced over advisories"` (matching the Stop-hook
-   nudge); a clean completion keeps `"Panel approved"`.
+   nudge); a seat `[BLOCKING]` triage set aside is named too (`"Panel approved;
+   triage set aside a BLOCKING"`); a clean completion keeps `"Panel approved"`.
 
-2. **Summarize what was accomplished** and tell the user the task is complete.
+2. **Final minor pass, unreviewed** (the loop is already closed). If triage
+   kept fixes, run **the executor step** once, no retries (an external seat
+   omits `--chain build-executor`, which needs an active drafting loop), its
+   PROMPT the revision template above minus the [BLOCKING] block, plus a
+   request to run the relevant tests. Only the summary follows on either arm:
+   relay any failure or guard warning verbatim.
+
+3. **Summarize what was accomplished**: the task is complete, or the final
+   pass failed and the tree is unverified. Name the pass's unreviewed fixes
+   (minors, other bugs), the minors passed over, and set-aside `[BLOCKING]`s.
 
 ## Early Exit
 

@@ -97,7 +97,9 @@ panel can dedup + group findings across seats:
 - `## CRITERIA` — one line per criterion, e.g. `- Correctness: PASS — reason`.
 - `## FINDINGS` — one finding PER LINE, each beginning with a severity tag:
   `- [BLOCKING] path/to/file.ext:LINE — what's wrong. WHY: … FIX: …` or
-  `- [MINOR] path/to/file.ext:LINE — one tight line.` Omit `:LINE` when not
+  `- [MINOR] path/to/file.ext:LINE — one tight line.` Each finding names the
+  concrete input or state that triggers it, so it can be validated; an edge
+  case also says how likely it is to arise. Omit `:LINE` when not
   line-specific; write `(no file)` when there's no path; if you have NO findings,
   write the single word `none`. Do NOT mix untagged prose into this section —
   every finding gets its own tagged line (untagged prose here forces the whole

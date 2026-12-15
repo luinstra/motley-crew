@@ -1,7 +1,7 @@
 ---
 description: Start a self-refining plan loop that runs until a completing verdict (APPROVED or REVISE --minor-only, or a human --force over an advisory)
 argument-hint: "<task description or .md path>"
-allowed-tools: Bash, Task, Read, Write, Glob
+allowed-tools: Bash, Task, Read, Write, Glob, Skill
 ---
 
 [MEASURE-TWICE MODE STARTING]
@@ -388,6 +388,19 @@ UNPARSED SEATS** (**still read these**). You MUST use one of these verdicts:
 
 **REJECT** - Fundamental problems requiring complete replanning.
 
+**Triage the findings first.** If the `ponytail` skill is listed and not yet
+loaded this session, invoke it at `full` with the Skill tool; either way, apply
+these rules. Validate each finding against the plan and list those worth
+fixing, `[MINOR]` included, plus any real bug you find, even outside the task
+(as a plan change or a note to the user: this loop never edits code); the
+revision round or the final pass fixes them, never before `record-verdict`.
+A real bug that is more than minor is `[BLOCKING]`: it takes a reviewed
+revision, never the final pass. A far-fetched edge case whose only fix is a new
+mechanism or a restructure does not reshape the design: keep the design and
+treat it as non-blocking. The
+verdict follows the triaged findings; the final summary names why any seat
+`[BLOCKING]` was set aside (rejected at validation or treated as non-blocking).
+
 **The quorum header is advisory.** The digest opens with a `PANEL:` header; a
 completing verdict expects MET or absent (a flat/legacy digest carries no
 quorum gate). On NOT MET a completing `record-verdict` exits 3 rather than
@@ -409,7 +422,7 @@ failed: <per-seat diagnostics>`.
 | Verdict | Action |
 |---------|--------|
 | **APPROVED** (quorum MET) | `record-verdict mt APPROVED`, then complete the loop (see below) |
-| **REVISE with any [BLOCKING]** | `record-verdict mt REVISE`, then update the plan to address blocking issues, then re-review |
+| **REVISE with any [BLOCKING]** | `record-verdict mt REVISE`, then update the plan for the findings triage kept, then re-review |
 | **REVISE with only [MINOR]** (quorum MET) | `record-verdict mt REVISE --minor-only`, then complete the loop |
 | **REJECT** | `record-verdict mt REJECT`, then fundamentally rethink approach, create new plan, re-review |
 | **Quorum NOT MET**, or any completion advisory (plan drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats only as 3c.5's single relaunch (same `--run-id`, never a second), or complete with `--force` ONLY on the user's say-so |
@@ -448,8 +461,11 @@ mints new findings every round. A round whose finding count goes UP on a
 more-specified plan usually means the review is polishing prose, not design:
 SURFACE that trajectory to the user and ask whether to cap the loop (never a
 self-granted exit; a cap still requires every open BLOCKING fixed or moved to
-a user-approved deferred list). A lone dissenting BLOCKING is high-signal but
-must be VERIFIED before it forces a revision.
+a user-approved deferred list; a finding triaged non-blocking is not open).
+A lone dissenting BLOCKING is high-signal but must be VERIFIED before it forces
+a revision. The revision covers the findings triage kept, edits only the plan,
+and whoever performs it is told: "Fix these issues, plus any real bug you hit
+while doing so; add no design beyond what each fix needs."
 
 ## Completing the Loop
 
@@ -465,14 +481,24 @@ refused there.
 ```
    When the completion required `--force`, the `--reason` must name that:
    `--reason "Completion forced over advisories"` (matching the Stop-hook
-   nudge); a clean completion keeps `"Panel approved"`.
+   nudge); a seat `[BLOCKING]` triage set aside is named too (`"Panel approved;
+   triage set aside a BLOCKING"`); a clean completion keeps `"Panel approved"`.
 
-2. **Present the final plan to the user:** read the plan file, summarize it,
-   note the loop's cost against its budget (stop fires and elapsed vs the
-   deadline, as `crew state show mt` reports; the only honest iteration count
-   is `revision_round`), and ask if they want to build it with
-   `/crew:build "Implement the plan at <plan_file>"` (the plan path goes in the
-   task: build hands the executor only the task text).
+2. **Final minor pass, unreviewed** (the loop is already closed). If triage
+   kept fixes, spawn the **advisor agent** once, its prompt naming
+   `[plan_file from state]` as the only file to edit, listing the fixes
+   verbatim, and ending "Fix these issues, plus any real bug you hit while
+   doing so; add no design beyond what each fix needs." Only the presentation
+   follows, whatever the outcome: relay any failure verbatim.
+
+3. **Present the final plan to the user:** read the plan file, summarize it,
+   name the pass's unreviewed fixes (minors, other bugs), the minors passed
+   over, and set-aside `[BLOCKING]`s, note the loop's cost against its budget
+   (stop fires and elapsed vs the deadline, as `crew state show mt` reports;
+   the only honest iteration count is `revision_round`), and ask if they want
+   to build it with `/crew:build "Implement the plan at <plan_file>"` (the plan
+   path goes in the task: build hands the executor only the task text). After
+   a failed final pass, say so: the plan file is unverified, so offer no build.
 
 ## Exit Conditions
 

@@ -112,6 +112,8 @@ def _rubric_footer() -> str:
         "  - [MINOR] path/to/file.ext:LINE — one tight, complete line.\n"
         "  - [BLOCKING] path/to/file.ext:LINE — what's wrong. WHY: why it blocks. "
         "FIX: the suggestion.\n"
+        "Each finding names the concrete input or state that triggers it, so it "
+        "can be validated; an edge case also says how likely it is to arise.\n"
         "Prefer a repo-relative path; omit `:LINE` when not line-specific; write "
         "`(no file)` when the finding has no path. If you have NO findings, write "
         "an explicitly empty section (the single word `none`).\n"

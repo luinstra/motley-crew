@@ -84,6 +84,8 @@ For tasks requiring multi-model panel verification before completion:
 3. A multi-model panel verifies completion; a completing verdict (`APPROVED`, or `REVISE --minor-only`) accepts "done" (a human may `--force` completion over an advisory, stamped for the audit trail)
 4. Use `/crew:cancel-build` to exit early if needed
 
+In both loops, worthwhile `[MINOR]` findings left by a completing verdict get one final fix pass after the loop closes, and that pass is not re-reviewed. The orchestrator triages findings first: a far-fetched edge case whose only fix is a redesign does not block completion, and the summary and the deactivate reason name anything set aside.
+
 ## Working Principles
 
 1. **Delegate when useful**: Complex/specialized work → agents. Simple tasks → do directly.

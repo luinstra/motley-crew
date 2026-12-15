@@ -537,7 +537,7 @@ that natively.
 
 To exit early: `/crew:cancel-build` or `/crew:cancel-measure-twice`
 
-A build loop normally ends on a completing verdict from the multi-model review panel (`APPROVED`, or `REVISE` with only `[MINOR]` issues; a human may `--force` completion over an advisory), and it ends terminally on a second consecutive `FAILED` verdict (`review_failed`). Three other things can end a turn:
+A build loop normally ends on a completing verdict from the multi-model review panel (`APPROVED`, or `REVISE` with only `[MINOR]` issues; a human may `--force` completion over an advisory), and it ends terminally on a second consecutive `FAILED` verdict (`review_failed`). In both loops, worthwhile `[MINOR]` findings left by a completing verdict get one final fix pass after the loop closes, and that pass is not re-reviewed. Three other things can end a turn:
 
 - **Cancelling** (`/crew:cancel-build`).
 - **A hook-owned safety limit** (a stop-fire cap or the wall-clock deadline), which force-exits the loop and asks for a status report instead of an approval.
