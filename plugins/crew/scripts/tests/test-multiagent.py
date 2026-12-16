@@ -464,7 +464,7 @@ def test_child_env_scrub():
     from multiagent.providers import cursor as cursor_module
 
     check("IDENTITY_ENV_NAMES covers every host marker table",
-          set(host_policy.CODEX_HOST_MARKERS + host_policy.CURSOR_HOST_MARKERS
+          set(host_policy.CODEX_HOST_MARKERS
               + host_policy.CLAUDE_HOST_MARKERS + host_policy.PI_HOST_MARKERS)
           <= IDENTITY_ENV_NAMES,
           "marker tables subset", repr(sorted(IDENTITY_ENV_NAMES)))
@@ -472,8 +472,8 @@ def test_child_env_scrub():
     # Pinned independently of IDENTITY_ENV_NAMES, so dropping one from the set fails.
     scrubbed = ("CLAUDECODE", "CODEX_THREAD_ID", "CREW_HOST", "CLAUDE_SESSION_ID",
                 "CODEX_SESSION_ID", "CLAUDE_PROJECT_DIR", "CLAUDE_WORKING_DIRECTORY",
-                "CURSOR_AGENT", "CURSOR_CONVERSATION_ID")
-    kept = ("PATH", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_PLUGIN_ROOT")
+                "CURSOR_AGENT", "CURSOR_CONVERSATION_ID", "CURSOR_INVOKED_AS")
+    kept =("PATH", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_PLUGIN_ROOT")
     outer = {name: "outer-marker" for name in IDENTITY_ENV_NAMES | set(scrubbed)}
     outer.update({"OPENAI_API_KEY": "sk-test-openai", "ANTHROPIC_API_KEY": "sk-test-anthropic",
                   "CLAUDE_PLUGIN_ROOT": "/plugin/root"})
@@ -1874,9 +1874,6 @@ def test_host_detection():
         check("CREW_HOST=CODEX override is case-insensitive",
               channels._detect_host({"CREW_HOST": "CoDeX"}) == "codex",
               "codex", repr(channels._detect_host({"CREW_HOST": "CoDeX"})))
-        check("CREW_HOST=CURSOR override is case-insensitive",
-              channels._detect_host({"CREW_HOST": "CuRsOr"}) == "cursor",
-              "cursor", repr(channels._detect_host({"CREW_HOST": "CuRsOr"})))
 
         import contextlib
         import io
@@ -1885,7 +1882,7 @@ def test_host_detection():
             invalid = channels._detect_host({"CREW_HOST": "wat"})
             repeated = channels._detect_host({"CREW_HOST": "wat"})
         expected_warning = (
-            "crew: CREW_HOST='wat' is not a known host (claude, codex, cursor, pi); "
+            "crew: CREW_HOST='wat' is not a known host (claude, codex, pi); "
             "treating the host as unknown (no native channel)\n"
         )
         check("invalid CREW_HOST -> unknown with exact one-time warning",
@@ -1920,40 +1917,15 @@ def test_host_detection():
               channels._detect_host({marker: "", "CLAUDECODE": "1"}) == "claude",
               "claude", repr(channels._detect_host({marker: "", "CLAUDECODE": "1"})))
 
-        # The shipped Cursor table is empty; a stand-in marker pins its place in
-        # the Codex > Cursor > Claude order.
-        saved_cursor_markers = host_policy.CURSOR_HOST_MARKERS
-        host_policy.CURSOR_HOST_MARKERS = ("FAKE_CURSOR_HOST_MARKER",)
-        try:
-            order = (
-                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "1", "CLAUDECODE": "1"}),
-                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "1", marker: "1"}),
-                channels._detect_host({"FAKE_CURSOR_HOST_MARKER": "", "CLAUDECODE": "1"}),
-            )
-        finally:
-            host_policy.CURSOR_HOST_MARKERS = saved_cursor_markers
-        check("Cursor markers rank between Codex and Claude; empty counts as absent",
-              order == ("cursor", "codex", "claude"),
-              "('cursor', 'codex', 'claude')", repr(order))
-
-        check("Codex and Cursor marker tables are disjoint",
-              not set(host_policy.CODEX_HOST_MARKERS) & set(host_policy.CURSOR_HOST_MARKERS),
-              "disjoint marker names",
-              repr((host_policy.CODEX_HOST_MARKERS, host_policy.CURSOR_HOST_MARKERS)))
-
         check("native_channel maps Claude only",
               channels.native_channel("claude") == "claude"
               and channels.native_channel("codex") is None
-              and channels.native_channel("cursor") is None
               and channels.native_channel("unknown") is None,
-              "claude / None / None / None",
-              repr([channels.native_channel(host) for host in ("claude", "codex", "cursor", "unknown")]))
+              "claude / None / None",
+              repr([channels.native_channel(host) for host in ("claude", "codex", "unknown")]))
         check("codex channel table has no native channel",
               not any(spec.native for spec in channels.channel_table("codex").values()),
               "zero native channels", repr(channels.channel_table("codex")))
-        check("cursor channel table has no native channel",
-              not any(spec.native for spec in channels.channel_table("cursor").values()),
-              "zero native channels", repr(channels.channel_table("cursor")))
         check("unknown channel table has no native channel",
               not any(spec.native for spec in channels.channel_table("unknown").values()),
               "zero native channels", repr(channels.channel_table("unknown")))
@@ -2248,15 +2220,12 @@ def test_config_harness_layer():
         check("CREW_HOST=codex: ~/.claude/crew-config.toml is not read, ~/.codex/crew-config.toml is",
               config.default_panel() == "quick" and names == ["project", "codex", "shared"],
               "quick via the codex layer", f"{config.default_panel()} layers={names}")
-    for host in ("cursor", "bogus-host"):
-        with crew_config(harness={"claude": 'default_panel = "solo"\n',
-                                  "cursor": 'default_panel = "quick"\n'},
-                         host=host):
-            (val, names), _ = _warns(lambda: (config.default_panel(),
-                                              [layer.name for layer in config.raw_layers()]))
-            check(f"CREW_HOST={host}: no harness layer, no harness file read",
-                  val is None and names == ["project", "shared"],
-                  "None, layers project+shared", f"{val} layers={names}")
+    with crew_config(harness={"claude": 'default_panel = "solo"\n'}, host="bogus-host"):
+        (val, names), _ = _warns(lambda: (config.default_panel(),
+                                          [layer.name for layer in config.raw_layers()]))
+        check("CREW_HOST=bogus-host: no harness layer, no harness file read",
+              val is None and names == ["project", "shared"],
+              "None, layers project+shared", f"{val} layers={names}")
 
     # A malformed harness file warns naming its path, then falls through.
     with crew_config(harness={"claude": 'default_panel = \n'},
@@ -7118,32 +7087,6 @@ def test_review_prep():
         obj = json.loads(proc.stdout)
         check("review-prep omitted --task-seats -> []",
               obj["task_seats"] == [], "[]", str(obj["task_seats"]))
-
-    # Cursor is a host with no native seat channel, so every resolved seat stays
-    # external and its provenance is cursor for cursor-provider rows.
-    with tempfile.TemporaryDirectory() as td:
-        tdp = Path(td)
-        _write_plan(tdp)
-        env_cursor = _neutral_env()
-        env_cursor["CREW_HOST"] = "cursor"
-        proc = _run_dispatcher(
-            ["review-prep", "plan.md", "--seats", "cursor-auto,opus",
-             "--session-id", "cursor-host"],
-            cwd=td, env=env_cursor, timeout=30)
-        obj = json.loads(proc.stdout)
-        check("review-prep Cursor host reports host=cursor and no native Task seats",
-              proc.returncode == 0
-              and obj["host"] == "cursor"
-              and obj["task_seats"] == []
-              and "opus" in obj["subprocess_seats"]
-              and obj["seat_channels"].get("opus") == "claude",
-              "host cursor, opus externally resolved on the Claude channel",
-              str(obj))
-        check("review-prep Cursor host preserves cursor channel provenance",
-              obj["seat_channels"].get("cursor-auto") == "cursor"
-              and "cursor-auto" in obj["subprocess_seats"],
-              "cursor-auto subprocess seat with cursor channel",
-              str(obj))
 
     # 3. Reference mode: prep's staged prompt names the run dir's SNAPSHOT as the
     #    reviewed content (render --stage still names the live plan). Inline mode:
@@ -12799,9 +12742,8 @@ def test_doctor():
                   "agy false + diag", str(sub.get("gemini")))
             _cursor = set(_seats.group_tokens()["cursor"])
             check("doctor: every cursor-* seat present (probe fanned)",
-                  all(sub.get(s, {}).get("available") is True
-                      for s in sub if s in _cursor),
-                  "all cursor true", str({k: v for k, v in sub.items() if k in _cursor}))
+                  all(sub.get(s, {}).get("available") is True for s in _cursor),
+                  "all cursor true", str({s: sub.get(s) for s in sorted(_cursor)}))
             task = payload.get("task", {})
             check("doctor Claude host: Claude seats are task-only",
                   set(task) == task_names and not (task_names & set(sub)),
@@ -12845,21 +12787,6 @@ def test_doctor():
               "claude not found on PATH for Claude seats",
               str({name: codex_sub.get(name) for name in sorted(task_names)}))
 
-        env_cursor = dict(env)
-        env_cursor["CREW_HOST"] = "cursor"
-        proc_cursor = _run_cli(["doctor"], env=env_cursor, cwd=str(proj), timeout=30)
-        cursor_payload = json.loads(proc_cursor.stdout)
-        cursor_sub = cursor_payload.get("subprocess", {})
-        check("doctor Cursor host: Claude seats are external",
-              proc_cursor.returncode == 0
-              and task_names <= set(cursor_sub)
-              and cursor_payload.get("task", {}) == {},
-              "Claude seats in subprocess map, empty task map",
-              str(cursor_payload))
-        check("doctor Cursor host: cursor seats are external",
-              set(_seats.group_tokens()["cursor"]) <= set(cursor_sub),
-              "all cursor seats in subprocess map", str(cursor_sub))
-
         # The config census: the host, then every layer it reads with its loaded flag.
         def _layers(p):
             return [(layer["scope"], layer["path"], layer["loaded"])
@@ -12879,9 +12806,6 @@ def test_doctor():
               and [path for _, path, _ in _layers(codex_payload)]
               == [proj_cfg, str(home / ".codex" / "crew-config.toml"), shared_cfg],
               "project, ~/.codex/crew-config.toml, shared", str(codex_payload.get("config")))
-        check("doctor census (cursor host): no harness layer",
-              [path for _, path, _ in _layers(cursor_payload)] == [proj_cfg, shared_cfg],
-              "project, shared", str(cursor_payload.get("config")))
         census_home = d / "census-home"
         (census_home / ".claude").mkdir(parents=True)
         (census_home / ".claude" / "crew-config.toml").write_text('default_panel = "lite"\n')

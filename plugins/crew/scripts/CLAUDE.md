@@ -21,9 +21,8 @@ scripts/
 ├── models.py            # Dataclasses for all JSON structures
 ├── persistent-mode.py   # Stop hook: enforces continuation
 ├── session-start.py     # SessionStart hook: reports active loops, names agents, sweeps stale state
-├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Pi > Codex > Cursor > Claude (stdlib, shared by hooks and engine)
+├── host_policy.py       # THE host-detection policy: the one marker table set + CREW_HOST override, Pi > Codex > Claude (shared by the engine's channel resolver and provider child env)
 ├── pi_context.py        # Pi bash-tool identity: maps PI_SESSION_ID to the session, CREW_HOST=pi and the project root before the engine loads (stdlib; the dispatcher calls it, and `crew pi-root <dir>` exposes its root rule)
-├── host_detect.py       # Hook-side host detector, a thin wrapper over host_policy (never imports the engine)
 ├── artifact_prune.py    # ENUMERATE-only stale-artifact finder (single source shared by `crew swab` + the session-start reporter): review-run dirs, debate dirs, and the Pi extension's `pi-recipe-*.md` files; never deletes
 ├── tests/               # Unit tests (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
 └── multiagent/          # Multi-model review/council engine (see below)
@@ -41,12 +40,11 @@ the engine returns. A missing external CLI produces a named skipped result.
 
 Host selection is explicit when needed: `CREW_HOST=claude` selects the native
 Claude Task channel, `CREW_HOST=codex` selects the Codex-host external fallback,
-`CREW_HOST=cursor` selects the Cursor-host external route, and `CREW_HOST=pi`
-selects the Pi host, where every seat (Claude seats included) runs external. With
-no override, detection applies `host_policy.py`'s marker tables in Pi > Codex >
-Cursor > Claude order (Pi's marker is `PI_CODING_AGENT`); the hooks
-(`host_detect.py`) and the engine (`channels.py`) both delegate to it, so there
-is one table. An unknown host has no native channel and keeps
+and `CREW_HOST=pi` selects the Pi host, where every seat (Claude seats included)
+runs external. With no override, detection applies `host_policy.py`'s marker
+tables in Pi > Codex > Claude order (Pi's marker is `PI_CODING_AGENT`); the
+engine (`channels.py`) delegates to it, so there is one table. An unknown host
+has no native channel and keeps
 Claude seats external. The override is process-local: it and every other host or
 session identity name (`child_env.IDENTITY_ENV_NAMES`) are scrubbed before EVERY
 external provider child, version and capability probes included, so nested crew
@@ -81,7 +79,7 @@ multiagent/
 ├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
 ├── seats.py             # The seat CATALOG loader: reads shipped `seats.toml`, merges the user's config layers per-seat-per-key, exposes merged_catalog()/merged_panels()/seat_spec()/task_seats()/group_tokens()/premium_off_seats() + PROVIDER_KINDS + the SeatSpec dataclass
 ├── seats.toml           # DATA: the shipped seat + panel catalog (`[seats.<name>]` rows, `[panels]` rosters); merged with the project/harness/shared config layers. The one place a built-in model seat is declared
-├── config.py            # THREE layers memoized per path (project `.crew/config.toml`, the current host's hand-written `~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml` (none on a Cursor or unknown host), shared `~/.crew-config.toml`) as `ConfigLayer` rows + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); project>harness>shared>builtin; every per-file warning names its file (`(config file: <path>)`), while the merged-catalog sweep warnings judge the folded result and name none; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
+├── config.py            # THREE layers memoized per path (project `.crew/config.toml`, the current host's hand-written `~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml` (none on an unknown host), shared `~/.crew-config.toml`) as `ConfigLayer` rows + per-key validating getters (default_panel, [debate].panel, [dispatch].seat, [dispatch].timeout, dispatch_provider_options for the per-provider `[dispatch.<kind>]` write-mode options validated per layer against each provider's DISPATCH_OPTIONS declaration, [panels] roster) + `raw_layers()` feeding seats.py's per-seat resolution (per-seat tuning + `available` live on `SeatSpec`, not here); project>harness>shared>builtin; every per-file warning names its file (`(config file: <path>)`), while the merged-catalog sweep warnings judge the folded result and name none; pure leaf, no cli/providers import; parses with stdlib tomllib (the 3.11 floor the `crew` dispatcher asserts)
 ├── render.py            # side-by-side panel + --json rendering (the faithful projection + raw-fallback)
 ├── findings.py          # PURE parser + complete-linkage grouping + grouped-digest renderer (no I/O, no model calls, never raises); powers `collect --group`
 └── providers/
@@ -650,8 +648,8 @@ Key contracts (do NOT regress):
 - Three-layer config (env retired): tuning lives in up to THREE TOML files, highest
   first: project `.crew/config.toml`, the CURRENT host's harness file
   (`~/.claude/crew-config.toml` on a Claude host, `~/.codex/crew-config.toml` on a
-  Codex host, `~/.pi/crew-config.toml` on a Pi host; a Cursor or unknown host has
-  none, and another host's file is never read), and shared `~/.crew-config.toml`
+  Codex host, `~/.pi/crew-config.toml` on a Pi host; an unknown host has none,
+  and another host's file is never read), and shared `~/.crew-config.toml`
   (`config.py`, `raw_layers()`, memoized per path). The harness file is hand-written: nothing creates it (`scaffold-config`
   still targets the shared or project file), and `crew doctor`'s `config` census
   shows which layers this host reads and which loaded. Every per-file config
@@ -755,8 +753,7 @@ Run its tests with `python plugins/crew/scripts/tests/test-multiagent.py`.
 
 ### Hook I/O Pattern
 
-All hooks follow the same logical pattern, with the entry scripts routing the
-final output through a host-conditional `_emit` seam:
+All hooks follow the same pattern:
 
 ```python
 #!/usr/bin/env python3
@@ -777,15 +774,12 @@ def main():
     else:
         result = HookResult.allow()
 
-    # 4. Output through the host-aware entry-script seam
-    _emit(result)
+    # 4. Output JSON
+    print(result.to_json())
 
 if __name__ == "__main__":
     main()
 ```
-
-`to_json()` is the Claude output shape. The shipped entry scripts' `_emit`
-helpers select it or the Cursor shape after host detection.
 
 Debug aid: session-start calls `models.record_hook_payload_keys("SessionStart", data)` right after the stdin parse. The Stop entry calls it exactly once in `main()`'s `finally` after mutation; with `CREW_HOOK_DEBUG` set non-empty it appends top-level KEY NAMES, plus the stop event's whitelisted payload values and post-mutation `crew.*` values, to `.crew/hook-payload-keys.txt`. An `(empty)` suffix marks an empty/null value. The file grows unbounded while the gate is set and is swept by neither session-start cleanup nor `crew swab` (truncate it manually).
 
@@ -836,8 +830,7 @@ result = SessionStartResult.with_context("""
 [Build Loop Active]
 Task: fix the auth bug
 """)
-# The entry script routes through its host-conditional _emit helper.
-_emit(result)  # to_json() is the Claude output shape
+print(result.to_json())
 ```
 
 ### build_plugin_guidance: CREW_VERBOSE gating, and what does NOT belong here
@@ -1079,14 +1072,6 @@ HookResult.allow_with_diagnostic("…") # {"systemMessage": "..."} (loud allow)
 HookResult.block("Must continue")    # {"decision": "block", "reason": "..."}
 ```
 
-On a Cursor host, the corresponding output adapters are:
-
-```python
-HookResult.block("Must continue")    # {"followup_message": "..."}
-HookResult.allow_with_diagnostic("…") # {} plus the diagnostic on stderr
-SessionStartResult.with_context("...") # {"additional_context": "..."}
-```
-
 > **Do NOT emit `{"continue": false}` to block a Stop.** A two-layer live
 > smoke proved it INERT for blocking — Claude Code honors it as a
 > HARD-STOP directive (the child session terminated at the first stop
@@ -1263,8 +1248,7 @@ print(json.dumps({"message": "[Build Loop Active] Task: X"}))
 ✅ **Use `additionalContext` via SessionStartResult**
 ```python
 result = SessionStartResult.with_context("[Build Loop Active] Task: X")
-# The entry script routes through its host-conditional _emit helper.
-_emit(result)  # to_json() is the Claude output shape
+print(result.to_json())
 ```
 
 ---

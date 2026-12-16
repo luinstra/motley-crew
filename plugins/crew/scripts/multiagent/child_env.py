@@ -7,7 +7,6 @@ import os
 from host_policy import (
     CLAUDE_HOST_MARKERS,
     CODEX_HOST_MARKERS,
-    CURSOR_HOST_MARKERS,
     PI_HOST_MARKERS,
 )
 
@@ -17,7 +16,6 @@ from host_policy import (
 IDENTITY_ENV_NAMES = frozenset({
     *CLAUDE_HOST_MARKERS,
     *CODEX_HOST_MARKERS,
-    *CURSOR_HOST_MARKERS,
     *PI_HOST_MARKERS,
     "AI_AGENT",
     "CLAUDE_CODE_CHILD_SESSION",
@@ -34,7 +32,7 @@ IDENTITY_ENV_NAMES = frozenset({
     "CODEX_SESSION_ID",
     "CREW_DELEGATED_CHILD",
     "CREW_HOST",
-    # Cursor's agent-shell identity, scrubbed even while its marker table is empty.
+    # A Cursor agent shell's own identity; a provider child must not inherit it.
     "CURSOR_AGENT",
     "CURSOR_CONVERSATION_ID",
     "CURSOR_INVOKED_AS",

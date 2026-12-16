@@ -22,7 +22,7 @@ tuning (``[dispatch.<kind>]``, keys declared by each provider class's
     codebase now derives from, state layer and review engine alike),
   * harness   the CURRENT host's own user file, ``~/.claude/crew-config.toml``,
     ``~/.codex/crew-config.toml`` or ``~/.pi/crew-config.toml`` (the host is
-    ``channels.current_host()``; a Cursor or unknown host has no harness file,
+    ``channels.current_host()``; an unknown host has no harness file,
     and another host's file is never read), and
   * shared    ``~/.crew-config.toml`` (resolved against ``$HOME`` via
     ``Path.home()``).

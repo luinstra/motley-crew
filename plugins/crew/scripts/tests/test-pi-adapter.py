@@ -37,7 +37,6 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 CREW = SCRIPT_DIR.parent / "crew"
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import host_detect  # noqa: E402
 import host_policy  # noqa: E402
 import pi_context  # noqa: E402
 from multiagent import channels, config  # noqa: E402
@@ -210,7 +209,7 @@ def one_json(stdout: str):
 
 
 def test_host_precedence():
-    log_section("host detection: Pi > Codex > Cursor > Claude")
+    log_section("host detection: Pi > Codex > Claude")
     warnings = []
 
     def detect(env):
@@ -234,9 +233,8 @@ def test_host_precedence():
           "None", repr(channels.native_channel("pi")))
 
     with mock.patch.dict(os.environ, all_markers, clear=True):
-        both = (host_detect.detect_host(), channels.current_host())
-    check("hook-side and engine-side detection agree on a Pi env",
-          both == ("pi", "pi"), "('pi', 'pi')", repr(both))
+        host = channels.current_host()
+    check("engine current_host resolves pi from a Pi env", host == "pi", "pi", repr(host))
 
 
 def test_child_env_strips_pi_names():

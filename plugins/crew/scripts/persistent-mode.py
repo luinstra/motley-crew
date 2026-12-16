@@ -9,7 +9,6 @@ Generic todo continuation is handled by Claude Code natively.
 # Anything below the marketplace's 3.11 floor is UNSUPPORTED, but must be
 # GRACEFUL: allow + loud diagnostic, never a silent crash and never
 # functional persistence. Diagnostic channels: stderr + systemMessage (allow-side).
-# The systemMessage fallback is Claude-shaped and inert on Cursor by design; stderr remains the carrier there.
 import json
 import sys
 
@@ -53,7 +52,6 @@ from models import (
     LOAD_FUTURE_SCHEMA,
 )
 from state_discovery import find_session_state_file, is_active_value
-from host_detect import detect_host
 
 # The parsed Stop payload, for the fail-open handler (which runs outside main()
 # and would otherwise have nothing to say about the fire that failed).
@@ -61,23 +59,12 @@ _HOOK_INPUT: StopInput = StopInput()
 _LAST_EMIT: str | None = None
 
 
-def _emit(result: HookResult) -> bool:
-    """Emit one host-specific result, defaulting to Claude on detector errors."""
+def _emit(result: HookResult) -> None:
+    """Print one hook result, recording its decision for the debug aid."""
     global _LAST_EMIT
-    # "followup" names the stop-coercion decision; Claude serializes it as decision:block, while the value is host-neutral and the shape is not.
+    # "followup" names the stop-coercion decision, serialized as decision:block.
     _LAST_EMIT = "allow" if result.continue_ else "followup"
-    try:
-        is_cursor = detect_host() == "cursor"
-    except Exception:
-        is_cursor = False
-    print(result.to_cursor_json() if is_cursor else result.to_json())
-    return is_cursor
-
-
-def _emit_allow_diagnostic(diagnostic: str) -> None:
-    """Emit an allow-side diagnostic on stdout and, for Cursor, stderr."""
-    if _emit(HookResult.allow_with_diagnostic(diagnostic)):
-        print(diagnostic, file=sys.stderr)
+    print(result.to_json())
 
 
 def _corrupt_block_message(loop_file: Path, disposition: str) -> str:
@@ -137,13 +124,13 @@ def _handle_load_status(loop_file: Path, status: str):
                 loop_file.unlink()
                 disposition = "deleted"
             except OSError:
-                _emit_allow_diagnostic(_corrupt_block_message(loop_file, "stuck"))
+                _emit(HookResult.allow_with_diagnostic(_corrupt_block_message(loop_file, "stuck")))
                 return True
         _emit(HookResult.block(_corrupt_block_message(loop_file, disposition)))
         return True
     if status == LOAD_FUTURE_SCHEMA:
         # Refuse to touch: bytes untouched, loud diagnostic, allow stop.
-        _emit_allow_diagnostic(_future_schema_diagnostic(loop_file))
+        _emit(HookResult.allow_with_diagnostic(_future_schema_diagnostic(loop_file)))
         return True
     return False
 
@@ -601,7 +588,7 @@ To exit early: `/crew:cancel-measure-twice`""",
 
 
 def _fail_open(diag: str) -> None:
-    """Allow the stop with a host-appropriate loud diagnostic.
+    """Allow the stop, LOUDLY (stderr + systemMessage), never silently.
 
     `stop_hook_active` is the one fact the payload carries about the failing fire:
     it says whether this Stop was already being continued by a hook, i.e. whether

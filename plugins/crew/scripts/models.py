@@ -212,14 +212,6 @@ class HookResult:
             result["systemMessage"] = self.system_message
         return json.dumps(result)
 
-    def to_cursor_json(self) -> str:
-        """Serialize this result using Cursor's stop-hook contract."""
-        # Dropping systemMessage is deliberate: Cursor has no documented equivalent.
-        result: dict[str, Any] = {}
-        if not self.continue_ and self.reason is not None:
-            result["followup_message"] = self.reason
-        return json.dumps(result)
-
     @classmethod
     def allow(cls, message: Optional[str] = None) -> "HookResult":
         """Create a result that allows the action to continue."""
@@ -253,13 +245,6 @@ class SessionStartResult:
                 "hookEventName": "SessionStart",
                 "additionalContext": self.additional_context,
             }
-        return json.dumps(result)
-
-    def to_cursor_json(self) -> str:
-        """Serialize this result using Cursor's session-start contract."""
-        result: dict[str, Any] = {}
-        if self.additional_context:
-            result["additional_context"] = self.additional_context
         return json.dumps(result)
 
     @classmethod

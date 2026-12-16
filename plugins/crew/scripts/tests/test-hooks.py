@@ -202,115 +202,21 @@ def main():
                  '{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "restored context"}}',
                  _ctx_json)
 
-    _cursor_block = json.loads(HookResult.block("stop reason").to_cursor_json())
-    _cursor_allow = json.loads(HookResult.allow_with_diagnostic("diagnostic").to_cursor_json())
-    _cursor_context = json.loads(
-        SessionStartResult.with_context("cursor context").to_cursor_json()
-    )
-    if (_cursor_block == {"followup_message": "stop reason"}
-            and _cursor_allow == {}
-            and _cursor_context == {"additional_context": "cursor context"}):
-        log_pass("Cursor serializers emit followup, allow, and additional_context shapes")
-    else:
-        log_fail(
-            "Cursor serializers emit followup, allow, and additional_context shapes",
-            "Cursor-native JSON shapes",
-            repr((_cursor_block, _cursor_allow, _cursor_context)),
-        )
-
-    import host_detect as _host_detect
-    import host_policy as _host_policy
     from multiagent import channels as _channels
 
-    from unittest import mock as _mock
-
-    def _both_hosts(env):
-        # Hook-side detect_host() and engine-side current_host() read os.environ.
-        with _mock.patch.dict(os.environ, env, clear=True):
-            return _host_detect.detect_host(), _channels.current_host()
-
-    _host_matrix = (
-        ({"CREW_HOST": "CuRsOr"}, "cursor"),
-        ({"CREW_HOST": "CoDeX"}, "codex"),
-        ({"CREW_HOST": "claude"}, "claude"),
-        ({"CREW_HOST": "invalid"}, "unknown"),
-        ({"CODEX_THREAD_ID": "1", "CLAUDECODE": "1"}, "codex"),
-        ({"CLAUDECODE": "1"}, "claude"),
-        ({}, "unknown"),
-    )
-    _matrix_results = [_both_hosts(env) for env, _ in _host_matrix]
-    if all(got == (expected, expected)
-           for got, (_env, expected) in zip(_matrix_results, _host_matrix)):
-        log_pass("hook detect_host and engine current_host agree across the precedence matrix")
-    else:
-        log_fail("hook detect_host and engine current_host agree across the precedence matrix",
-                 "matching host names", repr(_matrix_results))
-
     _marker_owners = [
-        (module.__name__, name)
-        for module in (_host_detect, _channels)
-        for name in vars(module)
+        (_channels.__name__, name)
+        for name in vars(_channels)
         if name.endswith("HOST_MARKERS")
     ]
-    _engine_free = all(
-        "import multiagent" not in (SCRIPT_DIR / name).read_text()
-        and "from multiagent" not in (SCRIPT_DIR / name).read_text()
-        for name in ("host_detect.py", "host_policy.py")
-    )
-    if not _marker_owners and _engine_free:
-        log_pass("host_policy owns the only marker tables, and the hook side is engine-free")
+    if not _marker_owners:
+        log_pass("host_policy owns the only marker tables")
     else:
-        log_fail("host_policy owns the only marker tables, and the hook side is engine-free",
-                 "no marker table outside host_policy; no multiagent import",
-                 repr((_marker_owners, _engine_free)))
-
-    _saved_cursor_markers = _host_policy.CURSOR_HOST_MARKERS
-    try:
-        _host_policy.CURSOR_HOST_MARKERS = ("CURSOR_SESSION_MARKER",)
-        _cursor_marker_hosts = _both_hosts({"CURSOR_SESSION_MARKER": "1"})
-    finally:
-        _host_policy.CURSOR_HOST_MARKERS = _saved_cursor_markers
-    if _cursor_marker_hosts == ("cursor", "cursor"):
-        log_pass("host detectors agree when cursor markers are populated")
-    else:
-        log_fail("host detectors agree when cursor markers are populated",
-                 "both detectors return cursor", repr(_cursor_marker_hosts))
+        log_fail("host_policy owns the only marker tables",
+                 "no marker table outside host_policy", repr(_marker_owners))
 
     _session_start_script = SCRIPT_DIR / "session-start.py"
     _persistent_script = SCRIPT_DIR / "persistent-mode.py"
-    with tempfile.TemporaryDirectory() as _cursor_emit_dir:
-        _cursor_emit_root = Path(_cursor_emit_dir)
-        _cursor_emit_crew = _cursor_emit_root / ".crew"
-        _cursor_emit_crew.mkdir()
-        (_cursor_emit_crew / "build-state.json").write_text(
-            '{"active": true, "task": "cursor emit", "schema": 3}'
-        )
-        _session_cursor = run_script(
-            _session_start_script,
-            json.dumps({"directory": str(_cursor_emit_root)}),
-            extra_env={"CREW_HOST": "cursor"},
-        )
-        _stop_cursor = run_script(
-            _persistent_script,
-            json.dumps({"directory": str(_cursor_emit_root), "session_id": "s1"}),
-            extra_env={"CREW_HOST": "cursor"},
-        )
-        try:
-            _session_cursor_obj = json.loads(_session_cursor)
-            _stop_cursor_obj = json.loads(_stop_cursor)
-        except json.JSONDecodeError:
-            _session_cursor_obj = {}
-            _stop_cursor_obj = {}
-        if ("additional_context" in _session_cursor_obj
-                and "hookSpecificOutput" not in _session_cursor_obj
-                and "followup_message" in _stop_cursor_obj
-                and "decision" not in _stop_cursor_obj):
-            log_pass("both hook entry scripts emit Cursor shapes under CREW_HOST=cursor")
-        else:
-            log_fail("both hook entry scripts emit Cursor shapes under CREW_HOST=cursor",
-                     "additional_context and followup_message only",
-                     repr((_session_cursor_obj, _stop_cursor_obj)))
-
     with tempfile.TemporaryDirectory() as _claude_emit_dir:
         _claude_emit_root = Path(_claude_emit_dir)
         _claude_emit_crew = _claude_emit_root / ".crew"
@@ -321,12 +227,10 @@ def main():
         _session_claude = run_script(
             _session_start_script,
             json.dumps({"directory": str(_claude_emit_root)}),
-            extra_env={"CREW_HOST": "claude"},
         )
         _stop_claude = run_script(
             _persistent_script,
             json.dumps({"directory": str(_claude_emit_root), "session_id": "s1"}),
-            extra_env={"CREW_HOST": "claude"},
         )
         try:
             _session_claude_obj = json.loads(_session_claude)
@@ -335,18 +239,16 @@ def main():
             _session_claude_obj = {}
             _stop_claude_obj = {}
         if ("hookSpecificOutput" in _session_claude_obj
-                and "additional_context" not in _session_claude_obj
                 and _stop_claude_obj.get("decision") == "block"
-                and "followup_message" not in _stop_claude_obj
                 and _session_claude == SessionStartResult.with_context(
                     _session_claude_obj["hookSpecificOutput"]["additionalContext"]
                 ).to_json()
                 and _stop_claude == HookResult.block(
                     _stop_claude_obj["reason"]
                 ).to_json()):
-            log_pass("Claude host hook stdout keeps the existing JSON bytes")
+            log_pass("hook entry stdout keeps the existing JSON bytes")
         else:
-            log_fail("Claude host hook stdout keeps the existing JSON bytes",
+            log_fail("hook entry stdout keeps the existing JSON bytes",
                      "Claude serializer bytes and legacy keys",
                      repr((_session_claude_obj, _stop_claude_obj)))
 
@@ -667,49 +569,9 @@ def main():
     )
     _persistent_module = importlib.util.module_from_spec(_persistent_spec)
     _persistent_spec.loader.exec_module(_persistent_module)
-    _session_spec = importlib.util.spec_from_file_location(
-        "session_start_fail_open_test", SCRIPT_DIR / "session-start.py"
-    )
-    _session_module = importlib.util.module_from_spec(_session_spec)
-    _session_spec.loader.exec_module(_session_module)
 
-    def _raise_detect_host():
-        raise RuntimeError("host detection failed")
-
-    _saved_persistent_detect = _persistent_module.detect_host
-    _saved_session_detect = _session_module.detect_host
-    _fail_stop_stdout = io.StringIO()
-    _fail_session_stdout = io.StringIO()
-    try:
-        _persistent_module.detect_host = _raise_detect_host
-        _session_module.detect_host = _raise_detect_host
-        with contextlib.redirect_stdout(_fail_stop_stdout):
-            _persistent_module._emit(HookResult.block("fallback reason"))
-        with contextlib.redirect_stdout(_fail_session_stdout):
-            _session_module._emit(SessionStartResult.with_context("fallback context"))
-    finally:
-        _persistent_module.detect_host = _saved_persistent_detect
-        _session_module.detect_host = _saved_session_detect
-    _fail_stop_obj = json.loads(_fail_stop_stdout.getvalue())
-    _fail_session_obj = json.loads(_fail_session_stdout.getvalue())
-    _fail_open_ok = (
-        _fail_stop_obj == {"decision": "block", "reason": "fallback reason"}
-        and "followup_message" not in _fail_stop_obj
-        and _fail_session_obj == {
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": "fallback context",
-            }
-        }
-        and "additional_context" not in _fail_session_obj
-    )
-    if _fail_open_ok:
-        log_pass("host detector failure falls back to Claude shapes in both hook entries")
-    else:
-        log_fail("host detector failure falls back to Claude shapes in both hook entries",
-                 "Claude decision/reason and hookSpecificOutput.additionalContext",
-                 repr((_fail_stop_obj, _fail_session_obj)))
-
+    # A corrupt state file that can be neither renamed nor deleted (e.g. a
+    # read-only .crew) must allow the stop with the diagnostic, never block forever.
     class _StuckStatePath:
         name = "build-state.json"
 
@@ -722,32 +584,24 @@ def main():
         def unlink(self):
             raise OSError("delete blocked")
 
-    _cursor_diag_stdout = io.StringIO()
-    _cursor_diag_stderr = io.StringIO()
-    _saved_detect = _persistent_module.detect_host
+    _stuck_stdout = io.StringIO()
+    with contextlib.redirect_stdout(_stuck_stdout):
+        _persistent_module._handle_load_status(
+            _StuckStatePath(), _persistent_module.LOAD_CORRUPT
+        )
     try:
-        _persistent_module.detect_host = lambda: "cursor"
-        with (contextlib.redirect_stdout(_cursor_diag_stdout),
-              contextlib.redirect_stderr(_cursor_diag_stderr)):
-            _persistent_module._handle_load_status(
-                _StuckStatePath(), _persistent_module.LOAD_CORRUPT
-            )
-            _persistent_module._handle_load_status(
-                Path("future-schema.json"), _persistent_module.LOAD_FUTURE_SCHEMA
-            )
-    finally:
-        _persistent_module.detect_host = _saved_detect
-    _cursor_diag_ok = (
-        _cursor_diag_stdout.getvalue() == "{}\n{}\n"
-        and "corrupt JSON" in _cursor_diag_stderr.getvalue()
-        and "newer crew version" in _cursor_diag_stderr.getvalue()
-    )
-    if _cursor_diag_ok:
-        log_pass("Cursor allow diagnostics stay in stderr for corrupt and future state")
+        _stuck_obj = json.loads(_stuck_stdout.getvalue())
+    except json.JSONDecodeError:
+        _stuck_obj = {}
+    _stuck_msg = _stuck_obj.get("systemMessage", "") if isinstance(_stuck_obj, dict) else ""
+    if (set(_stuck_obj) == {"systemMessage"}
+            and "corrupt JSON" in _stuck_msg
+            and "could not be set aside or deleted" in _stuck_msg):
+        log_pass("unremovable corrupt state allows the stop with the corrupt-state systemMessage")
     else:
-        log_fail("Cursor allow diagnostics stay in stderr for corrupt and future state",
-                 "two {} stdout results and both diagnostics on stderr",
-                 repr((_cursor_diag_stdout.getvalue(), _cursor_diag_stderr.getvalue())))
+        log_fail("unremovable corrupt state allows the stop with the corrupt-state systemMessage",
+                 "only systemMessage, naming corrupt JSON and the stuck file",
+                 repr(_stuck_stdout.getvalue()))
 
     _recorder_calls = []
     _saved_read_hook_input = _persistent_module.read_hook_input
@@ -769,49 +623,6 @@ def main():
     else:
         log_fail("persistent-mode recorder runs once when the hook body raises",
                  "one recorder call", repr(_recorder_calls))
-
-    log_section("Cursor hook configuration and agents dir")
-    _cursor_hooks_path = PROJECT_DIR / "hooks" / "cursor-hooks.json"
-    try:
-        _cursor_hooks = json.loads(_cursor_hooks_path.read_text(encoding="utf-8"))
-        _session_hooks = _cursor_hooks["hooks"]["sessionStart"]
-        _stop_hooks = _cursor_hooks["hooks"]["stop"]
-        _hook_config_ok = (
-            _cursor_hooks.get("version") == 1
-            and set(_cursor_hooks.get("hooks", {})) == {"sessionStart", "stop"}
-            and len(_session_hooks) == 1
-            and _session_hooks[0] == {
-                "command": "python3 ./scripts/session-start.py",
-                "timeout": 10,
-            }
-            and len(_stop_hooks) == 1
-            and _stop_hooks[0] == {
-                "command": "python3 ./scripts/persistent-mode.py",
-                "timeout": 5,
-                "loop_limit": 3,
-            }
-            and all(not hook["command"].startswith("${CLAUDE_PLUGIN_ROOT}")
-                    for hook in (_session_hooks + _stop_hooks))
-        )
-    except (OSError, KeyError, TypeError, json.JSONDecodeError) as _exc:
-        _hook_config_ok = False
-        _cursor_hooks = repr(_exc)
-    if _hook_config_ok:
-        log_pass("Cursor hook manifest pins python3 commands and 10/5 second timeouts")
-    else:
-        log_fail("Cursor hook manifest pins python3 commands and 10/5 second timeouts",
-                 "sessionStart=10, stop=5, loop_limit=3", repr(_cursor_hooks))
-
-    # The probe fixtures were temporary: the manifest's agents dir must exist
-    # (its .gitkeep) and ship NO subagent definitions.
-    _agents_cursor_md = sorted((PROJECT_DIR / "agents-cursor").glob("*.md"))
-    if (not _agents_cursor_md
-            and (PROJECT_DIR / "agents-cursor" / ".gitkeep").is_file()):
-        log_pass("agents-cursor ships no subagent definitions (dir retained via .gitkeep)")
-    else:
-        log_fail("agents-cursor ships no subagent definitions (dir retained via .gitkeep)",
-                 "empty agents-cursor with .gitkeep",
-                 repr(_agents_cursor_md))
 
     # Global-state isolation: every subprocess env pins HOME to _NEUTRAL_HOME
     # (see _neutral_env), so the scripts under test can never read from — or

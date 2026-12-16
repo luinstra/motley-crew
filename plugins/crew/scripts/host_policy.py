@@ -1,7 +1,5 @@
-"""The one host-detection policy, shared by the hook entry points and the engine.
-
-Stdlib-only: the hooks import it without loading the engine.
-"""
+"""The one host-detection policy, shared by the engine's channel resolver and the
+provider child env."""
 
 from collections.abc import Callable, Mapping
 
@@ -14,18 +12,17 @@ CODEX_HOST_MARKERS: tuple[str, ...] = (
     "CODEX_THREAD_ID",
     "CODEX_SANDBOX_NETWORK_DISABLED",
 )
-CURSOR_HOST_MARKERS: tuple[str, ...] = ()
 # Pi sets this in its own process env, so every child of a Pi session sees it.
 PI_HOST_MARKERS: tuple[str, ...] = ("PI_CODING_AGENT",)
 CLAUDE_HOST_MARKERS: tuple[str, ...] = (
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
 )
-KNOWN_HOSTS = ("claude", "codex", "cursor", "pi")
+KNOWN_HOSTS = ("claude", "codex", "pi")
 
 
 def detect_host(env: Mapping[str, str], warn: Callable[[str, str], None]) -> str:
-    """Resolve ``CREW_HOST`` first, else markers in Pi > Codex > Cursor > Claude order.
+    """Resolve ``CREW_HOST`` first, else markers in Pi > Codex > Claude order.
 
     Empty-valued markers count as absent. ``warn(key, message)`` reports an
     invalid override. A Claude or Codex session launched from inside Pi
@@ -46,7 +43,6 @@ def detect_host(env: Mapping[str, str], warn: Callable[[str, str], None]) -> str
     for host, markers in (
         ("pi", PI_HOST_MARKERS),
         ("codex", CODEX_HOST_MARKERS),
-        ("cursor", CURSOR_HOST_MARKERS),
         ("claude", CLAUDE_HOST_MARKERS),
     ):
         if any(env.get(marker) for marker in markers):
