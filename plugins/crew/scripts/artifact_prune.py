@@ -26,20 +26,16 @@ from pathlib import Path
 
 from state_discovery import is_active_value, is_loop_state_file
 from multiagent.review_runs import (
+    MINTED_RUN_ID_RE,
+    OLD_MINTED_RUN_ID_RE,
     POINTER_NAME,
     RUN_JSON_NAME,
+    is_run_id,
     read_pointer_run_id,
+    read_run_json,
     session_segment,
+    verify_run_record,
 )
-
-# This MUST track what review_runs mints, NOT the permissive shared RUN_ID_RE.
-# `mint_identity` returns "run-" + sha256(spec)[:12]: the prefix plus EXACTLY 12
-# lowercase hex chars. The engine-wide `rounds.RUN_ID_RE` (`run-[A-Za-z0-9_-]+`)
-# is a TRAVERSAL guard shared with debate rounds, not an identity: it also admits
-# `run-scratch` and `run-my_notes`, names a user can park under .crew/reviews/ and
-# the engine never mints. A destructive sweep validates against the mint, not a
-# guard. If review_runs ever changes the truncation length or charset, change this.
-MINTED_RUN_DIR_RE = re.compile(r"^run-[0-9a-f]{12}$")
 
 # Coarse debate-dir ownership heuristic: a `run-` or `YYYYMMDD-HHMMSS` PREFIX. This
 # is a LOOSE prefix match, not proof the engine minted the name (it also admits a
@@ -54,6 +50,10 @@ DEBATE_DIR_RE = re.compile(r"^(run-|\d{8}-\d{6})")
 # Review runs carry NO age (the human reads the orphan list); debates keep this
 # 1-day age contract.
 DEBATE_STALE_SECONDS = 86400
+
+# A run.json larger than this is never read: session start walks these records
+# unattended, and a real one is a few KB at most.
+RUN_JSON_MAX_BYTES = 1 << 20
 
 REVIEWS_SUBDIR = "reviews"
 DEBATES_SUBDIR = "debates"
@@ -163,7 +163,7 @@ def live_run_keys(crew_dir: Path) -> set:
         if not is_active_value(data.get("active", False)):
             continue
         run_id = data.get("run_id")
-        if not isinstance(run_id, str) or not MINTED_RUN_DIR_RE.match(run_id):
+        if not is_run_id(run_id):
             continue
         keys.add((session_segment(data.get("session_id") or ""), run_id))
     return keys
@@ -195,6 +195,46 @@ def pointer_protected_keys(reviews_root: Path) -> set:
     return keys
 
 
+def _minted_run_dir(entry: Path) -> bool:
+    """True only when ``entry`` is provably a run dir review-prep minted.
+
+    A destructive sweep validates against the mint, never against the permissive
+    run-id traversal guard (which also admits names a user parks here). Two mints
+    exist:
+
+    - ``run-<12 hex>`` (the earlier one): the exact name plus a present
+      ``run.json`` (presence, not contents: an unreadable record still means crew
+      wrote the dir). Such a record cannot verify under the current mint.
+    - ``<label>-<8 hex>``: that generic shape also fits a hand-made
+      ``notes-cafe1234``, so the name proves nothing. The dir counts only when its
+      ``run.json`` is a regular file (a symlink to another run's record proves
+      nothing) within ``RUN_JSON_MAX_BYTES`` that verifies and derives exactly
+      this name.
+
+    Anything short of a clean proof answers False, so one bad record never stops
+    the enumeration.
+    """
+    name = entry.name
+    if OLD_MINTED_RUN_ID_RE.fullmatch(name):
+        try:
+            return (entry / RUN_JSON_NAME).is_file()
+        except OSError:
+            return False
+    if not MINTED_RUN_ID_RE.fullmatch(name):
+        return False
+    run_json = entry / RUN_JSON_NAME
+    # Broad on purpose: the record is untrusted on-disk JSON, read by an
+    # unattended caller, and a hostile one can raise well beyond ReviewRunError.
+    try:
+        info = os.lstat(run_json)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > RUN_JSON_MAX_BYTES:
+            return False
+        verify_run_record(read_run_json(entry), expected_run_id=name, source=run_json)
+    except Exception:
+        return False
+    return True
+
+
 def _review_runs_under(
     session_dir: Path,
     segment: str,
@@ -206,11 +246,10 @@ def _review_runs_under(
 
     ``segment`` is the sanitized session id these dirs were minted under (the empty
     string for the FLAT sessionless layout, whose run dirs sit at the reviews root).
-    A dir is prunable only when ALL hold: its name matches the EXACT mint grammar;
-    it is a real dir (not a symlink, and its resolved path stays inside reviews/);
-    it holds a present ``run.json`` marker file (presence, not contents: an
-    unreadable record still means crew wrote the dir); and its run id is NOT in
-    ``protected`` (named by an active loop OR by a current-run pointer).
+    A dir is prunable only when ALL hold: it is a real dir (not a symlink, and its
+    resolved path stays inside reviews/); ``_minted_run_dir`` proves review-prep
+    minted it; and its run id is NOT in ``protected`` (named by an active loop OR
+    by a current-run pointer).
 
     ``with_sizes=False`` keeps every validation but SKIPS the ``dir_size`` walk and
     records ``bytes=0``: a count-only caller (the session-start reporter) needs the
@@ -218,16 +257,14 @@ def _review_runs_under(
     start. Exact sizing stays the default for the attended swab.
     """
     out: list[Prunable] = []
-    for entry in session_dir.glob("run-*"):
-        if not own_dir(entry) or not MINTED_RUN_DIR_RE.match(entry.name):
+    try:
+        entries = list(session_dir.iterdir())
+    except OSError:
+        return out
+    for entry in entries:
+        if not own_dir(entry) or not _resolved_within(entry, reviews_root):
             continue
-        if not _resolved_within(entry, reviews_root):
-            continue
-        run_json = entry / RUN_JSON_NAME
-        try:
-            if not run_json.is_file():
-                continue
-        except OSError:
+        if not _minted_run_dir(entry):
             continue
         if (segment, entry.name) in protected:
             continue
@@ -352,8 +389,8 @@ def prunable_pi_recipes(crew_dir: Path, now: float) -> list[Prunable]:
 def _drop_nested(items: list[Prunable]) -> list[Prunable]:
     """Drop any candidate whose resolved path is nested under another candidate.
 
-    The engine never mints a run dir inside another run dir, but a hand-planted
-    ``run-<hex>/run-<hex>`` would be enumerated once by the flat pass (the parent)
+    The engine never mints a run dir inside another run dir, but a hand-planted run
+    dir nested in another would be enumerated once by the flat pass (the parent)
     and once by the parent-as-session pass (the child): the child's bytes would be
     counted twice, and a ``--yes`` that rmtree'd the parent would then hit a missing
     child and log a spurious removal error (a false failure now that swab exits

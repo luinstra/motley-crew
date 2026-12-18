@@ -7216,7 +7216,7 @@ def test_review_prep():
         staged = tdp / prep_path if prep_path else tdp / "missing"
         # prompt_path is anchored absolute now (crew_base()/.crew/reviews); the
         # traversal id still COLLAPSES to a single child dir "x" under the base.
-        contained_prefix = str(tdp.resolve() / ".crew" / "reviews" / "x" / "run-")
+        contained_prefix = str(tdp.resolve() / ".crew" / "reviews" / "x" / "plan-plan-")
         check("review-prep traversal session id is CONTAINED (sanitized under .crew/reviews/x/)",
               trav.returncode == 0 and staged.is_file()
               and prep_path.startswith(contained_prefix)
@@ -7367,7 +7367,7 @@ def test_review_prep():
         _write_plan(Path(td))
         proc, obj = _prep(["--session-id", "bo"], td)
         staged = (Path(td) / obj["prompt_path"]) if obj and obj.get("prompt_path") else None
-        bo_prefix = str(Path(td).resolve() / ".crew" / "reviews" / "bo" / "run-")
+        bo_prefix = str(Path(td).resolve() / ".crew" / "reviews" / "bo" / "plan-plan-")
         check("review-prep both --panel and --seats omitted + no config -> built-in 'full' (subprocess AND task seats)",
               proc.returncode == 0 and obj is not None
               and obj["subprocess_seats"] == ["astra", "sol", "luna", "gemini", "cursor-auto", "cursor-composer"]
@@ -17036,10 +17036,10 @@ def test_review_runs():
     a, dig = review_runs.mint_identity(**BASE_KW)
     b, dig2 = review_runs.mint_identity(**BASE_KW)
     check("mint_identity is deterministic", a == b and dig == dig2, a, b)
-    check("mint_identity: run_id truncates the FULL digest and matches RUN_ID_RE",
-          bool(rounds.RUN_ID_RE.match(a)) and a == "run-" + dig[:12]
-          and len(dig) == 64,
-          "run-<digest[:12]> + 64-hex digest", f"{a} / {len(dig)}")
+    check("mint_identity: run_id is the label plus the FULL digest's first 8 hex",
+          bool(review_runs.MINTED_RUN_ID_RE.fullmatch(a))
+          and a == "plan-plan-" + dig[:8] and len(dig) == 64,
+          "plan-plan-<digest[:8]> + 64-hex digest", f"{a} / {len(dig)}")
     variants = {
         "content": {**BASE_KW, "target_sha256": _hl.sha256(b"other").hexdigest()},
         "spec": {**BASE_KW, "target_spec": "other.md"},
@@ -17142,7 +17142,7 @@ def test_review_runs():
         _refuses("tampered run_id field", lambda x: x.update(
             run_id="run-000000000000"))
         # Tampered stored digest alone: the full-digest comparison catches a
-        # truncation collision even when the 12-hex prefix would match.
+        # truncation collision even when the run id's 8-hex suffix would match.
         _refuses("tampered identity_digest field", lambda x: x.update(
             identity_digest=dig[:12] + "f" * 52))
         # Restore the good record, then a resume still works after the refusals.
@@ -17443,6 +17443,9 @@ def test_replay_spec():
               t1.replay_spec == str(p) and t2.kind == t1.kind == "plan"
               and _hash(t1) == _hash(t2),
               str(p), t1.replay_spec)
+        check("run_label of a plan replay_spec is plan-plan",
+              review_runs.run_label(t1.replay_spec) == "plan-plan",
+              "plan-plan", review_runs.run_label(t1.replay_spec))
 
     with tempfile.TemporaryDirectory() as td:
         _init_repo(td)
@@ -17460,6 +17463,9 @@ def test_replay_spec():
               t1.replay_spec == "branch" and t2.descriptor == t1.descriptor
               and _hash(t1) == _hash(t2) and t1.content.strip(),
               "branch", t1.replay_spec)
+        check("run_label of the branch replay_spec is branch",
+              review_runs.run_label(t1.replay_spec) == "branch",
+              "branch", review_runs.run_label(t1.replay_spec))
 
         # commit, resolved FROM a short sha: the spec must pin the full sha
         t1 = targets.resolve(feat[:7], cwd=td)
@@ -17467,6 +17473,9 @@ def test_replay_spec():
         check("commit replay_spec pins the FULL sha; round-trips to same kind + hash",
               t1.replay_spec == f"commit:{feat}" and _hash(t1) == _hash(t2),
               f"commit:{feat}", t1.replay_spec)
+        check("run_label of a commit replay_spec is commit-<7 of the sha>",
+              review_runs.run_label(t1.replay_spec) == f"commit-{feat[:7]}",
+              f"commit-{feat[:7]}", review_runs.run_label(t1.replay_spec))
 
         # range, given as branch names: the spec must pin BOTH endpoints to shas
         t1 = targets.resolve("main..feat", cwd=td)
@@ -17474,6 +17483,9 @@ def test_replay_spec():
         check("range replay_spec pins both endpoints to shas; round-trips",
               t1.replay_spec == f"{head}..{feat}" and _hash(t1) == _hash(t2),
               f"{head}..{feat}", t1.replay_spec)
+        check("run_label of a range replay_spec is diff-<7>-<7>",
+              review_runs.run_label(t1.replay_spec) == f"diff-{head[:7]}-{feat[:7]}",
+              f"diff-{head[:7]}-{feat[:7]}", review_runs.run_label(t1.replay_spec))
 
         # working-tree (dirty), and auto NEVER survives as a spec
         (Path(td) / "a.txt").write_text("hello\ndirty\n")
@@ -17482,6 +17494,9 @@ def test_replay_spec():
         check("working-tree replay_spec == 'working-tree'; round-trips",
               t1.replay_spec == "working-tree" and _hash(t1) == _hash(t2),
               "working-tree", t1.replay_spec)
+        check("run_label of the working-tree replay_spec is working-tree",
+              review_runs.run_label(t1.replay_spec) == "working-tree",
+              "working-tree", review_runs.run_label(t1.replay_spec))
         ta = targets.resolve("auto", cwd=td)
         check("auto resolves to a CONCRETE replay_spec (never 'auto')",
               ta.replay_spec == "working-tree" and ta.replay_spec != "auto",
@@ -17494,6 +17509,75 @@ def test_replay_spec():
         t = targets.resolve("working-tree", cwd=td)
         check("unborn-repo working-tree replay_spec == 'working-tree'",
               t.replay_spec == "working-tree", "working-tree", t.replay_spec)
+
+
+# =============================================================================
+# Run ids: the label table, the traversal guard, the pointer grammar
+# =============================================================================
+
+def test_run_label_and_guard():
+    log_section("run ids: label table, traversal guard, pointer grammar")
+    from multiagent import review_runs  # noqa: E402
+
+    a40, b40 = "a1" * 20, "b2" * 20
+    cases = [
+        ("plan.md", "plan-plan"),
+        ("/abs/dir/My Plan.md", "plan-my-plan"),
+        ("Spaced Under_score CAPS.md", "plan-spaced-under-score-caps"),
+        # 42 chars slugged; the 40-char cut lands on the hyphen, which is stripped.
+        ("x" * 39 + "-yy.md", "plan-" + "x" * 39),
+        ("éè日.md", "plan-plan"),
+        ("plan-readable-names.md", "plan-readable-names"),
+        ("Plan-Foo.md", "plan-foo"),
+        ("plan-plan-x.md", "plan-plan-x"),
+        ("plan-.md", "plan-plan"),
+        ("planning.md", "plan-planning"),
+        ("working-tree", "working-tree"),
+        ("branch", "branch"),
+        ("repo:" + a40, "repo"),
+        ("commit:" + a40, "commit-" + a40[:7]),
+        ("commit:", "commit"),
+        (f"{a40}..{b40}", f"diff-{a40[:7]}-{b40[:7]}"),
+        (f"{a40}...{b40}", f"diff-{a40[:7]}-{b40[:7]}"),
+        ("", "diff-target"),
+        (None, "diff-target"),
+        (["plan.md"], "diff-target"),
+    ]
+    for spec, want in cases:
+        got = review_runs.run_label(spec)
+        check(f"run_label({spec!r:.40}) == {want!r}", got == want, want, got)
+        check(f"run_label({spec!r:.40}) yields a minted-grammar id with no / or .",
+              bool(review_runs.MINTED_RUN_ID_RE.fullmatch(got + "-" + "0" * 8))
+              and "/" not in got and "." not in got,
+              "fullmatch, no / or .", got)
+
+    # --- traversal guard ---------------------------------------------------
+    minted = "plan-plan-0a1b2c3d"
+    for ok in (minted, "run-abc"):
+        try:
+            got = review_runs.validate_run_id(ok)
+            check(f"validate_run_id accepts {ok!r}", got == ok, ok, got)
+        except review_runs.ReviewRunError as exc:
+            check(f"validate_run_id accepts {ok!r}", False, "accepted", str(exc))
+    for bad in ("../../x", "a/b-12345678", "plan-x.y-12345678", "Plan-x-12345678",
+                "plan-x-1234567", "plan-x-12345678\n", "run-abc\n", ""):
+        try:
+            review_runs.validate_run_id(bad)
+            check(f"validate_run_id rejects {bad!r}", False, "ReviewRunError", "accepted")
+        except review_runs.ReviewRunError as exc:
+            check(f"validate_run_id rejects {bad!r}", "invalid run-id" in str(exc),
+                  "invalid run-id", str(exc))
+
+    # --- pointer grammar -----------------------------------------------------
+    with tempfile.TemporaryDirectory() as td:
+        d = Path(td)
+        for rid, want in ((minted, minted), ("run-abc123def456", "run-abc123def456"),
+                          ("plan-x.y-12345678", None), ("run-abc\n", None)):
+            (d / review_runs.POINTER_NAME).write_text(
+                json.dumps({"run_id": rid}), encoding="utf-8")
+            got = review_runs.read_pointer_run_id(d)
+            check(f"read_pointer_run_id({rid!r}) -> {want!r}", got == want,
+                  repr(want), repr(got))
 
 
 # =============================================================================
@@ -17807,7 +17891,7 @@ def test_run_scoped_reviews():
             ["review-prep", "plan.md", "--seats", "sol", "--task-seats", "opus",
              "--session-id", "../../esc"], cwd=td, timeout=30)
         hobj = json.loads(hostile_sid.stdout) if hostile_sid.returncode == 0 else {}
-        esc_prefix = str(tdp.resolve() / ".crew" / "reviews" / "esc" / "run-")
+        esc_prefix = str(tdp.resolve() / ".crew" / "reviews" / "esc" / "plan-plan-")
         check("hostile session id stays contained for the whole run-dir layout",
               hostile_sid.returncode == 0
               and hobj.get("run_dir", "").startswith(esc_prefix)
@@ -20676,9 +20760,9 @@ def test_run_identity_freeze():
         seat_signatures=seat_signatures,
     )
     check(
-        "mint_identity golden run_id is unchanged",
-        run_id == "run-b8e1d22c034a",
-        "run-b8e1d22c034a",
+        "golden run_id pin",
+        run_id == "plan-plan-b8e1d22c",
+        "plan-plan-b8e1d22c",
         run_id,
     )
     check(
@@ -20907,12 +20991,14 @@ def main():
     test_review_runs()
     test_run_identity_freeze()
     test_replay_spec()
+    test_run_label_and_guard()
     test_run_scoped_reviews()
     test_collect_run_scoped()
     test_wait()
     test_signal()
     test_quorum_header()
     test_swab()
+    test_swab_minted_runs()
     test_swab_reanchor_guard()
     test_crew_base_phantom_prevention()
     test_crew_base_spaced_root()
@@ -21650,6 +21736,205 @@ def test_swab():
         check("swab --yes prunes nothing through a symlinked .crew root "
               "(out-of-tree run intact)", real_run.exists(),
               "run intact", "followed/deleted")
+
+
+def _mint_swab_run(parent: Path, content: str, spec: str = "plan.md") -> Path:
+    """A real run dir as review-prep mints it: the name ``mint_identity``
+    derives and a ``run.json`` written by ``write_run_json_once``."""
+    from multiagent import review_runs as _rr
+    tsha = _rr.sha256_text(content)
+    sigs = {"sol": {"kind": "subprocess", "provider": "codex", "model": "m"}}
+    rid, digest = _rr.mint_identity(target_sha256=tsha, target_spec=spec,
+                                    target_base="", seat_signatures=sigs)
+    d = parent / rid
+    d.mkdir(parents=True)
+    _rr.write_run_json_once(d, {
+        "run_id": rid, "identity_digest": digest, "target_sha256": tsha,
+        "target_spec": spec, "target_base": "", "seat_signatures": sigs})
+    return d
+
+
+def _swab_names(project, **kw):
+    """Run swab --json, returning ``(rc, names, stderr)``; an exception out of
+    swab becomes rc=None with the exception text, so a failure is a check."""
+    try:
+        rc, out, err = _swab_run(project, as_json=True, **kw)
+    except Exception as exc:  # noqa: BLE001
+        return None, set(), f"{type(exc).__name__}: {exc}"
+    key = "removed" if kw.get("yes") else "prunable"
+    return rc, {i["name"] for i in json.loads(out)[key]}, err
+
+
+def test_swab_minted_runs():
+    log_section("swab: the labelled run-id mint, proven by its record")
+    from multiagent import review_runs as _rr
+    import artifact_prune as _ap
+
+    # --- orphans in a session folder and under the flat root ---
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        reviews = td / ".crew" / "reviews"
+        sess = reviews / "sess1"
+        orphan = _mint_swab_run(sess, "orphan")
+        flat = _mint_swab_run(reviews, "flat")
+        scratch = td / "scratch"
+        other = _mint_swab_run(scratch, "other")
+
+        keep = []
+        # A minted-shape name with no run.json.
+        d = sess / "plan-norecord-0a1b2c3d"
+        d.mkdir()
+        keep.append(d)
+        # With an empty record.
+        d = sess / "plan-empty-0a1b2c3d"
+        d.mkdir()
+        (d / "run.json").write_text("{}")
+        keep.append(d)
+        # A valid record whose run_id names another run.
+        d = sess / "plan-plan-0a1b2c3d"
+        d.mkdir()
+        shutil.copy(other / "run.json", d / "run.json")
+        keep.append(d)
+        # A self-consistent record from another run, relabelled to this name: its
+        # fields derive the other run's id, not this one.
+        d = sess / "plan-plan-1a2b3c4d"
+        d.mkdir()
+        rec = json.loads((other / "run.json").read_text())
+        rec["run_id"] = d.name
+        (d / "run.json").write_text(json.dumps(rec))
+        keep.append(d)
+        # A minted record whose target_spec became a list (stored digest kept).
+        d = _mint_swab_run(sess, "respecced")
+        rec = json.loads((d / "run.json").read_text())
+        rec["target_spec"] = ["plan.md"]
+        (d / "run.json").write_text(json.dumps(rec))
+        keep.append(d)
+        # A record that would verify, padded past the size cap, is never read.
+        d = _mint_swab_run(sess, "oversized")
+        with open(d / "run.json", "a", encoding="utf-8") as fh:
+            fh.write(" " * _ap.RUN_JSON_MAX_BYTES)
+        keep.append(d)
+        # A hand-made name that only fits the generic shape.
+        d = sess / "notes-cafe1234"
+        d.mkdir()
+        (d / "run.json").write_text('{"note": "mine"}')
+        keep.append(d)
+        # A symlink named like the minted run it points at.
+        link = sess / other.name
+        os.symlink(str(other), str(link))
+
+        rc, names, err = _swab_names(td)
+        check("swab lists the session and flat labelled orphans, nothing else",
+              rc == 0 and names == {orphan.name, flat.name},
+              str({orphan.name, flat.name}), f"rc={rc} names={names} err={err[:200]}")
+        rc, names, err = _swab_names(td, yes=True)
+        check("swab --yes removes exactly the two labelled orphans",
+              rc == 0 and names == {orphan.name, flat.name}
+              and not orphan.exists() and not flat.exists(),
+              "both removed", f"rc={rc} names={names} err={err[:200]}")
+        for d in keep:
+            check(f"{d.name} is not a minted run and survives --yes", d.is_dir(),
+                  "present", "deleted")
+        check("a symlink named like a minted run survives --yes, target intact",
+              link.is_symlink() and (other / "run.json").is_file(),
+              "link + target present", "followed/deleted")
+
+    # --- untrusted records: never listed, never stop the enumeration ---
+    hostile = {
+        "mixed-key seat_signatures": lambda name: json.dumps({
+            "run_id": name, "target_sha256": "a" * 64, "identity_digest": "b" * 64,
+            "target_spec": "plan.md", "seat_signatures": [["sol", {}], [1, {}]]}),
+        "lone-surrogate target_spec": lambda name: json.dumps({
+            "run_id": name, "target_sha256": "a" * 64, "identity_digest": "b" * 64,
+            "target_spec": "\ud800", "seat_signatures": {}}),
+        # Just under the size cap, so the parse itself overflows and must fail safely.
+        "a run.json nested 500,000 deep": lambda name: "[" * 500000 + "]" * 500000,
+    }
+    for label, body in hostile.items():
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            sess = td / ".crew" / "reviews" / "sess1"
+            orphan = _mint_swab_run(sess, "orphan")
+            bad = sess / "plan-hostile-0a1b2c3d"
+            bad.mkdir()
+            (bad / "run.json").write_text(body(bad.name), encoding="utf-8")
+            rc, names, err = _swab_names(td)
+            check(f"{label}: swab exits 0, lists only the valid orphan",
+                  rc == 0 and names == {orphan.name} and "Traceback" not in err,
+                  str({orphan.name}), f"rc={rc} names={names} err={err[:200]}")
+            rc, names, err = _swab_names(td, yes=True)
+            check(f"{label}: --yes removes the orphan and leaves the record's dir",
+                  rc == 0 and names == {orphan.name} and bad.is_dir()
+                  and not orphan.exists(),
+                  "orphan removed, hostile dir kept", f"rc={rc} names={names}")
+
+    # The boundary rule itself: any exception from the proof means "not prunable".
+    with tempfile.TemporaryDirectory() as td:
+        valid = _mint_swab_run(Path(td), "valid")
+        check("_minted_run_dir proves a valid labelled run", _ap._minted_run_dir(valid),
+              "True", "False")
+        saved = _ap.verify_run_record
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("boom")
+        _ap.verify_run_record = _boom
+        try:
+            try:
+                got = _ap._minted_run_dir(valid)
+            except Exception as exc:  # noqa: BLE001
+                got = f"raised {type(exc).__name__}"
+        finally:
+            _ap.verify_run_record = saved
+        check("_minted_run_dir answers False when the proof raises anything",
+              got is False, "False", repr(got))
+
+    # --- a run.json symlinked to another session's valid record proves nothing ---
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        reviews = td / ".crew" / "reviews"
+        real = _mint_swab_run(reviews / "sessA", "shared")
+        fake = reviews / "sessB" / real.name
+        fake.mkdir(parents=True)
+        os.symlink(str(real / "run.json"), str(fake / "run.json"))
+        rc, out, err = _swab_run(td, as_json=True)
+        listed = [Path(i["path"]).parent.name for i in json.loads(out)["prunable"]]
+        check("swab lists the real run but not its symlinked-record look-alike",
+              rc == 0 and listed == ["sessA"], "['sessA']", f"rc={rc} listed={listed}")
+        rc, out, err = _swab_run(td, yes=True, as_json=True)
+        removed = [i["path"] for i in json.loads(out)["removed"]]
+        check("swab --yes removes only the real run, the look-alike survives",
+              rc == 0 and len(removed) == 1 and not real.exists() and fake.is_dir(),
+              "real removed, look-alike kept", f"rc={rc} removed={removed}")
+
+    # --- protection: an active loop and a pointer each shield a labelled run ---
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        crew = td / ".crew"
+        reviews = crew / "reviews"
+        live = _mint_swab_run(reviews / "sessL", "live")
+        (crew / "build-state-sessL.json").write_text(json.dumps(
+            {"active": True, "run_id": live.name, "session_id": "sessL"}))
+        pointed = _mint_swab_run(reviews / "sessP", "pointed")
+        (reviews / "sessP" / _rr.POINTER_NAME).write_text(
+            json.dumps({"run_id": pointed.name}))
+        orphan = _mint_swab_run(reviews / "sessP", "orphan")
+        rc, names, err = _swab_names(td)
+        check("labelled runs named by an active loop or a pointer are protected",
+              rc == 0 and names == {orphan.name},
+              str({orphan.name}), f"rc={rc} names={names}")
+        rc, names, err = _swab_names(td, yes=True)
+        check("protected labelled runs survive --yes, the orphan beside them goes",
+              rc == 0 and live.exists() and pointed.exists() and not orphan.exists(),
+              "live + pointed kept", f"rc={rc} names={names}")
+
+    # --- drop_dangling_pointer handles the labelled grammar ---
+    with tempfile.TemporaryDirectory() as td:
+        sess = Path(td) / "sessD"
+        sess.mkdir()
+        (sess / _rr.POINTER_NAME).write_text(json.dumps({"run_id": "plan-plan-0a1b2c3d"}))
+        _ap.drop_dangling_pointer(sess, {"plan-plan-0a1b2c3d"})
+        check("drop_dangling_pointer drops a pointer naming a removed labelled run",
+              not (sess / _rr.POINTER_NAME).exists(), "pointer gone", "dangling")
 
 
 if __name__ == "__main__":

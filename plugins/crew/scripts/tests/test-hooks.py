@@ -3014,6 +3014,38 @@ def main():
                 log_fail("report_stale_artifacts is silent when there are no candidates (non-vacuity)",
                          "empty string", repr(_clean_report))
 
+            # A labelled run id (the current mint) is counted, and a hostile record
+            # beside it neither counts nor breaks the count.
+            from multiagent import review_runs as rr
+            lb_crew_dir = test_path / "report-labelled" / ".crew"
+            lb_sess = lb_crew_dir / "reviews" / "sess1"
+            lb_tsha = rr.sha256_text("labelled")
+            lb_sigs = {"sol": {"kind": "subprocess", "provider": "codex", "model": "m"}}
+            lb_id, lb_digest = rr.mint_identity(
+                target_sha256=lb_tsha, target_spec="plan.md", target_base="",
+                seat_signatures=lb_sigs)
+            lb_run = lb_sess / lb_id
+            lb_run.mkdir(parents=True)
+            rr.write_run_json_once(lb_run, {
+                "run_id": lb_id, "identity_digest": lb_digest, "target_sha256": lb_tsha,
+                "target_spec": "plan.md", "target_base": "", "seat_signatures": lb_sigs})
+            _lb_report = report_stale_artifacts(lb_crew_dir)
+            lb_bad = lb_sess / "plan-hostile-0a1b2c3d"
+            lb_bad.mkdir()
+            (lb_bad / "run.json").write_text(json.dumps({
+                "run_id": lb_bad.name, "target_sha256": "a" * 64,
+                "identity_digest": "b" * 64, "target_spec": "plan.md",
+                "seat_signatures": [["sol", {}], [1, {}]]}))
+            try:
+                _lb_report2 = report_stale_artifacts(lb_crew_dir)
+            except Exception as exc:  # noqa: BLE001
+                _lb_report2 = f"raised {type(exc).__name__}: {exc}"
+            if "1 stale crew artifact(s)" in _lb_report and _lb_report2 == _lb_report:
+                log_pass("report_stale_artifacts counts a labelled orphan, unmoved by a hostile record")
+            else:
+                log_fail("report_stale_artifacts counts a labelled orphan, unmoved by a hostile record",
+                         "'1 stale crew artifact(s)' twice", f"{_lb_report!r} / {_lb_report2!r}")
+
             # --- The OBSERVABLE hook output: main() must ride the swab notice on
             # the SessionStart additionalContext channel (not stderr), since that is
             # the only carrier a successful hook reliably delivers. The notice

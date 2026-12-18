@@ -9,7 +9,9 @@ seat results:
         prompt-*.txt       staged seat prompts (subprocess + Task seats)
         <seat>.json        per-seat results, stamped with the run identity
 
-``run_id = "run-" + sha256(canonical review spec)[:12]``. The spec covers the
+``run_id = <label> + "-" + sha256(canonical review spec)[:8]``. The label
+(``run_label``) names what was reviewed and comes from the replayable target
+spec alone; it is never hashed. The spec covers the
 FULL content hash AND the review inputs (replayable target spec, base, and a
 per-seat execution signature: ``{name: {kind, provider, model}}`` for
 subprocess seats, ``{name: {kind, model}}`` for Task seats), so the same bytes
@@ -17,7 +19,8 @@ reviewed with a different plan path, base, panel, provider, or model pin is a
 DIFFERENT run by construction, while a re-prep of an identical spec lands on
 the same dir and resumes. The truncated id is
 only a directory name: everything that COUNTS a result validates the full
-``target_sha256`` stamp, never the id alone.
+``target_sha256`` stamp, never the id alone. Runs minted before the label
+carry ``run-<12 hex>``; that form stays a valid run id.
 
 Like ``rounds.py`` this module never spawns a model or builds a prompt. It owns
 the identity math, the on-disk layout, the reviews-subdir session sanitization
@@ -37,11 +40,27 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-# One run-id grammar for debates AND review runs: the `run-` prefix marks a run
-# dir for cleanup targeting, and the charset admits no `/` or `.`, so a hostile
-# --run-id can never escape the reviews dir (path-traversal guard).
+# The debate run-id guard (`run-[A-Za-z0-9_-]+`): its charset admits no `/` or
+# `.`, so a hostile --run-id can never escape the reviews dir.
 from multiagent.rounds import RUN_ID_RE
 from state_discovery import crew_base  # the ONE `.crew` root resolver (leaf, no cycle)
+
+RUN_ID_HEX = 8
+# What review-prep mints: `<label>-<8 hex>`. Always used with fullmatch (a `$`
+# anchor would admit a trailing newline).
+MINTED_RUN_ID_RE = re.compile(rf"[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{{{RUN_ID_HEX}}}")
+# The earlier mint, `run-<12 hex>`, kept so swab still recognizes those runs.
+OLD_MINTED_RUN_ID_RE = re.compile(r"run-[0-9a-f]{12}")
+
+
+def is_run_id(value) -> bool:
+    """The traversal guard: a minted id or the debate guard's `run-` form,
+    either way no `/`, no `.` and no trailing newline."""
+    # The `run-` form stays valid: old pointers and loop state still carry it,
+    # and swab protection reads them.
+    return isinstance(value, str) and bool(
+        MINTED_RUN_ID_RE.fullmatch(value) or RUN_ID_RE.fullmatch(value)
+    )
 
 
 def _default_base() -> str:
@@ -106,9 +125,10 @@ def validate_run_id(run_id: str) -> str:
     A valid run-id has no path separators, so it can only ever name a single
     child directory of the reviews dir.
     """
-    if not run_id or not RUN_ID_RE.match(run_id):
+    if not is_run_id(run_id):
         raise ReviewRunError(
-            f"invalid run-id {run_id!r}; must match {RUN_ID_RE.pattern} "
+            f"invalid run-id {run_id!r}; must be a minted id "
+            f"({MINTED_RUN_ID_RE.pattern}) or match {RUN_ID_RE.pattern} "
             "(no path separators, the traversal guard)"
         )
     return run_id
@@ -130,6 +150,38 @@ def sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _slug(text: str, fallback: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40].strip("-")
+    return s or fallback
+
+
+def run_label(target_spec) -> str:
+    """The readable half of a run id, from the replayable target spec alone.
+
+    Total by design: ``recompute_identity`` feeds it a ``target_spec`` read from
+    an on-disk ``run.json``, and swab reaches that path unattended, so a
+    non-string or empty spec yields ``diff-target`` rather than raising. Each
+    branch matches a replay spec shape ``targets.resolve`` produces.
+    """
+    spec = target_spec if isinstance(target_spec, str) else ""
+    if spec.endswith(".md"):
+        stem = os.path.basename(spec)[:-3]
+        # One leading `plan-` is dropped, so `plan-foo.md` reads `plan-foo`,
+        # not `plan-plan-foo`.
+        if stem[:5].lower() == "plan-":
+            stem = stem[5:]
+        return "plan-" + _slug(stem, "plan")
+    if spec in ("working-tree", "branch"):
+        return spec
+    if spec.startswith("repo:"):
+        return "repo"
+    if spec.startswith("commit:"):
+        return _slug("commit-" + spec[len("commit:"):][:7], "commit")
+    # A pinned range is two 40-hex SHAs: show 7 of each, not one cut SHA.
+    joined = "-".join(part[:7] for part in re.split(r"\.{2,3}", spec))
+    return "diff-" + _slug(joined, "target")
+
+
 def mint_identity(
     *,
     target_sha256: str,
@@ -149,9 +201,10 @@ def mint_identity(
     old identity.
     The map is keyed by name and the encoding sorts keys, so seat ORDER never
     splits an identity. ``identity_digest`` is the FULL sha256 of the canonical
-    spec; ``run_id`` truncates it for the dir name only, and the resume check
-    compares the full digest so a truncation collision can never adopt a
-    foreign manifest.
+    spec; ``run_id`` is ``run_label(target_spec)`` plus the digest's first
+    ``RUN_ID_HEX`` chars, a dir name only (the label is never hashed). The
+    resume check compares the full digest, so a truncation collision refuses
+    rather than adopting a foreign manifest.
     """
     spec = {
         "target_sha256": target_sha256,
@@ -163,7 +216,7 @@ def mint_identity(
         spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False
     )
     digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    return "run-" + digest[:12], digest
+    return f"{run_label(target_spec)}-{digest[:RUN_ID_HEX]}", digest
 
 
 def recompute_identity(record: dict) -> tuple[str, str]:
@@ -600,7 +653,7 @@ def read_pointer_run_id(reviews_d: Path) -> str | None:
     except (OSError, ValueError):
         return None
     rid = data.get("run_id") if isinstance(data, dict) else None
-    if not isinstance(rid, str) or not RUN_ID_RE.match(rid):
+    if not is_run_id(rid):
         return None
     return rid
 

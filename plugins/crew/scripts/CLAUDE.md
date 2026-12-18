@@ -73,7 +73,7 @@ multiagent/
 ├── prompts.py           # THE single prompt builder: build_prompt(target,*,seat_role,mode,prior_round,inline) — review + discuss; council()
 ├── targets.py           # resolve a plan .md or git diff target (working-tree/branch/repo/range A..B/commit/auto; `commit` diffs its first parent, git's empty tree for a root commit, and refuses a shallow boundary; `repo`/`all` = the whole repository at HEAD as an empty-tree diff, committed only, `.crew/` excluded, pinned as `repo:<sha>`; untracked files as new-file diffs)
 ├── rounds.py            # debate run lifecycle: run-id (+traversal guard), run-dir, question.md, round-NN.md read/write, prior-rounds concat. NO model calls.
-├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
+├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs; run id `<label>-<8 hex>`, the label read from the target spec by `run_label`), the run-id grammar (`is_run_id`: the minted form or the older `run-` form), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
 ├── continuations.py     # exact provider conversation chain records: safe paths, binding validation, atomic 0600 writes, sibling locks, invalidation, and ordered classification. NO provider/CLI imports.
 ├── channels.py          # Per-host channel table, capability seam, and seat execution resolver
 ├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
@@ -208,7 +208,12 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   `artifact_prune.collect_prunable` and exiting nonzero if any delete failed. A
   `--yes` from a terminal `.crew` cwd with no `CLAUDE_PROJECT_DIR` is refused
   because the resolver's re-anchored artifact root is only a guess; dry-run still
-  lists the candidates. A review run is protected while an active loop OR a
+  lists the candidates. A review run dir is a candidate only in one of two
+  shapes: the older `run-<12 hex>` name with a `run.json` present, or a
+  `<label>-<8 hex>` name whose `run.json` is a regular file that verifies and
+  derives that very name (the name alone proves nothing, since a hand-made
+  `notes-cafe1234` fits it; an unreadable or hostile record is skipped, never
+  fatal). A review run is protected while an active loop OR a
   current-run pointer names it (no age threshold); debates prune by the existing
   staleness rule. A Pi recipe (`kind: "pi-recipe"`) is a regular file directly
   under `.crew/` named exactly `pi-recipe-<review|debate|build|measure-twice>-<session>.md`
@@ -440,7 +445,11 @@ Key contracts (do NOT regress):
   EXECUTION SIGNATURE for every seat: kind + resolved provider + model for subprocess seats, kind +
   model for Task seats (no subprocess provider). A panel change, a kind flip, a
   `[seats.<name>].via`/`provider` execution-key flip, or a `[seats.<name>].model` change on EITHER seat kind mints a new
-  run; write-once `run.json` carrying
+  run. The `run_id` is `<label>-<8 hex>`: a label read from the replayable target spec alone
+  (`plan-<stem>`, `working-tree`, `branch`, `repo`, `commit-<7>`, `diff-<7>-<7>`, never hashed) plus
+  the first 8 hex of the identity digest. `plan-<stem>` drops one leading `plan-` from the stem
+  (`plan-foo.md` gives `plan-foo`), and a non-string or empty spec gives `diff-target`. A different
+  identity under the same name refuses at mint (remove the older run dir and re-prep); write-once `run.json` carrying
   the full `identity_digest`; frozen snapshot `target.md`/`target.diff`; the
   `current-run.json` pointer as a launch-time handoff), stages the shared subprocess prompt AND one
   prompt per Task seat against the SNAPSHOT, and PRINTS `{prompt_path, subprocess_seats, task_seats,
@@ -1334,13 +1343,14 @@ The `session-start.py` hook cleans up stale state files on every session start:
     holds (a concurrent sweep may have reaped it and a writer re-created it).
 
 **Review-run + debate dirs and Pi recipes: REPORTED, never deleted here.** `session-start` no
-longer `rmtree`s review-run dirs (`.crew/reviews/<session>/run-*`) or stale debate
+longer `rmtree`s review-run dirs (`.crew/reviews/<session>/<run_id>/`) or stale debate
 dirs (`.crew/debates/`), and it never removes an aged `.crew/pi-recipe-*.md`:
 destructive removal of the user's disk from an unattended
 hook was the wrong venue. Instead `report_stale_artifacts` enumerates the orphans
 through the ONE shared `artifact_prune.collect_prunable` finder (the same list
-`crew swab` acts on, with the same active-loop / current-run-pointer protections
-and mint-grammar/symlink guards) and RETURNS a single terse line that `main()`
+`crew swab` acts on, with the same active-loop / current-run-pointer protections,
+the same two-shape minted-run proof and symlink guards, and the same rule that a
+hostile `run.json` is skipped, never fatal) and RETURNS a single terse line that `main()`
 rides on the SessionStart `additionalContext` channel (a successful hook's only
 reliably-delivered carrier, not stderr). It enumerates count-only
 (`with_sizes=False`), so the notice names the orphan COUNT + the `crew swab` hint

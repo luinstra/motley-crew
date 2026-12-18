@@ -462,7 +462,9 @@ also REFUSES (exit 2, deletes nothing) when run from a terminal `.crew` cwd with
 `CLAUDE_PROJECT_DIR` unset: the project root is only a guess there, so cd back to
 the project root or set the env var (the dry-run listing still works). A review
 run is protected while an active loop or a current-run pointer names it, and
-plans and loop state are never in scope, so swab only ever removes stale
+swab leaves a `<label>-<8 hex>` run folder alone when its `run.json` is corrupt,
+unreadable, oversized, or does not verify against the folder's name. Plans and loop state
+are never in scope, so swab only ever removes stale
 review/debate debris and aged Pi recipe copies. `--json` emits the machine payload (`prunable`, `removed`,
 `failed`, `total_bytes`).
 
