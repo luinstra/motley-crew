@@ -1150,7 +1150,11 @@ still counts nothing but its own fires. A Stop hook cannot observe a revision
 round, and a round field with no honest writer would be a frozen `Round 1/N`
 lie on every surface that printed it. The budget the loop actually runs on is
 `stop_fires`/`max_stop_fires` plus elapsed-vs-`deadline_minutes`, and that is
-what `crew state show`, the nudge, and the SessionStart banner report.
+what `crew state show`, the nudge, and the SessionStart banner report. The
+build and measure-twice recipes also read the round: at `round=3` or higher a
+REVISE with any [BLOCKING] (or a REJECT) is handed to the user
+(after `await`) instead of starting another revision. That limit is recipe
+text (the command files and the verbose Stop-hook nudge), not an engine bound.
 
 ## Stop hook: the loop contract (do NOT regress)
 

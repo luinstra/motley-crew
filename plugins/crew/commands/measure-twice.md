@@ -422,14 +422,26 @@ failed: <per-seat diagnostics>`.
 | Verdict | Action |
 |---------|--------|
 | **APPROVED** (quorum MET) | `record-verdict mt APPROVED`, then complete the loop (see below) |
-| **REVISE with any [BLOCKING]** | `record-verdict mt REVISE`, then update the plan for the findings triage kept, then re-review |
+| **REVISE with any [BLOCKING]** | At `round=3` or higher, follow the round limit below instead. Otherwise `record-verdict mt REVISE`, then update the plan for the findings triage kept, then re-review |
 | **REVISE with only [MINOR]** (quorum MET) | `record-verdict mt REVISE --minor-only`, then complete the loop |
-| **REJECT** | `record-verdict mt REJECT`, then fundamentally rethink approach, create new plan, re-review |
+| **REJECT** | At `round=3` or higher, follow the round limit below instead. Otherwise `record-verdict mt REJECT`, then fundamentally rethink approach, create new plan, re-review |
 | **Quorum NOT MET**, or any completion advisory (plan drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats only as 3c.5's single relaunch (same `--run-id`, never a second), or complete with `--force` ONLY on the user's say-so |
 | **Zero usable seats** (all-failed branch of 3d) | `record-verdict mt FAILED`, then report the per-seat diagnostics |
 
+**Round limit.** Before recording a REVISE with any [BLOCKING], or a REJECT,
+check the round:
+`"${CLAUDE_PLUGIN_ROOT}/crew" state show mt --session-id <session-id>` prints
+`round=<n>`. At `round=3` or higher, three revision rounds have already run,
+so neither record the verdict nor revise the plan. Run `await` (the command
+under "Pause for the human" above), then give the user the open findings and
+let them decide: another round (record that verdict and revise the plan as
+below), completion with those findings set aside (record
+`REVISE --minor-only`, then use the round-limit reason under "Completing the
+Loop"), or `/crew:cancel-measure-twice`.
+
 **Record the verdict through the engine before acting on it** (an unrecorded
-verdict leaves the loop unfinishable):
+verdict leaves the loop unfinishable; the round limit above is the one case
+that waits for the user first):
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" state record-verdict mt <APPROVED|REVISE|REJECT|FAILED> [--minor-only] --session-id <session-id>
@@ -482,7 +494,10 @@ refused there.
    When the completion required `--force`, the `--reason` must name that:
    `--reason "Completion forced over advisories"` (matching the Stop-hook
    nudge); a seat `[BLOCKING]` triage set aside is named too (`"Panel approved;
-   triage set aside a BLOCKING"`); a clean completion keeps `"Panel approved"`.
+   triage set aside a BLOCKING"`); a completion the user chose at the round
+   limit uses
+   `--reason "Round limit: user completed with open BLOCKING findings set aside"`;
+   a clean completion keeps `"Panel approved"`.
 
 2. **Final minor pass, unreviewed** (the loop is already closed). If triage
    kept fixes, spawn the **advisor agent** once, its prompt naming

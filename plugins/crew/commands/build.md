@@ -511,12 +511,23 @@ verdict follows the triaged findings; the final summary names why any seat
 | ----------------------------------- | ---------------------------------------------------------------------------- |
 | **APPROVED** (quorum MET)           | `record-verdict bl APPROVED`, then complete the loop (Step 4)                |
 | **REVISE with only [MINOR]** (quorum MET) | `record-verdict bl REVISE --minor-only`, then complete the loop (Step 4) |
-| **REVISE with any [BLOCKING]**      | `record-verdict bl REVISE`, then re-delegate to executor with the issues (below), then return to Step 2 |
+| **REVISE with any [BLOCKING]**      | At `round=3` or higher, follow the round limit below instead. Otherwise `record-verdict bl REVISE`, then re-delegate to executor with the issues (below), then return to Step 2 |
 | **Quorum NOT MET**, or any completion advisory (target drift, pointer divergence) | A completing `record-verdict` exits 3 and records NOTHING: the loop CANNOT certify WITHOUT the user's explicit `--force`. Surface the advisory; relaunch pending seats only as Step 2c.5's single relaunch (same `--run-id`, never a second), or complete with `--force` ONLY on the user's say-so |
 | **Zero usable seats** (all-failed synthesis in Step 2c.5) | `record-verdict bl FAILED`, then report the per-seat diagnostics |
 
+**Round limit.** Before recording a REVISE with any [BLOCKING], or a REJECT,
+check the round:
+`"${CLAUDE_PLUGIN_ROOT}/crew" state show bl --session-id <session-id>` prints
+`round=<n>`. At `round=3` or higher, three revision rounds have already
+run, so neither record the verdict nor re-delegate. Run `await` (the command
+under "Pause for the human" above), then give the user the open findings and
+let them decide: another round (record that verdict and re-delegate as below),
+completion with those findings set aside (record `REVISE --minor-only`, then
+use the round-limit reason in Step 4), or `/crew:cancel-build`.
+
 **Record the verdict through the engine before acting on it** (an unrecorded
-verdict leaves the loop unfinishable):
+verdict leaves the loop unfinishable; the round limit above is the one case
+that waits for the user first):
 
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/crew" state record-verdict bl <APPROVED|REVISE|REJECT|FAILED> [--minor-only] --session-id <session-id>
@@ -581,7 +592,10 @@ refused there.
    When the completion required `--force`, the `--reason` must name that:
    `--reason "Completion forced over advisories"` (matching the Stop-hook
    nudge); a seat `[BLOCKING]` triage set aside is named too (`"Panel approved;
-   triage set aside a BLOCKING"`); a clean completion keeps `"Panel approved"`.
+   triage set aside a BLOCKING"`); a completion the user chose at the round
+   limit uses
+   `--reason "Round limit: user completed with open BLOCKING findings set aside"`;
+   a clean completion keeps `"Panel approved"`.
 
 2. **Final minor pass, unreviewed** (the loop is already closed). If triage
    kept fixes, run **the executor step** once, no retries (an external seat

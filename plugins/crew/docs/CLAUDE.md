@@ -73,7 +73,7 @@ For `[seats.<name>]`, `via = ["<channel>"]` is the current execution key and mus
 1. Use `/crew:measure-twice "task"` to draft the plan and loop it through the panel
 2. Use `/crew:build "Implement the plan at <plan path>"` to execute the approved plan (name the plan file: build hands the executor only the task text)
 
-**Measure-Twice Loop:** `/crew:measure-twice` iterates toward a completing verdict on the plan (handling BLOCKING issues automatically, accepting MINOR issues), completed normally by an `APPROVED` (or `REVISE --minor-only`) or by a human `--force` over an advisory.
+**Measure-Twice Loop:** `/crew:measure-twice` iterates toward a completing verdict on the plan (handling BLOCKING issues automatically for up to three revision rounds, accepting MINOR issues), completed normally by an `APPROVED` (or `REVISE --minor-only`) or by a human `--force` over an advisory.
 
 ## Build Loop (Verified Persistence)
 
@@ -84,7 +84,7 @@ For tasks requiring multi-model panel verification before completion:
 3. A multi-model panel verifies completion; a completing verdict (`APPROVED`, or `REVISE --minor-only`) accepts "done" (a human may `--force` completion over an advisory, stamped for the audit trail)
 4. Use `/crew:cancel-build` to exit early if needed
 
-In both loops, worthwhile `[MINOR]` findings left by a completing verdict get one final fix pass after the loop closes, and that pass is not re-reviewed. The orchestrator triages findings first: a far-fetched edge case whose only fix is a redesign does not block completion, and the summary and the deactivate reason name anything set aside.
+In both loops, worthwhile `[MINOR]` findings left by a completing verdict get one final fix pass after the loop closes, and that pass is not re-reviewed. After three revision rounds, a further `REVISE` with `[BLOCKING]` findings (or a `REJECT`) pauses the loop and hands the open findings back to you to decide: another round, completion with them set aside, or a cancel. The orchestrator triages findings first: a far-fetched edge case whose only fix is a redesign does not block completion, and the summary and the deactivate reason name anything set aside.
 
 ## Working Principles
 

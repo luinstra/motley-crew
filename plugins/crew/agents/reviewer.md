@@ -79,6 +79,10 @@ must not send you to the live diff instead.
 3. **List findings**, tagging each with a severity:
    - `[BLOCKING]` — must be fixed before this can be accepted.
    - `[MINOR]` — should be addressed but does not block acceptance.
+
+   A `[BLOCKING]` must describe a failure that running the code or carrying
+   out the plan can reach; a speculative edge case is `[MINOR]` at most. List
+   at most five `[MINOR]` findings, most important first.
 4. Give an overall **CONFIDENCE** (low / medium / high) that the target clears
    the bar.
 5. End with a one-line verdict: **APPROVED** (no `[BLOCKING]` findings) or

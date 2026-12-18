@@ -3079,6 +3079,39 @@ def test_prompts():
               and "plain prose" in body,
               "detail budget + fallback", body[-400:])
 
+    # The severity bar and the MINOR cap: the footer carries both, and
+    # reviewer.md (the Task seat's own instructions) states them in the same words.
+    rubric_rules = (
+        "A [BLOCKING] must describe a failure that running the code or "
+        "carrying out the plan can reach; a speculative edge case is [MINOR] "
+        "at most.",
+        "List at most five [MINOR] findings, most important first.",
+    )
+    reviewer_norm = " ".join((SCRIPT_DIR.parent / "agents/reviewer.md").read_text(
+        encoding="utf-8").replace("`", "").split())
+    for rule in rubric_rules:
+        for label, body in (("code_review", code), ("plan_review", plan)):
+            check(f"{label} footer states the rule: {rule[:40]}",
+                  rule in body, "rule present", body[-600:])
+        check(f"reviewer.md states the footer rule: {rule[:40]}",
+              rule in reviewer_norm, "rule present", "missing from reviewer.md")
+
+    # The loop recipes hand a fourth revision round to the user instead of
+    # re-delegating it. Each gated table cell leads with the round check: a
+    # cell that opened with record-verdict would move the loop past the
+    # hand-back before the condition was read.
+    gate = "At `round=3` or higher, follow the round limit below instead. Otherwise "
+    for rel, verdicts in (("commands/build.md", ("bl REVISE",)),
+                          ("commands/measure-twice.md", ("mt REVISE", "mt REJECT"))):
+        doc = " ".join((SCRIPT_DIR.parent / rel).read_text(encoding="utf-8").split())
+        check(f"{rel} hands back at round 3 after await",
+              "**Round limit.**" in doc and "`round=3` or higher" in doc
+              and "Run `await`" in doc and "give the user the open findings" in doc,
+              "round-limit paragraph", "missing")
+        for verdict in verdicts:
+            check(f"{rel} gates {verdict} on the round first",
+                  f"{gate}`record-verdict {verdict}`" in doc, "condition-first cell", "missing")
+
     # Reference-mode builders (the default) point seats at the target instead of
     # embedding it: no payload, no ARG_MAX pressure.
     code_ref = prompts.code_review_ref("git diff abc123..HEAD", "code: branch")

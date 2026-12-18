@@ -1087,6 +1087,16 @@ def main():
                          "1 occurrence of 'state record-verdict bl'",
                          f"{out_verbose_bl.count('state record-verdict bl')} occurrences")
 
+            # The round limit in /crew:build: a REVISE with [BLOCKING] or a
+            # REJECT at round>=3 goes to the user instead of being recorded.
+            if ("state show bl" in out_verbose_bl and "round=3 or higher" in out_verbose_bl
+                    and "or a REJECT" in out_verbose_bl and "state await bl" in out_verbose_bl):
+                log_pass("Verbose nudge (bl): round limit hands back at round 3")
+            else:
+                log_fail("Verbose nudge (bl): round limit hands back at round 3",
+                         "'state show bl', 'round=3 or higher', 'or a REJECT', 'state await bl'",
+                         out_verbose_bl[:600])
+
             # Fires well under the cap keep nudging: only the hook-owned
             # stop_fires/deadline bounds force-exit (covered in the
             # termination-bounds section below).
@@ -1201,6 +1211,14 @@ def main():
                 log_fail("Verbose nudge (mt): record-verdict prescribed exactly once",
                          "1 occurrence of 'state record-verdict mt'",
                          f"{out_mt_v.count('state record-verdict mt')} occurrences")
+
+            if ("state show mt" in out_mt_v and "round=3 or higher" in out_mt_v
+                    and "or a REJECT" in out_mt_v and "state await mt" in out_mt_v):
+                log_pass("Verbose nudge (mt): round limit hands back at round 3")
+            else:
+                log_fail("Verbose nudge (mt): round limit hands back at round 3",
+                         "'state show mt', 'round=3 or higher', 'or a REJECT', 'state await mt'",
+                         out_mt_v[:600])
 
             (crew_dir / "measure-twice-state.json").unlink()
 
