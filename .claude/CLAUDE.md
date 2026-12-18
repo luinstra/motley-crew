@@ -88,6 +88,7 @@ git commit -m "ci: update workflow permissions"
 | Command | Purpose |
 |---------|---------|
 | `/plugin` | Install plugin from current directory (run from `plugins/crew/` or `plugins/sk/`) |
+| `scripts/check.sh` | Run every test suite (each `plugins/*/scripts/tests/test-*.py`; the last line names any failed suite) |
 | `python plugins/crew/scripts/tests/test-hooks.py` | Run hook unit tests |
 | `python plugins/crew/scripts/tests/test-multiagent.py` | Run the multi-model engine + dispatcher tests |
 | `python plugins/crew/scripts/tests/test-version-bump.py` | Run the post-commit version-bump hardening tests |
