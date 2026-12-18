@@ -124,6 +124,39 @@ empty `subprocess.json` and never runs seats internally — removed that split-b
 the single-round path now fans seats out per-seat with `run <seat>`, same as the
 review-bearing commands.
 
+## Why review folders are named for the day and the target
+
+A review run lives at `.crew/reviews/<session folder>/<run id>/`, and both names
+are meant to be read by a person.
+
+- **Session folder: `<YYYY-MM-DD>-<first 8 hex>`.** The date is the local day the
+  folder was first claimed. A `.session` file inside holds the full session id,
+  and every later call finds the folder through that marker, so the name stays
+  stable across midnight without a separate ledger. Writers claim, readers only
+  compute the name and create nothing. The marker is hard-linked into place, so
+  the reviews folder needs a filesystem that supports hard links; on one that
+  does not, the first write to a UUID session's folder fails with an error.
+- **Run id: `<label>-<8 hex>`.** The label comes from the target spec alone
+  (`working-tree`, `plan-<stem>`, `commit-<sha7>` and so on); the suffix is the
+  start of the identity digest. The suffix can be short because a name never
+  holds two identities: `run.json` carries the full digest, which resume,
+  `begin-review` and a run-scoped `collect` or `wait` check, and seat stamps
+  and verdict checks compare the run id together with the full
+  `target_sha256`.
+- **Collisions are handled differently on purpose.** Two runs of one session
+  that share a label and 8 hex refuse at mint (remove the older run dir and
+  re-prep), which keeps one identity to one name. A session has no such
+  recovery (nobody can change a session id), so when another session's marker
+  already holds today's short name, the folder takes the full 32-hex name
+  instead. Neither path ever merges two sessions or two runs.
+- **Hosts with clock-ordered ids.** Where the session id begins with a
+  millisecond clock, sessions started within about a minute of each other share
+  the first 8 hex, so the second one routinely gets the full-hex name. That is
+  the designed outcome, not an error.
+- **No adoption of old folders.** Folders named by the full raw id stay where
+  they are; a session that runs this code starts a dated folder. Swab still
+  shields a run an active loop froze under the old layout.
+
 ## `collect --group` merge decisions (labels)
 
 - **Decision-C** — a finding is NEVER dropped: any non-parseable seat is rendered

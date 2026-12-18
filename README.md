@@ -638,6 +638,7 @@ The plugin creates state files in `.crew/`:
 | `.crew/build-state-<session-id>.json` | Build loop state (session-scoped) |
 | `.crew/measure-twice-state-<session-id>.json` | Measure-twice loop state (session-scoped) |
 | `.crew/plans/*.md` | Generated plans |
+| `.crew/reviews/<YYYY-MM-DD>-<8 hex>/<label>-<8 hex>/` | One review run: the session folder is named for the day it was first used and the session id's first 8 hex (a `.session` file inside holds the full id; when another session already holds that name it is `<YYYY-MM-DD>-<32 hex>`, routine where ids start with a clock), the run folder for what was reviewed (a non-UUID session id keeps `.crew/reviews/<sanitized id>/`, and with no session id the run folders sit directly under `.crew/reviews/`) |
 
 State files are session-scoped (`-<session-id>` suffix) so concurrent sessions
 don't collide; a legacy unsuffixed `.crew/build-state.json` is still read for

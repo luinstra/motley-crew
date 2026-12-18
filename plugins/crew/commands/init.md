@@ -55,8 +55,8 @@ Substitute your actual session id (the `[Session ID: …]` value) for
 ```
 
 `doctor` prints the detection JSON to **stdout** (the machine payload; build
-the table from it). Its JSON carries `session_segment`, the sanitized dir
-stem the engine actually wrote to: substitute THAT (never the raw session id)
+the table from it). Its JSON carries `session_segment`, the name of the
+review folder the engine actually wrote to: substitute THAT (never the raw session id)
 for `<session_segment>` in the `--detection` paths below. `doctor` also
 writes the same JSON to the anchored
 `<project-root>/.crew/reviews/<session_segment>/doctor.json`; step 4 names it

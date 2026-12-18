@@ -512,19 +512,30 @@ def _resolve_session_id(arg: str | None) -> str:
     return (arg or os.environ.get("CLAUDE_SESSION_ID") or "").strip()
 
 
-def _reviews_subdir(session_id: str) -> Path:
-    """Resolve ``.crew/reviews/<sanitized-session-id>`` — the SHARED traversal
-    containment guard used by staging, collect, persist, and the run-dir layout.
+def _reviews_subdir(session_id: str, *, create: bool = False) -> Path:
+    """Resolve ``.crew/reviews/<session_segment>``, the session's review folder:
+    the SHARED traversal containment guard used by staging, collect, persist,
+    and the run-dir layout.
 
-    The session-segment sanitization itself lives in ``review_runs`` (ONE
+    The folder resolution itself lives in ``review_runs.reviews_dir`` (ONE
     mechanism for every writer and the completion gate alike); this wrapper just
-    binds the module's base dir. A hostile ``--session-id ../../x`` does NOT
-    raise: it COLLAPSES (every ``/`` and ``.`` stripped) to a single child dir
-    ``.crew/reviews/x``. Containment is by SANITIZATION, not by raising. With no
-    session id the dir is flat (``.crew/reviews/``) — sequential same-project use
-    still works; only cross-session isolation is lost.
+    binds the module's base dir. A writer passes ``create=True`` to claim the
+    folder before it writes there; a reader never claims. A hostile
+    ``--session-id ../../x`` does NOT raise: it COLLAPSES (every ``/`` and ``.``
+    stripped) to a single child dir ``.crew/reviews/x``. Containment is by
+    SANITIZATION, not by raising. With no session id the dir is flat
+    (``.crew/reviews/``): sequential same-project use still works; only
+    cross-session isolation is lost.
     """
-    return review_runs.reviews_dir(session_id, base=_reviews_base())
+    return review_runs.reviews_dir(session_id, base=_reviews_base(), create=create)
+
+
+def _session_segment(session_id: str, *, create: bool = False) -> str:
+    """The session's review folder name as the engine resolves it, ``""`` for
+    the flat layout (never the reviews root's own name)."""
+    if not review_runs.session_segment(session_id):
+        return ""
+    return _reviews_subdir(session_id, create=create).name
 
 
 def _pointer_run_dir(session_id: str) -> Path | None:
@@ -549,19 +560,22 @@ def _pointer_run_dir(session_id: str) -> Path | None:
     return None
 
 
-def _results_dir(session_id: str, run_id: str | None = None) -> Path:
+def _results_dir(
+    session_id: str, run_id: str | None = None, *, create: bool = False
+) -> Path:
     """THE seat-result routing chokepoint: explicit ``--run-id`` wins
     (validated; raises ``review_runs.ReviewRunError`` on a bad id), else the
     session pointer's run dir, else the flat session dir (ad-hoc unchanged).
     ANY supplied ``run_id`` (an explicit empty string included) goes through
     validation rather than silently re-routing to the pointer; only ``None``
-    (the flag omitted) falls through. Session-segment sanitization is delegated
+    (the flag omitted) falls through. Session folder resolution is delegated
     to ``review_runs`` so writers and the gate resolve one dir by one
-    mechanism.
+    mechanism. ``create`` claims the folder on the flat fallback only: a run
+    dir or a pointer already implies a claimed folder.
     """
     if run_id is not None:
         return review_runs.run_dir(session_id, run_id, base=_reviews_base())
-    return _pointer_run_dir(session_id) or _reviews_subdir(session_id)
+    return _pointer_run_dir(session_id) or _reviews_subdir(session_id, create=create)
 
 
 def _seat_role_slug(role: str) -> str:
@@ -578,7 +592,7 @@ def _seat_role_slug(role: str) -> str:
 
 def _stage_path(session_id: str, seat_role: str | None) -> str:
     """Derive the session-scoped staging path for a rendered prompt:
-    ``.crew/reviews/<session-id>/prompt-<seat-role>.txt``.
+    ``.crew/reviews/<session_segment>/prompt-<seat-role>.txt``.
 
     The seat-role supplies the filename (so the caller passes no path at all);
     the session id supplies a per-session dir so concurrent sessions in one
@@ -597,7 +611,7 @@ def _stage_path(session_id: str, seat_role: str | None) -> str:
     then stamp its result as valid over content the snapshot never contained.
     """
     role = _seat_role_slug(seat_role or "")
-    return str(_reviews_subdir(session_id) / f"prompt-{role}.txt")
+    return str(_reviews_subdir(session_id, create=True) / f"prompt-{role}.txt")
 
 
 def _fan_out(seats: list[str], prompt: str, timeout: int) -> list[ProviderResult]:
@@ -913,7 +927,7 @@ def cmd_run(args: argparse.Namespace) -> int:
     whether a Claude seat is native or engine-runnable for this invocation.
 
     With a TRUTHY, non-blank ``--session-id <id>``, ``-f`` and ``-o`` are DERIVED
-    from ``.crew/reviews/<id>/`` when omitted: ``-f`` defaults to the shared
+    from ``.crew/reviews/<session_segment>/`` when omitted: ``-f`` defaults to the shared
     ``prompt-seat.txt`` and ``-o`` to ``<seat>.json``. Explicit ``-f``/``-o``
     (and a positional prompt, for input) override their derivation independently,
     so debate's explicit paths and ad-hoc stdout use are untouched.
@@ -1002,7 +1016,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 2
         results_dir = rd
     elif args.session_id and args.session_id.strip():
-        results_dir = _results_dir(sid)
+        # An explicit -o writes elsewhere and only reads the staged prompt here.
+        results_dir = _results_dir(sid, create=args.out is None)
     run_record: dict | None = None
     if results_dir is not None:
         # Run-scoped = the derived <seat>.json lands in a run dir (explicit
@@ -1640,7 +1655,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             )
             return 2
         if args.out is None:
-            args.out = str(_reviews_subdir(sid) / f"dispatch-{seat}.json")
+            args.out = str(_reviews_subdir(sid, create=True) / f"dispatch-{seat}.json")
 
     prompt = prompts.dispatch(task)
 
@@ -2276,7 +2291,7 @@ def cmd_render(args: argparse.Namespace) -> int:
 
     ``--stage-all <comma-roles>`` collapses N single-seat ``--stage`` renders into
     ONE call: it stages a LABELED prompt per role into
-    ``.crew/reviews/<session-id>/prompt-<role>.txt`` and prints a JSON
+    ``.crew/reviews/<session_segment>/prompt-<role>.txt`` and prints a JSON
     ``{role: path}`` map. (See ``cmd_render_stage_all``.)
     """
     if args.stage_all is not None:
@@ -2329,7 +2344,7 @@ def cmd_render_stage_all(args: argparse.Namespace) -> int:
 
     Collapses the N per-seat ``render --stage --seat-role <role>`` calls the
     review-bearing commands used to emit into ONE. Each role gets its own
-    ``.crew/reviews/<session-id>/prompt-<role>.txt`` carrying its "acting as the
+    ``.crew/reviews/<session_segment>/prompt-<role>.txt`` carrying its "acting as the
     **<role>** seat" label; the special role ``seat`` maps to ``seat_role=None``
     (no label — matching today's shared ``prompt-seat.txt``). Prints a JSON
     ``{role: path}`` map on success.
@@ -2806,15 +2821,15 @@ _SIGNAL_SILENCE_NOTE = (
 )
 
 
-def _signals_dir(session_id: str) -> Path:
-    """``.crew/reviews/<session-id>/signals/`` — agent signal markers.
+def _signals_dir(session_id: str, *, create: bool = False) -> Path:
+    """``.crew/reviews/<session_segment>/signals/``: agent signal markers.
 
     Their own subdir, so a tag can never name a seat result or a run-dir
     control file: the two namespaces share no directory. Session-scoped like
     everything else under the sanitizing ``_reviews_subdir`` chokepoint, so a
     hostile ``--session-id`` collapses to one child dir here too.
     """
-    return _reviews_subdir(session_id) / _SIGNALS_SUBDIR
+    return _reviews_subdir(session_id, create=create) / _SIGNALS_SUBDIR
 
 
 def cmd_signal(args: argparse.Namespace) -> int:
@@ -2887,7 +2902,7 @@ def cmd_signal(args: argparse.Namespace) -> int:
         )
         return 2
 
-    path = _signals_dir(session_id) / f"{tag}.json"
+    path = _signals_dir(session_id, create=not args.clear) / f"{tag}.json"
     if args.clear:
         if args.file:
             print(
@@ -2993,9 +3008,11 @@ def _wait_for_signal(args: argparse.Namespace, session_id: str) -> int:
         )
         return 2
 
-    path = _signals_dir(session_id) / f"{tag}.json"
     start = time.monotonic()
     while True:
+        # Re-resolved every poll: the signaller may claim the session folder
+        # after this wait started (or on the other side of midnight).
+        path = _signals_dir(session_id) / f"{tag}.json"
         landed = path.is_file()
         elapsed = time.monotonic() - start
         if landed or elapsed >= args.timeout:
@@ -3619,6 +3636,7 @@ def cmd_persist_seat(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    out_dir = _reviews_subdir(session_id, create=True)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{slug}.json"
     path.write_text(
@@ -3645,9 +3663,10 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     object (the original four keys ``prompt_path, subprocess_seats, task_seats,
     task_seat_models`` in order, then ``run_dir, run_id, target_sha256,
     session_segment, task_prompt_paths, pending_subprocess_seats,
-    pending_task_seats, host, seat_channels``; ``session_segment`` is the SANITIZED session dir
-    segment (``review_runs.session_segment(session_id)``) the orchestrator
-    reconstructs shell paths from, never the raw session id;
+    pending_task_seats, host, seat_channels``; ``session_segment`` is the name
+    of the session's review folder as the engine resolved it (``""`` for the
+    flat layout), which the orchestrator reconstructs shell paths from, never
+    the raw session id;
     ``ensure_ascii=False``) and exits.
 
     THIS function owns ``--panel``/``--seats`` → seat-split + model-pin
@@ -3973,7 +3992,8 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
         target_base=identity_base,
         seat_signatures=seat_signatures,
     )
-    run_d = _reviews_subdir(session_id) / run_id
+    session_d = _reviews_subdir(session_id, create=True)
+    run_d = session_d / run_id
     snapshot = review_runs.snapshot_name(target.kind)
     created_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
     record = {
@@ -4068,7 +4088,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     #    --run-id explicitly; persist-seat refuses to fall back to this file).
     try:
         review_runs.write_pointer(
-            _reviews_subdir(session_id),
+            session_d,
             run_id=run_id, target_sha256=target_sha, created_at=created_at,
         )
     except review_runs.ReviewRunError as exc:
@@ -4139,11 +4159,11 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
         "run_dir": str(run_d),
         "run_id": run_id,
         "target_sha256": target_sha,
-        # The SANITIZED session dir segment the run dir was built from (the same
-        # sanitizer reviews_dir uses). The orchestrator reconstructs shell paths
-        # from THIS, never the raw session id: a raw id could diverge from the
+        # The name of the session folder the run dir was built in, as the
+        # resolver named it. The orchestrator reconstructs shell paths from
+        # THIS, never the raw session id: a raw id could diverge from the
         # engine's dir (or a crafted one traverse), and the two must name one file.
-        "session_segment": review_runs.session_segment(session_id),
+        "session_segment": _session_segment(session_id),
         "task_prompt_paths": task_prompt_paths,
         "pending_subprocess_seats": pending_sub,
         "pending_task_seats": pending_task,
@@ -4185,8 +4205,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     engine-runnable seats enter the ``subprocess`` map; natively resolved seats
     enter the ``task`` map. A Claude seat therefore appears in ``task`` on a
     Claude host and in ``subprocess`` on another host, where its external CLI
-    availability is probed. The top-level ``session_segment`` is the sanitized
-    reviews-dir stem for the given ``--session-id``, else ``""`` (empty string,
+    availability is probed. The top-level ``session_segment`` is the session's
+    review folder name for the given ``--session-id``, else ``""`` (empty string,
     the flat/sessionless layout), so the orchestrator can rebuild the written
     path. ``config`` is the layer census: the resolved ``host`` and every config
     layer it reads, highest precedence first, as ``{scope, path, loaded}``.
@@ -4200,8 +4220,8 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
     NON-BILLABLE: no metered/network call. stdout carries ONLY the JSON; every
     diagnostic/error goes to stderr. File-write destination follows the D1 matrix
-    (``-o`` wins; else the session path; else no file): the session path uses the
-    SANITIZED ``session_segment`` (``.crew/reviews/<session_segment>/doctor.json``),
+    (``-o`` wins; else the session path; else no file): the session path is
+    ``.crew/reviews/<session_segment>/doctor.json``, the folder the resolver names,
     and the JSON is ALWAYS printed to stdout regardless.
     """
     host = channels.current_host()
@@ -4244,16 +4264,17 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             "diag": _TASK_SEAT_DIAGS.get(name, "Claude subscription (in-session)"),
         }
 
-    # Resolved up front: feeds BOTH the emitted session_segment (the sanitized
-    # reviews-dir stem the orchestrator rebuilds paths from) and the session-file
-    # write path below. session_segment() SANITIZES, so an -o run with a placeholder
-    # id emits the sanitized placeholder here; harmless, -o never consumes the field.
+    # Resolved up front: feeds BOTH the emitted session_segment (the session
+    # folder name the orchestrator rebuilds paths from) and the session-file
+    # write path below. The folder is claimed only when doctor writes there (no
+    # -o). A placeholder id is sanitized, so an -o run with one emits the
+    # sanitized placeholder here; harmless, -o never consumes the field.
     session_id = _resolve_session_id(args.session_id)
     text = json.dumps(
         {
             "subprocess": subprocess_map,
             "task": task_map,
-            "session_segment": review_runs.session_segment(session_id),
+            "session_segment": _session_segment(session_id, create=not args.out),
             # The layer census: which config files this host reads, and which loaded.
             "config": {
                 "host": host,
@@ -4280,7 +4301,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
             )
             return 2
         if session_id:
-            out_path = str(_reviews_subdir(session_id) / "doctor.json")
+            out_path = str(_reviews_subdir(session_id, create=True) / "doctor.json")
 
     if out_path:
         p = Path(out_path)
@@ -4352,7 +4373,8 @@ def cmd_probe(args: argparse.Namespace) -> int:
             return 2
 
     # -o / session-path write matrix (D1, copied from cmd_doctor's exact
-    # branch): -o wins; else the session path (.crew/reviews/<id>/probe.json);
+    # branch): -o wins; else the session path
+    # (.crew/reviews/<session_segment>/probe.json);
     # else no file. The JSON is ALWAYS also printed to stdout. Resolved (and
     # the session-id placeholder usage error raised) BEFORE any billable
     # provider.run below — mirroring cmd_run's session-id guard ahead of its
@@ -4372,7 +4394,7 @@ def cmd_probe(args: argparse.Namespace) -> int:
             )
             return 2
         if session_id:
-            out_path = str(_reviews_subdir(session_id) / "probe.json")
+            out_path = str(_reviews_subdir(session_id, create=True) / "probe.json")
 
     # The BILLABLE warning always prints before any provider runs.
     print(
@@ -5684,7 +5706,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     coll.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="session id for .crew/reviews/<session-id>/ (default: "
+        help="session id for .crew/reviews/<session_segment>/ (default: "
              "CLAUDE_SESSION_ID env). With no --run-id, a live current-run.json "
              "pointer routes the read into that run's dir; the flat session "
              "dir is read only when no pointer exists.",
@@ -5744,7 +5766,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     wt.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="session id for .crew/reviews/<session-id>/ (default: "
+        help="session id for .crew/reviews/<session_segment>/ (default: "
              "CLAUDE_SESSION_ID env)",
     )
     wt.add_argument(
@@ -5788,7 +5810,7 @@ def build_parser() -> argparse.ArgumentParser:
     sg = sub.add_parser(
         "signal",
         help="Write an agent's completion marker to "
-             ".crew/reviews/<session-id>/signals/<tag>.json (the report from "
+             ".crew/reviews/<session_segment>/signals/<tag>.json (the report from "
              "-f/stdin), which `wait --signal <tag>` blocks on. For a "
              "LONG-LIVED teammate, which has no completion signal of its own "
              "(a one-shot Task's return needs nothing here). --status blocked "
@@ -5804,7 +5826,7 @@ def build_parser() -> argparse.ArgumentParser:
     sg.add_argument("--session-id", dest="session_id", default=None,
                     help="REQUIRED: the ORCHESTRATOR's session id, which your "
                          "delegating prompt gave you (the marker lands in "
-                         ".crew/reviews/<session-id>/signals/). No "
+                         ".crew/reviews/<session_segment>/signals/). No "
                          "CLAUDE_SESSION_ID fallback here: your own session id "
                          "would file the marker where nobody is waiting.")
     sg.add_argument("--clear", action="store_true",
@@ -5850,7 +5872,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rs.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="with a seat NAME: session id for .crew/reviews/<session-id>/ "
+        help="with a seat NAME: session id for .crew/reviews/<session_segment>/ "
              "(default: CLAUDE_SESSION_ID env)",
     )
     rs.add_argument(
@@ -5873,7 +5895,7 @@ def build_parser() -> argparse.ArgumentParser:
              "that review run's dir, stamped with the run identity from its "
              "run.json, under the preserve-valid rule; without --run-id while "
              "a session pointer exists it REFUSES (exit 2); with neither, the "
-             "flat .crew/reviews/<id>/ dir. An empty/whitespace-only output "
+             "flat .crew/reviews/<session_segment>/ dir. An empty/whitespace-only output "
              "lands as ok=false with error 'empty seat output' (never a "
              "fabricated success), and a slug matching a reserved crew "
              "control filename stem (run/current-run/seat, case-folded) is "
@@ -5892,7 +5914,7 @@ def build_parser() -> argparse.ArgumentParser:
                                  "catalog seats) is BOTH the filename and the "
                                  "`name` field")
     ps.add_argument("--session-id", dest="session_id", default=None,
-                    help="session id for .crew/reviews/<session-id>/ "
+                    help="session id for .crew/reviews/<session_segment>/ "
                          "(default: CLAUDE_SESSION_ID env)")
     ps.add_argument("--model", dest="model", required=True,
                     help="the seat's model pin, written verbatim to `model`")
@@ -6034,7 +6056,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     run.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="derive -f and -o from .crew/reviews/<session-id>/ when omitted: "
+        help="derive -f and -o from .crew/reviews/<session_segment>/ when omitted: "
              "-f defaults to prompt-seat.txt, -o defaults to <seat>.json. "
              "When the session has a live review run (current-run.json "
              "pointer), derivation lands in that run's dir and the run-scoped "
@@ -6094,7 +6116,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     disp.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="derive -o to .crew/reviews/<session-id>/dispatch-<seat>.json when "
+        help="derive -o to .crew/reviews/<session_segment>/dispatch-<seat>.json when "
              "-o is omitted. Pass the literal id; the engine resolves it.",
     )
     # INTERNAL build-loop option only; requires an explicit --session-id.
@@ -6209,14 +6231,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     rndr.add_argument(
         "--stage", action="store_true",
-        help="stage the prompt to .crew/reviews/<session-id>/prompt-<seat-role>.txt "
+        help="stage the prompt to .crew/reviews/<session_segment>/prompt-<seat-role>.txt "
              "— path derived from --seat-role + session id, so no -o and no shell "
              "expansion. Prints the staged path to stdout.",
     )
     rndr.add_argument(
         "--stage-all", dest="stage_all", default=None,
         help="stage one labeled prompt PER comma-listed seat-role into "
-             ".crew/reviews/<session-id>/prompt-<role>.txt in a single call; "
+             ".crew/reviews/<session_segment>/prompt-<role>.txt in a single call; "
              "prints a JSON {role: path} map. The role 'seat' maps to no label "
              "(matching the shared prompt-seat.txt). Mutually exclusive with "
              "--stage/--seat-role/-o.",
@@ -6231,8 +6253,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     doctor.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="write the JSON to .crew/reviews/<session_segment>/doctor.json using the "
-             "SANITIZED segment, and emit that segment as top-level session_segment "
+        help="write the JSON to .crew/reviews/<session_segment>/doctor.json (the "
+             "session's review folder) and emit that folder name as top-level session_segment "
              "(with no session id the field is \"\" (empty string, the flat/sessionless "
              "layout), not null; default: CLAUDE_SESSION_ID env). The JSON is ALWAYS "
              "also printed to stdout.",
@@ -6264,7 +6286,7 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--timeout", type=int, default=None, help="wall-clock timeout (s)")
     probe.add_argument(
         "--session-id", dest="session_id", default=None,
-        help="write the JSON to .crew/reviews/<session-id>/probe.json (default: "
+        help="write the JSON to .crew/reviews/<session_segment>/probe.json (default: "
              "CLAUDE_SESSION_ID env). The JSON is ALWAYS also printed to stdout.",
     )
     probe.add_argument(
@@ -6385,7 +6407,12 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except review_runs.ReviewRunError as exc:
+        # A session folder that cannot be resolved or claimed, from any command.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

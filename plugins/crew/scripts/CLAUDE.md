@@ -73,7 +73,7 @@ multiagent/
 ├── prompts.py           # THE single prompt builder: build_prompt(target,*,seat_role,mode,prior_round,inline) — review + discuss; council()
 ├── targets.py           # resolve a plan .md or git diff target (working-tree/branch/repo/range A..B/commit/auto; `commit` diffs its first parent, git's empty tree for a root commit, and refuses a shallow boundary; `repo`/`all` = the whole repository at HEAD as an empty-tree diff, committed only, `.crew/` excluded, pinned as `repo:<sha>`; untracked files as new-file diffs)
 ├── rounds.py            # debate run lifecycle: run-id (+traversal guard), run-dir, question.md, round-NN.md read/write, prior-rounds concat. NO model calls.
-├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs; run id `<label>-<8 hex>`, the label read from the target spec by `run_label`), the run-id grammar (`is_run_id`: the minted form or the older `run-` form), reviews-subdir session sanitizer (the ONE mechanism cli.py delegates to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
+├── review_runs.py       # review-run lifecycle (pure leaf like rounds.py): run identity mint (content hash + review inputs; run id `<label>-<8 hex>`, the label read from the target spec by `run_label`), the run-id grammar (`is_run_id`: the minted form or the older `run-` form), the session folder resolver `reviews_dir` (a UUID id gets `<YYYY-MM-DD>-<8 hex>`, or `<YYYY-MM-DD>-<32 hex>` when another session holds the short name, found again through its `.session` marker; any other id keeps its sanitized segment; `create=True` claims, readers never do; the ONE mechanism cli.py, the continuation store, the state verbs and swab delegate to), write-once run.json + mint-conflict refusal, snapshot write + mismatch check, the heal set-aside (`<seat>.json.pre-heal`), the landed-and-valid seat predicate, preserve-valid seat writes (per-seat lock), pointer read/write. NO model calls.
 ├── continuations.py     # exact provider conversation chain records: safe paths, binding validation, atomic 0600 writes, sibling locks, invalidation, and ordered classification. NO provider/CLI imports.
 ├── channels.py          # Per-host channel table, capability seam, and seat execution resolver
 ├── child_env.py         # clean_child_env(): the env every provider child gets, os.environ minus IDENTITY_ENV_NAMES
@@ -146,7 +146,9 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   session_id, created_at}`; report from `-f`/stdin, empty allowed since the ARRIVAL is the signal;
   `--status done|blocked`, blocked for an agent that cannot finish, because a silently stuck agent is
   the worst case). Atomic (a concurrent `wait` never reads a torn marker) and session-scoped through
-  the same sanitizing chokepoint; re-signalling a tag overwrites (a retried round re-signals, newest
+  the same session folder resolver (a write claims the folder, a `--clear` never does; `wait --signal`
+  re-resolves on every poll, so it still sees a folder the signaller claims after the wait began);
+  re-signalling a tag overwrites (a retried round re-signals, newest
   report wins). Prints the marker path. `--session-id` is REQUIRED here (exit 2 naming why, no
   `CLAUDE_SESSION_ID` fallback): the marker must land in the ORCHESTRATOR's session dir, and a
   long-lived teammate's env names the TEAMMATE's session, so a fallback would file the marker where
@@ -163,7 +165,7 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   clear). Residual, stated honestly: an orchestrator that reuses a tag WITHOUT clearing, over a marker
   that survived, CAN read a stale report. The clear-before-dispatch rule is what prevents that, and it
   is convention like the rest of this protocol. Markers therefore accumulate under
-  `.crew/reviews/<sid>/signals/` (gitignored and harmless); `session-start` reaps markers past
+  `.crew/reviews/<session_segment>/signals/` (gitignored and harmless); `session-start` reaps markers past
   7 days, anchored to the `<tag>.json` grammar this command mints.
   **Honest caveat:** this protocol is CONVENTION, not
   enforcement. A one-shot `Task` seat needs none of it (its RETURN is the completion signal and the
@@ -214,7 +216,10 @@ Per-subcommand one-liners (do NOT regress the behavior each names):
   derives that very name (the name alone proves nothing, since a hand-made
   `notes-cafe1234` fits it; an unreadable or hostile record is skipped, never
   fatal). A review run is protected while an active loop OR a
-  current-run pointer names it (no age threshold); debates prune by the existing
+  current-run pointer names it (no age threshold; compared by resolved path, and
+  an active loop's run is looked up both in the folder the resolver gives its
+  session and under its literal sanitized id, so a loop begun under the older
+  undated layout keeps its shield); debates prune by the existing
   staleness rule. A Pi recipe (`kind: "pi-recipe"`) is a regular file directly
   under `.crew/` named exactly `pi-recipe-<review|debate|build|measure-twice>-<session>.md`
   (the Pi extension's recovery copy of a rendered workflow) and older than 7 days;
@@ -397,7 +402,7 @@ Key contracts (do NOT regress):
   hardcoded seat list); host resolution decides which registered seats are
   external for the current call.
 - `render --stage --session-id <id>` stages a seat prompt to the FLAT
-  `.crew/reviews/<session-id>/prompt-<seat-role>.txt`, pointer or no pointer: only `review-prep` may
+  `.crew/reviews/<session_segment>/prompt-<seat-role>.txt`, pointer or no pointer: only `review-prep` may
   write a run dir's frozen prompt files (session resolved in Python — arg →
   `CLAUDE_SESSION_ID` env — so the command carries no `${…}` expansion).
 - **Plugin-root `crew` dispatcher (canonical invocation).** Commands invoke the
@@ -441,7 +446,11 @@ Key contracts (do NOT regress):
   discuss`, a requested `--seats`/panel that resolves to no seats at all (an explicit `--seats ""`
   stays a legal empty panel), a duplicate name across the two kinds, a non-filename-safe task-seat name, and any seat
   named after a reserved run-dir filename stem (`run`/`current-run`/`seat`)), mints the run-scoped review dir
-  `.crew/reviews/<id>/<run_id>/` (identity = content hash + replayable target spec + base + a per-seat
+  `.crew/reviews/<session_segment>/<run_id>/` (the session folder is claimed first: for a UUID session
+  it is `<YYYY-MM-DD>-<8 hex>`, stamped with a `.session` marker holding the full id, so every later
+  call finds it again; `session_segment` in the JSON is that folder's name, `""` for the flat layout;
+  a non-UUID `--session-id` shaped like a dated folder name is refused with exit 2;
+  identity = content hash + replayable target spec + base + a per-seat
   EXECUTION SIGNATURE for every seat: kind + resolved provider + model for subprocess seats, kind +
   model for Task seats (no subprocess provider). A panel change, a kind flip, a
   `[seats.<name>].via`/`provider` execution-key flip, or a `[seats.<name>].model` change on EITHER seat kind mints a new
@@ -728,15 +737,17 @@ Key contracts (do NOT regress):
     resolved external for the current host, including Claude seats when the host has no
     native Claude channel; the `task` block contains seats resolved native, in
     sorted registered-seat name order. `session_segment` is the top-level
-    sanitized segment for the given `--session-id`, else `""` (empty string, the
+    session folder name for the given `--session-id`, else `""` (empty string, the
     flat/sessionless layout, never JSON `null`)). NON-billable: the
     PATH-check seats' `is_available()` are pure `shutil.which`;
     Cursor's local `agent --version` identity probe runs EXACTLY ONCE and is fanned to
     every cursor-channel seat (not 6×). Takes `--session-id` (writes
     `doctor.json` under the reviews dir) and `-o` (override path; `-o` wins over the session
-    path); with NEITHER, no file is written. The on-disk reviews dir uses the SANITIZED
-    segment (like the review-prep contract): for a real UUID it equals the id, a hostile id
-    collapses, so the written path is `.crew/reviews/<session_segment>/doctor.json`. The JSON
+    path); with NEITHER, no file is written. The on-disk reviews dir is the session folder
+    the resolver names (like the review-prep contract): for a real UUID it is the dated
+    `<YYYY-MM-DD>-<8 hex>` folder (claimed before the name is printed, only when doctor
+    writes there), a hostile id collapses, so the written path is
+    `.crew/reviews/<session_segment>/doctor.json`. The JSON
     is ALWAYS printed to stdout (no `--json` flag — output is always JSON).
   - **`scaffold-config`** renders a COMMENTED starter config emitting ONLY loader-read
     keys (`reasoning_effort` under a per-codex-seat table, e.g. `[seats.sol]`, `print_timeout` under `[seats.gemini]`,
@@ -956,7 +967,7 @@ crew state begin-review bl --session-id abc123
 
 # Record the panel's verdict against the frozen identity. Legal ONLY from
 # `reviewing`, and the results are resolved EXCLUSIVELY from state
-# (`.crew/reviews/<sid>/<state.run_id>`): a pointer or flat-dir fallback would
+# (`.crew/reviews/<session_segment>/<state.run_id>`): a pointer or flat-dir fallback would
 # let a re-prep decide which results a verdict is made of.
 # Every verdict but FAILED needs >= 1 usable seat (an all-failed panel recorded
 # as REVISE would look like progress and reset the failure counter).
@@ -1324,12 +1335,12 @@ The `session-start.py` hook cleans up stale state files on every session start:
     `suffix=".tmp"`), so the sweep globs exactly those anchored names
     (`.build-state.json.*.tmp` / `.build-state-*.json.*.tmp` and the
     measure-twice pair), NEVER a bare `.*.tmp`.
-  - agent signal markers (`<session>/signals/<tag>.json`, from `crew signal`) past
+  - agent signal markers (`<session_segment>/signals/<tag>.json`, from `crew signal`) past
     7 days, anchored to the `[A-Za-z0-9_-]+.json` tag grammar, never a bare
     `*.json`. Nothing else prunes them (`wait` reads and LEAVES a marker); no
     liveness check is needed because a `wait` blocks for minutes, so no marker this
     old can be one a live wait is about to read. `session-start` sweeps them via
-    `sweep_signal_markers_all`, which walks every `.crew/reviews/<session>/` dir
+    `sweep_signal_markers_all`, which walks every `.crew/reviews/<session_segment>/` dir
     (signal-sweeping ONLY, it deletes no run dir).
   - state-lock siblings (`<state-filename>.lock`, from `models.state_lock`), globbed
     on the same exact + `-<id>` anchoring (`build-state.json.lock` /
@@ -1343,7 +1354,7 @@ The `session-start.py` hook cleans up stale state files on every session start:
     holds (a concurrent sweep may have reaped it and a writer re-created it).
 
 **Review-run + debate dirs and Pi recipes: REPORTED, never deleted here.** `session-start` no
-longer `rmtree`s review-run dirs (`.crew/reviews/<session>/<run_id>/`) or stale debate
+longer `rmtree`s review-run dirs (`.crew/reviews/<session_segment>/<run_id>/`) or stale debate
 dirs (`.crew/debates/`), and it never removes an aged `.crew/pi-recipe-*.md`:
 destructive removal of the user's disk from an unattended
 hook was the wrong venue. Instead `report_stale_artifacts` enumerates the orphans

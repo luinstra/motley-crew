@@ -30,9 +30,11 @@ from multiagent.review_runs import (
     OLD_MINTED_RUN_ID_RE,
     POINTER_NAME,
     RUN_JSON_NAME,
+    ReviewRunError,
     is_run_id,
     read_pointer_run_id,
     read_run_json,
+    reviews_dir,
     session_segment,
     verify_run_record,
 )
@@ -138,18 +140,29 @@ def dir_size(path: Path) -> int:
     return total
 
 
+def _resolved(path: Path) -> Path:
+    """``path`` resolved for comparison, or as given when it cannot be."""
+    try:
+        return path.resolve()
+    except OSError:
+        return path
+
+
 def live_run_keys(crew_dir: Path) -> set:
-    """``(session segment, run_id)`` pairs frozen in a still-ACTIVE loop state.
+    """Resolved run-dir paths frozen in a still-ACTIVE loop state.
 
     A live loop's frozen run is never prunable, at any age: every bound is
     evaluated on a Stop fire, so a session parked asleep is not deadline-bounded
     and "old" does not imply "dead". Read raw (not through the schema-validating
     reader): this set only PROTECTS, so a newer-schema state file must still shield
-    its run dir. The session id goes through the reviews-dir sanitizer, the segment
-    the run dir was actually created under.
+    its run dir. Each loop adds two keys: the folder the reviews-dir resolver puts
+    that session in (through its ``.session`` marker), and the literal sanitized
+    segment, so a loop already active under the earlier undated layout still
+    shields its run. For a non-UUID or empty id the two are one path.
     """
     import json
 
+    reviews_root = crew_dir / REVIEWS_SUBDIR
     keys = set()
     for json_file in crew_dir.glob("*.json"):
         if not is_loop_state_file(json_file.name):
@@ -165,12 +178,17 @@ def live_run_keys(crew_dir: Path) -> set:
         run_id = data.get("run_id")
         if not is_run_id(run_id):
             continue
-        keys.add((session_segment(data.get("session_id") or ""), run_id))
+        session_id = data.get("session_id") or ""
+        try:
+            keys.add(_resolved(reviews_dir(session_id, base=str(reviews_root)) / run_id))
+        except ReviewRunError:
+            pass
+        keys.add(_resolved(reviews_root / session_segment(session_id) / run_id))
     return keys
 
 
 def pointer_protected_keys(reviews_root: Path) -> set:
-    """``(session segment, run_id)`` pairs named by a ``current-run.json`` POINTER.
+    """Resolved run-dir paths named by a ``current-run.json`` POINTER.
 
     The pointer means "this is the run in play", so a run it names is NOT an
     orphan even when no loop state records it: it protects an in-flight standalone
@@ -178,20 +196,20 @@ def pointer_protected_keys(reviews_root: Path) -> set:
     freezes it into loop state. Both are named by no loop yet, so without this
     their run dir is immediately prunable and a ``--yes`` mid-review would delete
     the run currently executing. Covers the flat ``.crew/reviews/current-run.json``
-    (segment "") and every session ``.crew/reviews/<sid>/current-run.json``. The id
+    and every session folder's ``current-run.json``. The id
     is read through ``review_runs.read_pointer_run_id`` so its grammar is validated
     the same way every other pointer reader validates it.
     """
     keys = set()
     flat = read_pointer_run_id(reviews_root)
     if flat:
-        keys.add(("", flat))
+        keys.add(_resolved(reviews_root / flat))
     for session_dir in reviews_root.iterdir():
         if not own_dir(session_dir):
             continue
         rid = read_pointer_run_id(session_dir)
         if rid:
-            keys.add((session_dir.name, rid))
+            keys.add(_resolved(session_dir / rid))
     return keys
 
 
@@ -237,19 +255,17 @@ def _minted_run_dir(entry: Path) -> bool:
 
 def _review_runs_under(
     session_dir: Path,
-    segment: str,
     protected: set,
     reviews_root: Path,
     with_sizes: bool = True,
 ) -> list[Prunable]:
-    """Prunable review-run dirs directly under ``session_dir``.
+    """Prunable review-run dirs directly under ``session_dir`` (a session folder,
+    or the reviews root itself for the FLAT sessionless layout).
 
-    ``segment`` is the sanitized session id these dirs were minted under (the empty
-    string for the FLAT sessionless layout, whose run dirs sit at the reviews root).
     A dir is prunable only when ALL hold: it is a real dir (not a symlink, and its
     resolved path stays inside reviews/); ``_minted_run_dir`` proves review-prep
-    minted it; and its run id is NOT in ``protected`` (named by an active loop OR
-    by a current-run pointer).
+    minted it; and its resolved path is NOT in ``protected`` (named by an active
+    loop OR by a current-run pointer).
 
     ``with_sizes=False`` keeps every validation but SKIPS the ``dir_size`` walk and
     records ``bytes=0``: a count-only caller (the session-start reporter) needs the
@@ -266,7 +282,7 @@ def _review_runs_under(
             continue
         if not _minted_run_dir(entry):
             continue
-        if (segment, entry.name) in protected:
+        if _resolved(entry) in protected:
             continue
         out.append(
             Prunable(
@@ -301,14 +317,12 @@ def prunable_review_runs(crew_dir: Path, with_sizes: bool = True) -> list[Prunab
     # A run is protected when a still-active loop OR a current-run pointer names it.
     protected = live_run_keys(crew_dir) | pointer_protected_keys(reviews_root)
 
-    out = _review_runs_under(reviews_root, "", protected, reviews_root, with_sizes)
+    out = _review_runs_under(reviews_root, protected, reviews_root, with_sizes)
     for session_dir in reviews_root.iterdir():
         if not own_dir(session_dir):
             continue
         out.extend(
-            _review_runs_under(
-                session_dir, session_dir.name, protected, reviews_root, with_sizes
-            )
+            _review_runs_under(session_dir, protected, reviews_root, with_sizes)
         )
     return out
 

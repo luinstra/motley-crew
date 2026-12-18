@@ -3,11 +3,18 @@
 A *review run* is a directory holding one review round's frozen inputs and its
 seat results:
 
-    .crew/reviews/<session>/<run_id>/
+    .crew/reviews/<session_segment>/<run_id>/
         run.json           immutable identity record (written ONCE at mint)
         target.md | .diff  the frozen content under review (the snapshot)
         prompt-*.txt       staged seat prompts (subprocess + Task seats)
         <seat>.json        per-seat results, stamped with the run identity
+
+``<session_segment>`` is the session's review folder as ``reviews_dir``
+resolves it. A UUID-shaped session id gets ``<YYYY-MM-DD>-<first 8 hex>`` (the
+local date the folder was first claimed), or ``<YYYY-MM-DD>-<all 32 hex>`` when
+the short name already belongs to another session; a ``.session`` marker inside
+holds the full id, so later calls find the same folder on any day. Any other id
+keeps its sanitized segment, and an empty id the flat layout.
 
 ``run_id = <label> + "-" + sha256(canonical review spec)[:8]``. The label
 (``run_label``) names what was reviewed and comes from the replayable target
@@ -23,7 +30,7 @@ only a directory name: everything that COUNTS a result validates the full
 carry ``run-<12 hex>``; that form stays a valid run id.
 
 Like ``rounds.py`` this module never spawns a model or builds a prompt. It owns
-the identity math, the on-disk layout, the reviews-subdir session sanitization
+the identity math, the on-disk layout, the session folder resolution
 (one mechanism for writers and gate alike), and the write rules (write-once
 ``run.json``, the snapshot mismatch check and heal set-aside, preserve-valid
 seat writes), so the digest
@@ -32,10 +39,12 @@ and the gate can never disagree on what a valid landed seat is.
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
 import re
+import stat
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -108,15 +117,142 @@ def session_segment(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "", session_id or "")
 
 
-def reviews_dir(session_id: str, *, base: str | None = None) -> Path:
-    """Resolve ``.crew/reviews/<sanitized-session-id>`` (flat when no session).
+SESSION_MARKER = ".session"
+_UUID_RE = re.compile(
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+)
+_DATED_DIR_RE = re.compile(r"\d{4}-\d{2}-\d{2}-([0-9a-f]{8}|[0-9a-f]{32})")
+SHORT_ID_LENGTHS = (8, 32)
+# A marker holds one 36-char session id and a newline; reads stop past this,
+# so an oversized file costs nothing (session-start cleanup reads these too).
+_MARKER_MAX_BYTES = 64
+
+
+def _folder_state(path: Path, full: str) -> str:
+    """Whose is this dated folder name: ``free``, ``ours`` or ``taken``.
+
+    The one ownership answer the scan, the reader and the writer all share.
+    Nothing is followed through a link: a symlink at the name, or a ``.session``
+    that is not a regular file, is ``taken``.
+    """
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return "free"
+    except OSError as exc:
+        raise ReviewRunError(f"cannot inspect review folder {path}: {exc}") from exc
+    if not stat.S_ISDIR(info.st_mode):
+        return "taken"
+    marker = path / SESSION_MARKER
+    try:
+        if not stat.S_ISREG(os.lstat(marker).st_mode):
+            return "taken"
+        with open(marker, "rb") as f:
+            raw = f.read(_MARKER_MAX_BYTES + 1)
+        if len(raw) > _MARKER_MAX_BYTES:
+            return "taken"  # longer than any session id, so never ours
+        text = raw.decode("utf-8")
+    except FileNotFoundError:
+        return "free"
+    except (OSError, ValueError):
+        return "taken"
+    return "ours" if text.strip() == full else "taken"
+
+
+def _claim(folder: Path, full: str) -> bool:
+    """Make ``folder`` and stamp it for ``full``; True when it is then ours.
+
+    The marker is written to a temp file and hard-linked into place, so it
+    never replaces an existing marker (two sessions racing for one name cannot
+    both win) and a reader never sees it half written.
+    """
+    # shortcut: the hard-link claim needs a filesystem with link support, switch to
+    # an exclusive-create marker if a project ever lives on exFAT or SMB
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        return False  # a non-directory appeared at the name
+    except OSError as exc:
+        raise ReviewRunError(f"cannot create review folder {folder}: {exc}") from exc
+    marker = folder / SESSION_MARKER
+    if not os.path.lexists(marker):
+        tmp = None
+        try:
+            fd, tmp = tempfile.mkstemp(
+                prefix=f"{SESSION_MARKER}.", suffix=".tmp", dir=str(folder)
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(full + "\n")
+            try:
+                os.link(tmp, marker)
+            except FileExistsError:
+                pass  # another process stamped first
+        except OSError as exc:
+            raise ReviewRunError(f"cannot mark review folder {folder}: {exc}") from exc
+        finally:
+            if tmp is not None:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    pass
+    return _folder_state(folder, full) == "ours"
+
+
+def reviews_dir(
+    session_id: str, *, base: str | None = None, create: bool = False
+) -> Path:
+    """Resolve the session's review folder (the reviews root when no session).
+
+    A UUID-shaped id resolves to the dated folder its ``.session`` marker
+    names, else to today's candidate: ``create=False`` (readers) looks it up
+    and creates nothing, ``create=True`` (writers) claims it. Any other id
+    keeps ``<base>/<sanitized id>`` and ``create`` does nothing, except that a
+    value shaped like a dated folder name is refused, because it would alias
+    the folder of the UUID session with that prefix.
 
     ``base=None`` resolves the anchored default (``_default_base()``); an explicit
-    ``base`` (cli.py already derives it from ``crew_base()``) is honored as-is."""
-    if base is None:
-        base = _default_base()
+    ``base`` (cli.py already derives it from ``crew_base()``) is honored as-is.
+    Raises ``ReviewRunError`` when the folder cannot be resolved or claimed.
+    """
+    root = Path(_default_base() if base is None else base)
     seg = session_segment(session_id)
-    return Path(base) / seg if seg else Path(base)
+    if not seg:
+        return root
+    if not _UUID_RE.fullmatch(seg):
+        # Lowercased: on a case-insensitive volume `...-DEADBEEF` is the same
+        # directory as `...-deadbeef`.
+        if _DATED_DIR_RE.fullmatch(seg.lower()):
+            raise ReviewRunError(
+                f"session id {session_id!r} looks like a review folder name; pass "
+                "the session id itself, not a session_segment value"
+            )
+        return root / seg
+    full = seg.lower()
+    hexid = full.replace("-", "")
+    try:
+        names = sorted(os.listdir(root))
+    except FileNotFoundError:
+        names = []
+    except OSError as exc:
+        # Reading this as "nothing claimed" would give a claimed session a
+        # second folder.
+        raise ReviewRunError(f"cannot list review folders in {root}: {exc}") from exc
+    for name in names:
+        m = _DATED_DIR_RE.fullmatch(name)
+        if m and m.group(1) in (hexid[:8], hexid):
+            if _folder_state(root / name, full) == "ours":
+                return root / name
+    today = datetime.date.today().isoformat()
+    for n in SHORT_ID_LENGTHS:
+        cand = root / f"{today}-{hexid[:n]}"
+        if _folder_state(cand, full) == "taken":
+            continue
+        if not create or _claim(cand, full):
+            return cand
+    raise ReviewRunError(
+        f"no review folder is free for session {full}: {today}-{hexid[:8]} and "
+        f"{today}-{hexid} both belong to other sessions; refusing to merge"
+    )
 
 
 def validate_run_id(run_id: str) -> str:

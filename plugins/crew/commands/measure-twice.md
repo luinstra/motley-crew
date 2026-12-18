@@ -26,8 +26,8 @@ $ARGUMENTS
   paths are absolute literals (`<project-root>/...`, your `CLAUDE_PROJECT_DIR`
   value substituted); those tools take no shell.
 - **`<session_segment>`, never the raw id, in reconstructed run-dir paths**:
-  it is the prep JSON's sanitized dir segment the engine actually built the
-  run dir from; a raw id can diverge from it.
+  it is the session's review folder name from the prep JSON, the folder the
+  engine actually built the run dir in; a raw id does not name it.
 - **Reference, not payload.** Point a seat at a file to `Read`; never paste
   file contents into a prompt.
 - **Pause for the human, don't spin.** Whenever you STOP and hand back to the

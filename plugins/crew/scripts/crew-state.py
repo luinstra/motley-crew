@@ -157,8 +157,9 @@ def _mutate_or_refuse(path: Path, mutate) -> dict:
 
 
 def _reviews_dir(session_id: str) -> Path:
-    """The session's review tree, resolved through the engine's own sanitizer so
-    the gate reads exactly the dir review-prep wrote.
+    """The session's review tree, resolved through the engine's own resolver so
+    the gate reads exactly the dir review-prep wrote. A folder the resolver
+    refuses exits 2 with one ``Error:`` line.
 
     Roots at `get_project_dir()` (the shared `crew_base()` resolver), the SAME
     single source the review ENGINE (review-prep/collect/run) now derives from,
@@ -166,7 +167,11 @@ def _reviews_dir(session_id: str) -> Path:
     cwd differs from CLAUDE_PROJECT_DIR.
     """
     base = get_project_dir() / ".crew" / "reviews"
-    return review_runs.reviews_dir(session_id, base=str(base))
+    try:
+        return review_runs.reviews_dir(session_id, base=str(base))
+    except review_runs.ReviewRunError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(2)
 
 
 def _distinct_seats(value) -> list:
@@ -1023,7 +1028,7 @@ def cmd_record_verdict(args):
     """Record the panel's verdict, gated on the frozen run identity.
 
     Legal only from `reviewing`. The scan resolves EXCLUSIVELY from state
-    (`.crew/reviews/<sid>/<state.run_id>`): a pointer or flat-dir fallback would
+    (`.crew/reviews/<session_segment>/<state.run_id>`): a pointer or flat-dir fallback would
     let a re-prep, or a stray dir, decide which results a verdict is made of,
     which is the whole hole this closes.
 

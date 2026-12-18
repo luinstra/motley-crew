@@ -30,8 +30,10 @@ a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
   the shell: Write the exact bytes to a file and pass `-f`. Write-tool paths
   are absolute literals (`<project-root>/...`); Write takes no shell.
 - **`<session_segment>`, never the raw id, in reconstructed run-dir paths**:
-  it is the prep JSON's sanitized dir segment the engine actually built the
-  run dir from; a raw id can diverge from it.
+  it is the session's review folder name as the engine resolved it (from the
+  prep JSON); for a UUID session it is a dated name such as
+  `2026-01-31-1a2b3c4d`, so never splice the raw id into a `.crew/reviews/`
+  path.
 - **Reference, not payload.** Point a seat at a file to `Read`; never paste
   file contents into a prompt.
 - **Pause for the human, don't spin.** Whenever you STOP and hand back to the
@@ -156,7 +158,7 @@ dispatch` (a subprocess seat has no `TodoWrite`).
 
 1. **Write the spill ONCE, before the attempt loop:** the PROMPT minus the
    `Create todos to track progress.` sentence, to
-   `<project-root>/.crew/reviews/<session-id>/executor-task.txt` (Write tool).
+   `<project-root>/.crew/executor-task-<session-id>.txt` (Write tool).
    Every attempt re-reads this ONE file; do NOT rewrite or delete it between
    attempts.
 2. **Attempt loop (1 initial run + up to `retries` retries).** Each attempt
@@ -164,7 +166,7 @@ dispatch` (a subprocess seat has no `TodoWrite`).
    changes uncommitted + unstaged, the dirty tree the panel reviews:
 
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}/crew" dispatch --seat <executor> --session-id <session-id> -f ".crew/reviews/<session-id>/executor-task.txt" --json --chain build-executor
+   "${CLAUDE_PLUGIN_ROOT}/crew" dispatch --seat <executor> --session-id <session-id> -f ".crew/executor-task-<session-id>.txt" --json --chain build-executor
    ```
 
    > **Long dispatches:** Run a long external-executor dispatch as a
@@ -223,7 +225,7 @@ dispatch` (a subprocess seat has no `TodoWrite`).
    between attempts. Its own Bash call, absolute literal:
 
    ```bash
-   rm -f "<project-root>/.crew/reviews/<session-id>/executor-task.txt"
+   rm -f "<project-root>/.crew/executor-task-<session-id>.txt"
    ```
 
 Whichever path ran, Step 2b writes the summary to

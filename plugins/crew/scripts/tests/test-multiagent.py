@@ -12349,28 +12349,34 @@ def _fence_lines(md_name):
 
 
 def test_build_md_executor_task_anchoring():
-    log_section("build.md static fence check (executor-task.txt -f/rm relative, no ${…})")
+    log_section("build.md static fence check (executor-task spill -f/rm relative, no ${…})")
     fence_lines = _fence_lines("build.md")
-    task_lines = [l for l in fence_lines if "executor-task.txt" in l]
-    check("build.md: an executed fence references executor-task.txt (non-vacuous)",
-          bool(task_lines), "at least one executor-task.txt fence", str(fence_lines))
+    spill = ".crew/executor-task-<session-id>.txt"
+    task_lines = [l for l in fence_lines if "executor-task-" in l]
+    check("build.md: an executed fence references the executor-task spill (non-vacuous)",
+          bool(task_lines), "at least one executor-task- fence", str(fence_lines))
     # The ENGINE anchors its relative path args to crew_base, so the -f rides the
     # quoted relative path; the shell rm gets no anchoring and takes the quoted
-    # <project-root> literal. A ${…} expansion is banned on both.
-    check("build.md: every executor-task.txt fence uses a quoted .crew/reviews/ path, no ${…}",
-          all(".crew/reviews/" in l and "${CLAUDE_PROJECT_DIR" not in l
+    # <project-root> literal. A ${…} expansion is banned on both (the dispatcher
+    # prefix is substituted by the harness, so it is exempt).
+    check("build.md: every executor-task fence names the session spill, no ${…}",
+          all(f'{spill}"' in l and "${" not in l.replace("${CLAUDE_PLUGIN_ROOT}", "")
               for l in task_lines),
-          "quoted executor-task.txt fences, no expansion", str(task_lines))
+          "executor-task-<session-id>.txt fences, no expansion", str(task_lines))
     rm_lines = [l for l in task_lines if l.split()[:2] == ["rm", "-f"]]
-    check("build.md: the executor-task.txt rm targets the quoted <project-root> literal",
+    check("build.md: the executor-task rm targets the quoted <project-root> literal",
           bool(rm_lines)
-          and all('rm -f "<project-root>/.crew/reviews/' in l for l in rm_lines),
+          and all(f'rm -f "<project-root>/{spill}"' in l for l in rm_lines),
           "<project-root>-anchored rm", str(rm_lines))
     # Both halves of the lifecycle stay: the -f dispatch and the final rm.
-    check("build.md: the executor-task.txt lifecycle keeps its -f dispatch AND its rm",
-          any('-f ".crew/reviews/' in l and "executor-task.txt" in l for l in task_lines)
-          and bool(rm_lines),
+    check("build.md: the executor-task lifecycle keeps its -f dispatch AND its rm",
+          any(f'-f "{spill}"' in l for l in task_lines) and bool(rm_lines),
           "-f dispatch + rm present", str(task_lines))
+    # The spill left the review folder: no recipe line splices the raw id there.
+    check("build.md: no fence line contains .crew/reviews/<session-id>",
+          not any(".crew/reviews/<session-id>" in l for l in fence_lines),
+          "no raw-id review path", str([l for l in fence_lines
+                                         if ".crew/reviews/<session-id>" in l]))
 
 
 def test_init_md_detection_fence_anchoring():
@@ -20999,6 +21005,11 @@ def main():
     test_quorum_header()
     test_swab()
     test_swab_minted_runs()
+    test_session_folder_resolver()
+    test_session_folder_cli()
+    test_session_folder_continuations()
+    test_session_folder_swab()
+    test_session_folder_doc_lint()
     test_swab_reanchor_guard()
     test_crew_base_phantom_prevention()
     test_crew_base_spaced_root()
@@ -21935,6 +21946,915 @@ def test_swab_minted_runs():
         _ap.drop_dangling_pointer(sess, {"plan-plan-0a1b2c3d"})
         check("drop_dangling_pointer drops a pointer naming a removed labelled run",
               not (sess / _rr.POINTER_NAME).exists(), "pointer gone", "dangling")
+
+
+# =============================================================================
+# Dated session folders: the resolver, its .session marker, and every caller
+# =============================================================================
+
+_SF_U = "1a2b3c4d-1111-4aaa-8aaa-aaaaaaaaaaaa"
+_SF_HEX = _SF_U.replace("-", "")
+# Same first group as _SF_U: a different session that wants the same short name.
+_SF_TWIN = "1a2b3c4d-2222-4bbb-8bbb-bbbbbbbbbbbb"
+
+
+def _sf_today() -> str:
+    import datetime as _dt
+    return _dt.date.today().isoformat()
+
+
+def _sf_one_day(case) -> None:
+    """Run ``case(today)`` (it returns ``check`` argument tuples) and log them,
+    re-running once in a fresh call when the date moved mid-case, so a run that
+    straddles midnight cannot flake."""
+    for _ in range(2):
+        today = _sf_today()
+        results = case(today)
+        if _sf_today() == today:
+            break
+    for args in results:
+        check(*args)
+
+
+def _sf_children(project: Path) -> list:
+    reviews = Path(project) / ".crew" / "reviews"
+    if not reviews.is_dir():
+        return []
+    return sorted(p.name for p in reviews.iterdir() if p.is_dir())
+
+
+def _sf_marker(folder: Path):
+    p = Path(folder) / ".session"
+    return p.read_text(encoding="utf-8") if p.is_file() else None
+
+
+def test_session_folder_resolver():
+    log_section("session folders: the dated resolver and its .session marker")
+    import threading
+    from multiagent import review_runs as _rr
+
+    U, HEX, TWIN = _SF_U, _SF_HEX, _SF_TWIN
+    rd = _rr.reviews_dir
+
+    def fresh(case):
+        def run(today):
+            with tempfile.TemporaryDirectory() as td:
+                return case(today, Path(td) / "reviews")
+        _sf_one_day(run)
+
+    # A reader names today's short folder and touches no disk.
+    def reader_on_empty(today, base):
+        got = rd(U, base=str(base))
+        return [("reader: a UUID resolves to <today>-<first 8 hex>, base still absent",
+                 got == base / f"{today}-{HEX[:8]}" and not base.exists(),
+                 f"{today}-{HEX[:8]}, no disk", f"{got} exists={base.exists()}")]
+    fresh(reader_on_empty)
+
+    # A writer claims it; every later call finds the same folder.
+    def writer_claims(today, base):
+        got = rd(U, base=str(base), create=True)
+        again = {rd(U, base=str(base)), rd(U, base=str(base), create=True)}
+        names = [p.name for p in base.iterdir()]
+        return [
+            ("writer: claims <today>-<short> with a .session holding the full id",
+             got == base / f"{today}-{HEX[:8]}" and got.is_dir()
+             and _sf_marker(got) == U + "\n",
+             "folder + marker", f"{got} marker={_sf_marker(got)!r}"),
+            ("later calls in either mode return the claimed folder, one folder only",
+             again == {got} and names == [got.name],
+             str(got), f"{again} {names}"),
+            ("the resolved name holds no / and no .",
+             "/" not in got.name and "." not in got.name, "clean name", got.name),
+        ]
+    fresh(writer_claims)
+
+    # Day stability: a marked folder from an earlier date is still the session's.
+    def day_stable(today, base):
+        old = base / f"2020-01-02-{HEX[:8]}"
+        old.mkdir(parents=True)
+        (old / ".session").write_text(U + "\n", encoding="utf-8")
+        got_r = rd(U, base=str(base))
+        got_w = rd(U, base=str(base), create=True)
+        names = sorted(p.name for p in base.iterdir())
+        return [("an earlier-dated marked folder wins in both modes, no today folder made",
+                 got_r == got_w == old and names == [old.name],
+                 old.name, f"r={got_r.name} w={got_w.name} names={names}")]
+    fresh(day_stable)
+
+    # A second session gets its own folder.
+    def second_session(today, base):
+        a = rd(U, base=str(base), create=True)
+        b = rd("9f8e7d6c-1111-4aaa-8aaa-aaaaaaaaaaaa", base=str(base), create=True)
+        return [("a second UUID with another first group gets its own folder",
+                 a != b and b.name == f"{today}-9f8e7d6c" and _sf_marker(a) == U + "\n",
+                 "two folders", f"{a.name} {b.name}")]
+    fresh(second_session)
+
+    # Short-id collision: today's short name belongs to a same-prefix session.
+    def collision(today, base):
+        short = base / f"{today}-{HEX[:8]}"
+        short.mkdir(parents=True)
+        (short / ".session").write_text(TWIN + "\n", encoding="utf-8")
+        before = (short / ".session").read_bytes()
+        long_ = base / f"{today}-{HEX}"
+        got_r = rd(U, base=str(base))
+        reader_made = long_.exists()
+        got_w = rd(U, base=str(base), create=True)
+        later = rd(U, base=str(base))
+        return [
+            ("collision: the reader returns the 32-hex name and creates nothing",
+             got_r == long_ and not reader_made, long_.name, f"{got_r.name} made={reader_made}"),
+            ("collision: the writer creates and marks the 32-hex folder",
+             got_w == long_ and _sf_marker(long_) == U + "\n",
+             "marked 32-hex folder", f"{got_w.name} {_sf_marker(long_)!r}"),
+            ("collision: the other session's marker bytes are unchanged, later calls stay",
+             (short / ".session").read_bytes() == before and later == long_,
+             "untouched + stable", f"later={later.name}"),
+        ]
+    fresh(collision)
+
+    # Both names taken: refuse rather than merge.
+    def both_taken(today, base):
+        for name, owner in ((f"{today}-{HEX[:8]}", TWIN),
+                            (f"{today}-{HEX}", "1a2b3c4d-3333-4ccc-8ccc-cccccccccccc")):
+            (base / name).mkdir(parents=True)
+            (base / name / ".session").write_text(owner + "\n", encoding="utf-8")
+        out = []
+        for create in (False, True):
+            try:
+                rd(U, base=str(base), create=create)
+                got = "no error"
+            except _rr.ReviewRunError as exc:
+                got = str(exc)
+            out.append((f"both names marked for other ids: ReviewRunError (create={create})",
+                        "refusing to merge" in got, "refusing to merge", got))
+        return out
+    fresh(both_taken)
+
+    # An unmarked folder at today's name: the reader returns it, the writer claims it.
+    def unmarked(today, base):
+        short = base / f"{today}-{HEX[:8]}"
+        short.mkdir(parents=True)
+        got_r = rd(U, base=str(base))
+        marker_after_read = _sf_marker(short)
+        got_w = rd(U, base=str(base), create=True)
+        return [("an unmarked folder: the reader returns it, the writer claims it",
+                 got_r == got_w == short and marker_after_read is None
+                 and _sf_marker(short) == U + "\n",
+                 "same folder, marked by the writer only",
+                 f"r={got_r.name} w={got_w.name} read-marker={marker_after_read!r}")]
+    fresh(unmarked)
+
+    # An oversized marker is never read whole and never ours, even when it
+    # starts with this session's id and the rest is whitespace.
+    def oversized_marker(today, base):
+        short = base / f"{today}-{HEX[:8]}"
+        short.mkdir(parents=True)
+        (short / ".session").write_text(U + "\n" + " " * 100_000, encoding="utf-8")
+        got_w = rd(U, base=str(base), create=True)
+        return [("an oversized marker reads as another session's: the writer takes the 32-hex name",
+                 got_w == base / f"{today}-{HEX}", f"{today}-{HEX}", got_w.name)]
+    fresh(oversized_marker)
+
+    # A non-directory at today's name never gets written through.
+    def non_dir(kind):
+        def case(today, base):
+            base.mkdir(parents=True)
+            short = base / f"{today}-{HEX[:8]}"
+            target = base.parent / "elsewhere"
+            if kind == "file":
+                short.write_text("mine", encoding="utf-8")
+            elif kind == "dir-link":
+                target.mkdir()
+                os.symlink(str(target), str(short))
+            else:
+                os.symlink(str(base.parent / "missing"), str(short))
+            long_ = base / f"{today}-{HEX}"
+            got_r = rd(U, base=str(base))
+            got_w = rd(U, base=str(base), create=True)
+            unchanged = (short.read_text(encoding="utf-8") == "mine" if kind == "file"
+                         else short.is_symlink())
+            through = (target / ".session").exists() if kind == "dir-link" else False
+            return [(f"a {kind} at today's name: both modes take the 32-hex folder, "
+                     "nothing written through it",
+                     got_r == got_w == long_ and _sf_marker(long_) == U + "\n"
+                     and unchanged and not through,
+                     long_.name,
+                     f"r={got_r.name} w={got_w.name} unchanged={unchanged} through={through}")]
+        return case
+    for kind in ("file", "dir-link", "dangling-link"):
+        fresh(non_dir(kind))
+
+    # A .session that is not a regular file counts as taken.
+    def odd_marker(kind):
+        def case(today, base):
+            short = base / f"{today}-{HEX[:8]}"
+            short.mkdir(parents=True)
+            if kind == "symlink":
+                real = base.parent / "real-marker"
+                real.write_text(U + "\n", encoding="utf-8")
+                os.symlink(str(real), str(short / ".session"))
+            else:
+                (short / ".session").mkdir()
+            long_ = base / f"{today}-{HEX}"
+            got_r = rd(U, base=str(base))
+            got_w = rd(U, base=str(base), create=True)
+            return [(f"a .session {kind} counts as taken: both modes take the 32-hex name",
+                     got_r == got_w == long_, long_.name,
+                     f"r={got_r.name} w={got_w.name}")]
+        return case
+    for kind in ("symlink", "directory"):
+        fresh(odd_marker(kind))
+
+    # A claim failure that is not about ownership surfaces its own cause.
+    def link_fails(today, base):
+        saved = os.link
+
+        def _deny(*_a, **_k):
+            raise PermissionError("link denied by test")
+        os.link = _deny
+        try:
+            try:
+                rd(U, base=str(base), create=True)
+                got = "no error"
+            except _rr.ReviewRunError as exc:
+                got = str(exc)
+        finally:
+            os.link = saved
+        short = base / f"{today}-{HEX[:8]}"
+        left = sorted(p.name for p in short.iterdir()) if short.is_dir() else []
+        return [("a failed hard link raises its own error text, not a merge refusal, "
+                 "and leaves no temp file",
+                 "link denied by test" in got and "refusing to merge" not in got
+                 and left == [],
+                 "PermissionError text, empty folder", f"err={got!r} left={left}")]
+    fresh(link_fails)
+
+    # A listing failure is never read as "nothing claimed".
+    def list_fails(today, base):
+        claimed = rd(U, base=str(base), create=True)
+        saved = os.listdir
+
+        def _deny(*_a, **_k):
+            raise PermissionError("listing denied by test")
+        out = []
+        for create in (False, True):
+            os.listdir = _deny
+            try:
+                try:
+                    rd(U, base=str(base), create=create)
+                    got = "no error"
+                except _rr.ReviewRunError as exc:
+                    got = str(exc)
+            finally:
+                os.listdir = saved
+            out.append((f"a listing failure raises with its text (create={create})",
+                        "listing denied by test" in got, "PermissionError text", got))
+        names = sorted(p.name for p in base.iterdir())
+        out.append(("a listing failure gives the session no second folder",
+                    names == [claimed.name], claimed.name, str(names)))
+        return out
+    fresh(list_fails)
+
+    # A non-UUID id shaped like a dated folder name is refused, both orders.
+    def dated_lookalike(today, base):
+        out = []
+        owner = "deadbeef-0000-4000-8000-000000000000"
+        claimed = rd(owner, base=str(base), create=True)
+        snapshot = sorted(p.name for p in claimed.iterdir())
+        marker = _sf_marker(claimed)
+        for create in (False, True):
+            try:
+                rd(claimed.name, base=str(base), create=create)
+                got = "no error"
+            except _rr.ReviewRunError as exc:
+                got = str(exc)
+            out.append((f"a dated-looking id is refused after the UUID claimed it (create={create})",
+                        "looks like a review folder name" in got, "refused", got))
+        out.append(("the claimed folder is unchanged by the refused lookalike",
+                    sorted(p.name for p in claimed.iterdir()) == snapshot
+                    and _sf_marker(claimed) == marker, "unchanged", str(snapshot)))
+        other = base.parent / "second"
+        lookalikes = (f"{today}-deadbeef", f"{today}-DEADBEEF",
+                      f"{today}-deadbeef000040008000000000000000")
+        for value in lookalikes:
+            for create in (False, True):
+                try:
+                    rd(value, base=str(other), create=create)
+                    got = "no error"
+                except _rr.ReviewRunError as exc:
+                    got = str(exc)
+                out.append((f"{value!r} is refused on an empty base (create={create})",
+                            "looks like a review folder name" in got and not other.exists(),
+                            "refused, nothing made", f"{got} exists={other.exists()}"))
+        later = rd(owner, base=str(other), create=True)
+        out.append(("the UUID session then claims normally on that base",
+                    later.name == f"{today}-deadbeef" and _sf_marker(later) == owner + "\n",
+                    f"{today}-deadbeef", later.name))
+        return out
+    fresh(dated_lookalike)
+
+    # Non-UUID and empty ids behave as before: no claim, no marker.
+    with tempfile.TemporaryDirectory() as td:
+        base = Path(td) / "reviews"
+        got = rd("../ev!l/x", base=str(base), create=True)
+        empty = rd("", base=str(base), create=True)
+        check("a non-UUID id with create=True is <base>/<sanitized>, nothing made",
+              got == base / "evlx" and not base.exists(), str(base / "evlx"),
+              f"{got} exists={base.exists()}")
+        check("an empty id resolves to the base itself",
+              empty == base, str(base), str(empty))
+
+    # An uppercase UUID is the lowercase one's session.
+    def uppercase(today, base):
+        low = rd(U, base=str(base), create=True)
+        up_r = rd(U.upper(), base=str(base))
+        up_w = rd(U.upper(), base=str(base), create=True)
+        return [("an uppercase UUID resolves to the lowercase one's folder",
+                 low == up_r == up_w and _sf_marker(low) == U + "\n",
+                 low.name, f"r={up_r.name} w={up_w.name}")]
+    fresh(uppercase)
+
+    # Eight concurrent first writers agree on one folder.
+    def racing(today, base):
+        got: list = []
+        errors: list = []
+
+        def claim():
+            try:
+                got.append(rd(U, base=str(base), create=True))
+            except Exception as exc:  # noqa: BLE001
+                errors.append(repr(exc))
+        threads = [threading.Thread(target=claim) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        names = sorted(p.name for p in base.iterdir())
+        return [("eight threads claiming at once return one path and leave one folder",
+                 not errors and len(set(got)) == 1 and len(got) == 8
+                 and names == [f"{today}-{HEX[:8]}"],
+                 "one folder", f"paths={set(got)} names={names} errors={errors}")]
+    fresh(racing)
+
+
+def test_session_folder_cli():
+    log_section("session folders: every engine command claims or only reads")
+    from multiagent import review_runs as _rr
+
+    U, HEX = _SF_U, _SF_HEX
+
+    def prep(td, sid, *extra, env=None):
+        args = ["review-prep", "plan.md", "--seats", "sol", *extra]
+        if sid is not None:
+            args += ["--session-id", sid]
+        proc = _run_dispatcher(args, cwd=td, env=env, timeout=30)
+        obj = json.loads(proc.stdout) if proc.returncode == 0 and proc.stdout.strip() else {}
+        return proc, obj
+
+    # --- review-prep in one UUID session ---
+    def prep_case(today):
+        out = []
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            _write_plan(tdp)
+            p1, o1 = prep(td, U)
+            seg = o1.get("session_segment")
+            run_dir = Path(o1.get("run_dir", "?"))
+            reviews = (tdp / ".crew" / "reviews").resolve()
+            out.append(("review-prep: session_segment is <today>-<short>, the run dir's parent",
+                        p1.returncode == 0 and seg == f"{today}-{HEX[:8]}"
+                        and run_dir.parent.name == seg
+                        and run_dir.parent.parent.resolve() == reviews,
+                        f"{today}-{HEX[:8]}", f"rc={p1.returncode} seg={seg} run_dir={run_dir} "
+                        f"err={p1.stderr[:200]!r}"))
+            out.append(("review-prep: a plan-plan-<8 hex> run id, a .session marker, no raw-id folder",
+                        bool(re.fullmatch(r"plan-plan-[0-9a-f]{8}", o1.get("run_id", "")))
+                        and _sf_marker(run_dir.parent) == U + "\n"
+                        and not (tdp / ".crew" / "reviews" / U).exists(),
+                        "minted run, marker, no <uuid>/", f"{o1.get('run_id')} {_sf_children(tdp)}"))
+            record = (run_dir / "run.json").read_bytes() if run_dir.is_dir() else b""
+            p2, o2 = prep(td, U)
+            out.append(("an identical re-prep resumes the same run dir, run.json byte-identical",
+                        p2.returncode == 0 and o2.get("run_dir") == o1.get("run_dir")
+                        and (run_dir / "run.json").read_bytes() == record,
+                        o1.get("run_dir", ""), str(o2.get("run_dir"))))
+            (tdp / "plan.md").write_text("# Plan\n\nDo another thing.\n", encoding="utf-8")
+            p3, o3 = prep(td, U)
+            out.append(("a changed plan mints a different run in the SAME session folder",
+                        p3.returncode == 0 and o3.get("run_id") != o1.get("run_id")
+                        and Path(o3.get("run_dir", "?")).parent.name == seg
+                        and _sf_children(tdp) == [seg],
+                        f"new run under {seg}", f"{o3.get('run_dir')} {_sf_children(tdp)}"))
+            # A second UUID gets its own folder.
+            p4, o4 = prep(td, "9f8e7d6c-1111-4aaa-8aaa-aaaaaaaaaaaa")
+            out.append(("a second UUID session preps into its own folder",
+                        p4.returncode == 0 and o4.get("session_segment") == f"{today}-9f8e7d6c"
+                        and sorted(_sf_children(tdp)) == sorted([seg, f"{today}-9f8e7d6c"]),
+                        "two folders", str(_sf_children(tdp))))
+        return out
+    _sf_one_day(prep_case)
+
+    # --- the empty id keeps the flat layout and prints "" ---
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        _write_plan(tdp)
+        env = _neutral_env()
+        env.pop("CLAUDE_SESSION_ID", None)
+        env.pop("PI_SESSION_ID", None)
+        proc, obj = prep(td, None, env=env)
+        check("review-prep with no session id prints session_segment \"\" and preps flat",
+              proc.returncode == 0 and obj.get("session_segment") == ""
+              and Path(obj.get("run_dir", "?")).parent.resolve()
+              == (tdp / ".crew" / "reviews").resolve(),
+              "\"\" + flat run dir", f"rc={proc.returncode} obj={obj} err={proc.stderr[:200]!r}")
+
+    # --- a same-prefix pair of clock-ordered ids ---
+    def pair_case(today):
+        a = "019f8b85-1111-7aaa-8aaa-aaaaaaaaaaaa"
+        b = "019f8b85-2222-7bbb-8bbb-bbbbbbbbbbbb"
+        out = []
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            _write_plan(tdp)
+            pa, oa = prep(td, a)
+            pb, ob = prep(td, b)
+            sa, sb = oa.get("session_segment"), ob.get("session_segment")
+            reviews = tdp / ".crew" / "reviews"
+            out.append(("clock-ordered pair: the first takes <today>-019f8b85, the second its 32 hex",
+                        pa.returncode == pb.returncode == 0
+                        and sa == f"{today}-019f8b85"
+                        and sb == f"{today}-{b.replace('-', '')}",
+                        "short then long", f"{sa} {sb}"))
+            out.append(("clock-ordered pair: each .session names its own id",
+                        _sf_marker(reviews / str(sa)) == a + "\n"
+                        and _sf_marker(reviews / str(sb)) == b + "\n",
+                        "own markers", f"{_sf_marker(reviews / str(sa))!r} "
+                        f"{_sf_marker(reviews / str(sb))!r}"))
+            _, ra = prep(td, a)
+            _, rb = prep(td, b)
+            out.append(("clock-ordered pair: a repeat prep for each id returns its own folder",
+                        ra.get("session_segment") == sa and rb.get("session_segment") == sb,
+                        f"{sa} {sb}", f"{ra.get('session_segment')} {rb.get('session_segment')}"))
+        return out
+    _sf_one_day(pair_case)
+
+    # --- a session id that looks like a dated folder name is refused ---
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        _write_plan(tdp)
+        bad = f"{_sf_today()}-deadbeef"
+        proc, _ = prep(td, bad)
+        errs = [l for l in proc.stderr.splitlines() if l.startswith("error:")]
+        check("review-prep refuses a dated-looking --session-id: exit 2, one error: line",
+              proc.returncode == 2 and len(errs) == 1 and "Traceback" not in proc.stderr,
+              "rc 2, one error line", f"rc={proc.returncode} err={proc.stderr[:300]!r}")
+        proc = _run_dispatcher(["state", "begin-review", "bl", "--session-id", bad],
+                               cwd=td, timeout=30)
+        errs = [l for l in proc.stderr.splitlines() if l.startswith("Error:")]
+        check("crew state begin-review refuses it too: exit 2, one Error: line, no traceback",
+              proc.returncode == 2 and len(errs) == 1 and "Traceback" not in proc.stderr
+              and "review folder name" in proc.stderr,
+              "rc 2, one Error line", f"rc={proc.returncode} err={proc.stderr[:300]!r}")
+        check("a refused dated-looking id leaves .crew/reviews without a child folder",
+              _sf_children(tdp) == [], "[]", str(_sf_children(tdp)))
+
+    # --- readers never create ---
+    with tempfile.TemporaryDirectory() as td:
+        tdp = Path(td)
+        bins = tdp / "bin"
+        bins.mkdir()
+        _fake_codex_writer(bins, "fake review")
+        # PATH replaced, not prepended: only the fakes are reachable.
+        env = _neutral_env()
+        env["PATH"] = os.pathsep.join(
+            [str(bins), os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+        (tdp / "review.md").write_text("a review\n", encoding="utf-8")
+        (tdp / "prompt.txt").write_text("review this\n", encoding="utf-8")
+        outside = tdp / "out" / "sol.json"
+        run_out = ["run", "sol", "-f", str(tdp / "prompt.txt"), "-o", str(outside), "--json"]
+        readers = [
+            ["build-executor"],
+            ["collect", "--seats", "sol"],
+            ["wait", "--seats", "sol", "--timeout", "1"],
+            ["wait", "--signal", "x", "--timeout", "1"],
+            ["signal", "x", "--clear"],
+            ["doctor", "-o", str(tdp / "doctor-out.json")],
+            ["persist-seat", "opus", "--run-id", "plan-x-00000000", "--model", "opus",
+             "-f", str(tdp / "review.md")],
+            ["run", "sol", "--run-id", "plan-x-00000000", "--json"],
+            run_out,
+            ["state", "begin-review", "bl"],
+        ]
+        rcs = []
+        for argv in readers:
+            proc = _run_dispatcher([*argv, "--session-id", U], env=env, cwd=td, timeout=60)
+            rcs.append((argv[0], proc.returncode, "Traceback" in proc.stderr))
+        check("readers never create: .crew/reviews has no child folder afterwards",
+              _sf_children(tdp) == [], "[]", f"{_sf_children(tdp)} rcs={rcs}")
+        check("readers never create: no reader printed a traceback",
+              not any(tb for _, _, tb in rcs), "no traceback", str(rcs))
+        out_rc = rcs[readers.index(run_out)][1]
+        check("run -o outside the reviews tree exits 0 and writes its -o file",
+              out_rc == 0 and outside.is_file(), "rc 0, written",
+              f"rc={out_rc} exists={outside.exists()}")
+
+    # --- writers claim ---
+    def writer_case(name, argv, *, stdin=None, env_fn=None, cwd_fn=None, rc=0,
+                    expect_file=None):
+        def case(today):
+            with tempfile.TemporaryDirectory() as td:
+                tdp = Path(td)
+                cwd = cwd_fn(tdp) if cwd_fn else tdp
+                env = env_fn(tdp) if env_fn else _neutral_env()
+                (tdp / "review.md").write_text("a review\n", encoding="utf-8")
+                (tdp / "prompt.txt").write_text("review this\n", encoding="utf-8")
+                full = [str(CREW_DISPATCHER), *argv, "--session-id", U]
+                try:
+                    os.chmod(CREW_DISPATCHER, 0o755)
+                except OSError:
+                    pass
+                proc = subprocess.run(full, input=stdin, capture_output=True, text=True,
+                                      env=env, cwd=str(cwd), timeout=60)
+                kids = _sf_children(cwd)
+                folder = Path(cwd) / ".crew" / "reviews" / (kids[0] if kids else "?")
+                ok = (proc.returncode == rc and kids == [f"{today}-{HEX[:8]}"]
+                      and _sf_marker(folder) == U + "\n"
+                      and (expect_file is None or (folder / expect_file).is_file()))
+                extra = ""
+                if name == "doctor" and proc.returncode == 0:
+                    seg = json.loads(proc.stdout).get("session_segment")
+                    ok = ok and seg == folder.name
+                    extra = f" seg={seg}"
+                return [(f"writer {name}: exit {rc}, one dated folder with a matching .session",
+                         ok, f"[{today}-{HEX[:8]}]",
+                         f"rc={proc.returncode} kids={kids}{extra} err={proc.stderr[:200]!r}")]
+        _sf_one_day(case)
+
+    def probe_env(tdp):
+        bare = tdp / "bin-bare"
+        bare.mkdir(exist_ok=True)
+        env = _neutral_env()
+        env["PATH"] = os.pathsep.join(
+            [str(bare), os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+        return env
+
+    def fake_codex_env(tdp):
+        bins = tdp / "bin"
+        bins.mkdir(exist_ok=True)
+        _fake_codex_writer(bins, "fake review")
+        return path_with(bins)
+
+    def dispatch_env(tdp):
+        bins = tdp / "bin"
+        bins.mkdir(exist_ok=True)
+        make_fake_bin(bins, "codex", _fake_codex())
+        repo = tdp / "repo"
+        repo.mkdir(exist_ok=True)
+        _init_repo(str(repo))
+        env = path_with(bins)
+        env["CLAUDE_WORKING_DIRECTORY"] = str(repo)
+        return env
+
+    writer_case("doctor", ["doctor"], env_fn=probe_env)
+    # A real codex must never be billed: probe runs only when none is reachable.
+    probe_path = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+    if shutil.which("codex", path=probe_path) is None:
+        writer_case("probe", ["probe", "sol"], env_fn=probe_env, rc=2,
+                    expect_file="probe.json")
+    else:
+        print(f"{YELLOW}- SKIP{NC}: writer probe (a codex is reachable on the isolated PATH)")
+    writer_case("signal", ["signal", "t"], stdin="report\n",
+                expect_file="signals/t.json")
+    writer_case("persist-seat (flat)",
+                ["persist-seat", "opus", "--model", "opus", "-f", "review.md"],
+                expect_file="opus.json")
+    writer_case("render --stage",
+                ["render", "--mode", "discuss", "-q", "Q?", "--stage", "--seat-role", "opus"],
+                expect_file="prompt-opus.txt")
+    writer_case("render --stage-all",
+                ["render", "--mode", "discuss", "-q", "Q?", "--stage-all", "opus,sonnet"],
+                expect_file="prompt-sonnet.txt")
+    writer_case("dispatch", ["dispatch", "do it", "--seat", "sol", "--json"],
+                env_fn=dispatch_env, cwd_fn=lambda tdp: tdp / "repo",
+                expect_file="dispatch-sol.json")
+    writer_case("state init bl", ["state", "init", "bl", "--prompt", "x"],
+                expect_file="continuations/build-executor.lock")
+    writer_case("run (flat)", ["run", "sol", "-f", "prompt.txt", "--json"],
+                env_fn=fake_codex_env, expect_file="sol.json")
+
+    # --- one session, the whole chain ---
+    def chain_case(today):
+        out = []
+        with tempfile.TemporaryDirectory() as td:
+            tdp = Path(td)
+            _write_plan(tdp)
+            (tdp / "review.md").write_text("VERDICT: APPROVED\nlooks right\n", encoding="utf-8")
+
+            def crew(*argv):
+                return _run_dispatcher([*argv, "--session-id", U], cwd=td, timeout=60)
+
+            be = crew("build-executor")
+            ok_be = (be.returncode == 0 and _sf_children(tdp) == []
+                     and json.loads(be.stdout or "{}").get("executor") == "crew:executor")
+            out.append(("chain 1: build-executor resolves crew:executor and claims nothing",
+                        ok_be, "rc 0, no folder", f"rc={be.returncode} out={be.stdout[:200]!r}"))
+            if not ok_be:
+                return out
+            init = crew("state", "init", "bl", "--prompt", "x")
+            state = tdp / ".crew" / f"build-state-{U}.json"
+            kids = _sf_children(tdp)
+            dated = kids[0] if kids else "?"
+            folder = tdp / ".crew" / "reviews" / dated
+            ok_init = (init.returncode == 0 and state.is_file()
+                       and json.loads(state.read_text()).get("active") is True
+                       and kids == [f"{today}-{HEX[:8]}"] and _sf_marker(folder) == U + "\n")
+            out.append(("chain 2: state init bl is active and claims the one dated folder",
+                        ok_init, f"[{today}-{HEX[:8]}]",
+                        f"rc={init.returncode} kids={kids} err={init.stderr[:200]!r}"))
+            if not ok_init:
+                return out
+            flat = crew("persist-seat", "opus", "--model", "opus", "-f", "review.md")
+            ok_flat = (flat.returncode == 0
+                       and Path(flat.stdout.strip()) == (folder / "opus.json").resolve()
+                       and (folder / "opus.json").is_file())
+            out.append(("chain 3: a flat persist-seat lands in <dated>/opus.json",
+                        ok_flat, str(folder / "opus.json"),
+                        f"rc={flat.returncode} out={flat.stdout!r} err={flat.stderr[:200]!r}"))
+            if not ok_flat:
+                return out
+            pp = crew("review-prep", "plan.md", "--seats", "sol", "--task-seats", "opus")
+            obj = json.loads(pp.stdout) if pp.returncode == 0 else {}
+            run_id = obj.get("run_id", "")
+            run_dir = Path(obj.get("run_dir", "?"))
+            ok_prep = (pp.returncode == 0 and obj.get("session_segment") == dated
+                       and run_dir.parent.name == dated and obj.get("task_seats") == ["opus"]
+                       and bool(re.fullmatch(r"plan-plan-[0-9a-f]{8}", run_id)))
+            out.append(("chain 4: review-prep mints its run inside the same dated folder",
+                        ok_prep, dated, f"rc={pp.returncode} obj={obj} err={pp.stderr[:200]!r}"))
+            if not ok_prep:
+                return out
+            model = obj["task_seat_models"]["opus"]
+            ps = crew("persist-seat", "opus", "--run-id", run_id, "--model", model,
+                      "-f", "review.md")
+            landed = run_dir / "opus.json"
+            ok_ps = (ps.returncode == 0 and Path(ps.stdout.strip()) == landed
+                     and landed.is_file()
+                     and json.loads(landed.read_text()).get("run_id") == run_id)
+            out.append(("chain 5: a run-scoped persist-seat lands stamped in the run dir",
+                        ok_ps, str(landed), f"rc={ps.returncode} out={ps.stdout!r} "
+                        f"err={ps.stderr[:200]!r}"))
+            if not ok_ps:
+                return out
+            col = crew("collect", "--run-id", run_id, "--seats", "opus")
+            ok_col = col.returncode == 0 and "looks right" in col.stdout
+            out.append(("chain 6: collect reads the run-scoped seat", ok_col,
+                        "review text", f"rc={col.returncode} out={col.stdout[:200]!r}"))
+            if not ok_col:
+                return out
+            br = crew("state", "begin-review", "bl")
+            ok_br = br.returncode == 0 and br.stdout.strip() == f"phase=reviewing run={run_id} seats=2"
+            out.append(("chain 7: begin-review freezes that run",
+                        ok_br, f"phase=reviewing run={run_id} seats=2",
+                        f"rc={br.returncode} out={br.stdout!r} err={br.stderr[:200]!r}"))
+            out.append(("chain 8: the whole chain left exactly one session folder",
+                        _sf_children(tdp) == [dated], f"[{dated}]", str(_sf_children(tdp))))
+        return out
+    _sf_one_day(chain_case)
+
+    # --- a waiter that starts before the folder exists is still released ---
+    with tempfile.TemporaryDirectory() as td:
+        try:
+            os.chmod(CREW_DISPATCHER, 0o755)
+        except OSError:
+            pass
+        waiter = subprocess.Popen(
+            [str(CREW_DISPATCHER), "wait", "--signal", "t", "--session-id", U,
+             "--timeout", "15"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            env=_neutral_env(), cwd=td)
+        time.sleep(1.5)
+        sig = subprocess.run(
+            [str(CREW_DISPATCHER), "signal", "t", "--session-id", U],
+            input="done\n", capture_output=True, text=True, env=_neutral_env(),
+            cwd=td, timeout=30)
+        try:
+            w_out, w_err = waiter.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            waiter.kill()
+            w_out, w_err = waiter.communicate()
+        check("wait --signal started before any folder is released by a later signal",
+              sig.returncode == 0 and waiter.returncode == 0,
+              "both exit 0", f"signal rc={sig.returncode} wait rc={waiter.returncode} "
+              f"err={w_err[:200]!r}")
+
+    # --- two forged foreign markers make a writer refuse cleanly ---
+    def forged_case(today):
+        with tempfile.TemporaryDirectory() as td:
+            reviews = Path(td) / ".crew" / "reviews"
+            for name, owner in ((f"{today}-{HEX[:8]}", _SF_TWIN),
+                                (f"{today}-{HEX}", "1a2b3c4d-3333-4ccc-8ccc-cccccccccccc")):
+                (reviews / name).mkdir(parents=True)
+                (reviews / name / ".session").write_text(owner + "\n", encoding="utf-8")
+            proc = subprocess.run(
+                [str(CREW_DISPATCHER), "signal", "t", "--session-id", U],
+                input="x", capture_output=True, text=True, env=_neutral_env(),
+                cwd=td, timeout=30)
+            errs = [l for l in proc.stderr.splitlines() if l.startswith("error:")]
+            return [("a writer facing two foreign markers exits 2, one error: line, no traceback",
+                     proc.returncode == 2 and len(errs) == 1
+                     and "Traceback" not in proc.stderr,
+                     "rc 2", f"rc={proc.returncode} err={proc.stderr[:300]!r}")]
+    _sf_one_day(forged_case)
+
+
+def test_session_folder_continuations():
+    log_section("session folders: the continuation store claims through the resolver")
+    U, HEX = _SF_U, _SF_HEX
+    binding = continuations.ContinuationBinding(
+        chain="build-executor", loop_instance_id="loop-1", seat="sol",
+        provider="codex", model="o3", workspace=".", head="HEAD",
+        branch="main", index_tree="tree-1",
+    )
+    record = continuations.new_record(
+        binding=binding, conversation_id="thread-1",
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    saved_project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
+
+    def in_project(case):
+        def run(today):
+            with tempfile.TemporaryDirectory() as td:
+                os.environ["CLAUDE_PROJECT_DIR"] = td
+                try:
+                    return case(today, Path(td) / "reviews")
+                finally:
+                    if saved_project_dir is None:
+                        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+                    else:
+                        os.environ["CLAUDE_PROJECT_DIR"] = saved_project_dir
+        _sf_one_day(run)
+
+    def lands_dated(today, base):
+        path = continuations.save_record(U, "build-executor", record, base=base)
+        folder = base / f"{today}-{HEX[:8]}"
+        loaded = continuations.load_record(U, "build-executor", base=base)
+        lock = continuations.lock_path(U, "build-executor", base=base)
+        return [
+            ("save_record lands under the dated folder and stamps its .session",
+             path == folder / "continuations" / "build-executor" / "record.json"
+             and _sf_marker(folder) == U + "\n",
+             str(folder), f"path={path} marker={_sf_marker(folder)!r}"),
+            ("load_record returns the record and the lock sits in the same folder",
+             loaded == record and lock.parent.parent == folder,
+             "round-trip", f"loaded={loaded!r} lock={lock}"),
+        ]
+    in_project(lands_dated)
+
+    def refused(today, base):
+        out = []
+        for name, owner in ((f"{today}-{HEX[:8]}", _SF_TWIN),
+                            (f"{today}-{HEX}", "1a2b3c4d-3333-4ccc-8ccc-cccccccccccc")):
+            (base / name).mkdir(parents=True)
+            (base / name / ".session").write_text(owner + "\n", encoding="utf-8")
+        for label, sid in (("both names taken", U),
+                           ("a dated-looking non-UUID id", f"{today}-deadbeef")):
+            try:
+                loaded = continuations.load_record(sid, "build-executor", base=base)
+                load_ok = loaded is None
+            except Exception as exc:  # noqa: BLE001
+                load_ok = f"raised {exc!r}"
+            try:
+                continuations.invalidate(sid, "build-executor", base=base)
+                inv = "no error"
+            except continuations.ContinuationError:
+                inv = "ContinuationError"
+            except Exception as exc:  # noqa: BLE001
+                inv = f"raised {exc!r}"
+            out.append((f"{label}: load_record fails closed to None, invalidate raises "
+                        "ContinuationError",
+                        load_ok is True and inv == "ContinuationError",
+                        "None + ContinuationError", f"load={load_ok} invalidate={inv}"))
+        return out
+    in_project(refused)
+
+    def wrapped(today, base, action):
+        original = continuations._ensure_directory
+        calls = {"n": 0}
+
+        def stamp_first(path, **kw):
+            original(path, **kw)
+            calls["n"] += 1
+            if calls["n"] == 1:
+                short = base / f"{today}-{HEX[:8]}"
+                (short / ".session").write_text(_SF_TWIN + "\n", encoding="utf-8")
+        continuations._ensure_directory = stamp_first
+        try:
+            return action()
+        finally:
+            continuations._ensure_directory = original
+
+    def lock_other_name(today, base):
+        long_ = base / f"{today}-{HEX}"
+
+        def action():
+            try:
+                with continuations.continuation_lock(U, "build-executor", base=base):
+                    return (long_ / "continuations" / "build-executor.lock").is_file()
+            except Exception as exc:  # noqa: BLE001
+                return f"raised {exc!r}"
+        got = wrapped(today, base, action)
+        return [("continuation_lock follows a claim onto the 32-hex name and still enters",
+                 got is True and _sf_marker(long_) == U + "\n",
+                 "lock under <today>-<32 hex>/continuations", str(got))]
+    in_project(lock_other_name)
+
+    def save_other_name(today, base):
+        long_ = base / f"{today}-{HEX}"
+
+        def action():
+            try:
+                return continuations.save_record(U, "build-executor", record, base=base)
+            except Exception as exc:  # noqa: BLE001
+                return f"raised {exc!r}"
+        got = wrapped(today, base, action)
+        return [("save_record follows a claim onto the 32-hex name",
+                 got == long_ / "continuations" / "build-executor" / "record.json",
+                 str(long_), str(got))]
+    in_project(save_other_name)
+
+
+def test_session_folder_swab():
+    log_section("session folders: swab protection follows the resolver")
+    from multiagent import review_runs as _rr
+    U = _SF_U
+
+    # An active loop of a UUID session shields its run in the dated folder.
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        crew = td / ".crew"
+        reviews = crew / "reviews"
+        sess = _rr.reviews_dir(U, base=str(reviews), create=True)
+        live = _mint_swab_run(sess, "live")
+        orphan = _mint_swab_run(sess, "orphan")
+        pointed_sess = _rr.reviews_dir("9f8e7d6c-1111-4aaa-8aaa-aaaaaaaaaaaa",
+                                       base=str(reviews), create=True)
+        pointed = _mint_swab_run(pointed_sess, "pointed")
+        (pointed_sess / _rr.POINTER_NAME).write_text(json.dumps({"run_id": pointed.name}))
+        (crew / f"build-state-{U}.json").write_text(json.dumps(
+            {"active": True, "run_id": live.name, "session_id": U}))
+        rc, names, err = _swab_names(td)
+        check("a UUID loop shields its run in the dated folder, a pointer shields "
+              "another, the orphan beside them is listed",
+              rc == 0 and names == {orphan.name}, str({orphan.name}),
+              f"rc={rc} names={names} err={err[:200]}")
+        check("a dated session folder is never itself listed as a run",
+              sess.name not in names and pointed_sess.name not in names,
+              "not listed", str(names))
+        rc, names, err = _swab_names(td, yes=True)
+        check("swab --yes removes only the orphan; shielded runs and the folders stay",
+              rc == 0 and not orphan.exists() and live.is_dir() and pointed.is_dir()
+              and sess.is_dir() and pointed_sess.is_dir(),
+              "orphan gone", f"rc={rc} names={names}")
+
+    # A loop that was active under the undated layout keeps its shield.
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        crew = td / ".crew"
+        old_sess = crew / "reviews" / U
+        kept = old_sess / "run-0123456789ab"
+        gone = old_sess / "run-ba9876543210"
+        for d in (kept, gone):
+            d.mkdir(parents=True)
+            (d / "run.json").write_text("{}")
+        (crew / f"build-state-{U}.json").write_text(json.dumps(
+            {"active": True, "run_id": kept.name, "session_id": U}))
+        rc, names, err = _swab_names(td)
+        check("an old-layout <uuid>/run-<12 hex> frozen by an active loop is still shielded",
+              rc == 0 and names == {gone.name}, str({gone.name}),
+              f"rc={rc} names={names} err={err[:200]}")
+
+
+def test_session_folder_doc_lint():
+    log_section("session folders: no recipe splices a raw id into a review path")
+    root = SCRIPT_DIR.parent
+    hits = []
+    for sub in ("commands", "agents"):
+        for md in sorted((root / sub).glob("*.md")):
+            if "reviews/<session-id>" in md.read_text(encoding="utf-8"):
+                hits.append(f"{sub}/{md.name}")
+    check("no command or agent doc contains reviews/<session-id>",
+          not hits, "none", str(hits))
+    text = (root / "agents" / "executor.md").read_text(encoding="utf-8")
+    check("executor.md names the session-scoped signal report file",
+          ".crew/signal-report-<orchestrator-session-id>-<tag>.md" in text,
+          "signal-report path", "missing")
+    fences = [l for l in text.splitlines()
+              if "crew\" signal <tag>" in l and "--session-id" in l]
+    check("executor.md keeps -f <report-file> on both signal fence lines",
+          len(fences) == 2 and all(l.rstrip().endswith("-f <report-file>") for l in fences),
+          "two fence lines", str(fences))
 
 
 if __name__ == "__main__":

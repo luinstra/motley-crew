@@ -204,16 +204,24 @@ def resolve_model_identity(
     return DEFAULT_MODEL_SENTINEL
 
 
-def reviews_dir(session_id: str, *, base: str | Path | None = None) -> Path:
+def reviews_dir(
+    session_id: str, *, base: str | Path | None = None, create: bool = False
+) -> Path:
     """Resolve the session review directory under the shared project anchor.
 
     ``base`` is a review-root override for focused tests and callers that have
     already resolved ``.crew/reviews``.  The default always uses ``crew_base``.
+    ``create`` claims the session folder (writers only). A folder that cannot
+    be resolved or claimed raises ``ContinuationError``.
     """
-    return review_runs.reviews_dir(
-        session_id,
-        base=os.fspath(base) if base is not None else None,
-    )
+    try:
+        return review_runs.reviews_dir(
+            session_id,
+            base=os.fspath(base) if base is not None else None,
+            create=create,
+        )
+    except review_runs.ReviewRunError as exc:
+        raise ContinuationError(str(exc)) from exc
 
 
 def continuations_dir(
@@ -452,8 +460,11 @@ def save_record(
     root, directory, path, _ = _continuation_paths(session_id, chain, base=base)
     trusted_anchor = _absolute_path(crew_base())
     _ensure_directory(root, trusted_anchor=trusted_anchor)
+    # Claim the session folder the walk above validated, then re-derive: the
+    # claim may land on the other name.
+    reviews_dir(session_id, base=base, create=True)
+    root, directory, path, _ = _continuation_paths(session_id, chain, base=base)
     _ensure_directory(directory, trusted_anchor=trusted_anchor)
-    _, _, path, _ = _continuation_paths(session_id, chain, base=base)
     atomic_write_json(path, checked.to_dict())
     return path
 
@@ -488,8 +499,12 @@ def continuation_lock(
     if fcntl is None:  # pragma: no cover - supported execution platforms have fcntl
         raise ContinuationLockError("interprocess continuation locks are unavailable")
     root, _, _, path = _continuation_paths(session_id, chain, base=base)
-    _ensure_directory(root, trusted_anchor=_absolute_path(crew_base()))
-    _, _, _, path = _continuation_paths(session_id, chain, base=base)
+    trusted_anchor = _absolute_path(crew_base())
+    _ensure_directory(root, trusted_anchor=trusted_anchor)
+    reviews_dir(session_id, base=base, create=True)
+    root, _, _, path = _continuation_paths(session_id, chain, base=base)
+    # The claim may have landed on another name than the first walk created.
+    _ensure_directory(root, trusted_anchor=trusted_anchor)
     no_follow = getattr(os, "O_NOFOLLOW", None)
     if no_follow is None:  # pragma: no cover - supported execution platforms have it
         raise ContinuationLockError("no-follow lock opens are unavailable")
