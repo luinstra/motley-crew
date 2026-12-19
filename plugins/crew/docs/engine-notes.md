@@ -11,9 +11,10 @@
 Paths are relative to `plugins/crew/scripts/`.
 
 - `../crew`: the plugin-root dispatcher. `crew-state.py`: the loop state CLI.
-- `models.py`: JSON dataclasses, `update_state_json`, `state_lock`,
-  `atomic_write_json`, `SCHEMA_VERSION`. `state_discovery.py`: `crew_base()`,
-  `anchor_path`, state-file naming.
+- `models.py`: JSON dataclasses (import them, never duplicate them),
+  `update_state_json`, `state_lock`, `atomic_write_json` (atomic replace, mode
+  0600 from birth), `SCHEMA_VERSION`.
+  `state_discovery.py`: `crew_base()`, `anchor_path`, state-file naming.
 - `persistent-mode.py`: the Stop hook. `session-start.py`: the SessionStart
   hook (loop banner, crew agent hint, stale-state sweep, orphan report).
 - `host_policy.py`: the one host-detection table. `pi_context.py`: Pi bash-tool
@@ -27,16 +28,6 @@ Paths are relative to `plugins/crew/scripts/`.
   and `render.py` (digests), `providers/` (one adapter per external CLI;
   `_proc.py` runs and reaps them).
 
-## Working here checklist
-
-- [ ] Import models from `models.py`, don't duplicate dataclasses
-- [ ] Resolve the project root via `crew_base()`, never a hand-rolled `os.environ.get("CLAUDE_PROJECT_DIR", os.getcwd())`
-- [ ] Handle missing state files gracefully (`LoopState.load` returns defaults)
-- [ ] Mutate a live loop's state only via `update_state_json` (locked read-modify-write, own keys only); `state.save` is a whole-state replace, never an edit
-- [ ] Never hand-roll a write + chmod (`atomic_write_json` is 0600-from-birth, atomic)
-- [ ] Run `tests/test-hooks.py` after changes
-- [ ] Output valid JSON only (no print debugging to stdout)
-
 ## Invocation and anchoring
 
 - **Invoke through the plugin-root `crew` dispatcher:**
@@ -46,7 +37,11 @@ Paths are relative to `plugins/crew/scripts/`.
   state, with the README's `ask` rules keeping `--force` and `swab --yes`
   prompting. The dispatcher lets `crew-state.py`'s `SystemExit` propagate, so exit
   codes are unchanged. `--out <file>` replaces a shell redirect for the same
-  allowlisting reason.
+  allowlisting reason. State goes through the dispatcher, not a plugin-root
+  `crew-state.py` shim, because `crew-state.py` does a bare `from models import …`
+  with no `sys.path` guard: a shim would put the plugin root, not `scripts/`, on
+  `sys.path[0]` and break that import, while the dispatcher's guard already adds
+  `scripts/`, so `crew-state.py` needs no edit.
 - **Every `.crew` path from `crew_base()`** (`CLAUDE_PROJECT_DIR`, else cwd,
   except a fallback cwd that is itself a terminal `.crew` dir re-anchors to its
   parent with a stderr advisory). Two resolvers once disagreed, and a cwd away
@@ -70,20 +65,25 @@ Paths are relative to `plugins/crew/scripts/`.
   set): `repaired_output`, the run stamps `run_id` and `target_sha256`,
   `channel`, `continuation`. Stamps come from the run dir's own `run.json`, never
   the pointer, so a stamp describes the dir the file sits in.
-- **Providers and host-resolved seats.** A `Provider` runs one external CLI. A
-  Claude seat is a native Task dispatch on a Claude host and a `ClaudeProvider`
-  seat elsewhere; the resolver (`channels.py`), not the provider, owns that
-  split, and the engine never spawns a Task seat.
+- **Providers and host-resolved seats.** A `Provider` runs one external CLI and
+  returns a `ProviderResult`. A Claude seat is a native Task dispatch on a Claude
+  host and a `ClaudeProvider` seat (the claude CLI) on a host without a native
+  Claude channel; the resolver (`channels.py`), not the provider, owns that
+  split, and the engine never spawns a Task seat. This keeps the orchestrator's
+  native ownership while making the external path explicit and testable.
 - **One prompt builder for every seat.** `prompts.build_prompt` and `council`
-  build all prompts, Task seats included, so they cannot drift; a parity test
-  asserts `render` equals `build_prompt`.
+  build every prompt. The older rule had `render` build the prompt for any
+  seat, Claude Task seats included; this one extends it to external Claude
+  seats: host resolution decides whether the engine executes a seat or the
+  orchestrator dispatches it, and the shared builder keeps the two paths from
+  drifting. A parity test in `test-multiagent.py` asserts `render` output equals
+  `prompts.build_prompt(...)`.
 - **Never choke.** A failed or skipped seat (a missing CLI included) is
   `ok=False` with a named error; a fan-out exits nonzero only when every seat
   failed, and still prints the full array.
 - **Reference mode is the default.** Seats fetch the diff or plan themselves;
-  `--inline-diff` embeds it. The native reviewer and panelist `Bash` is
-  read-only by convention, not sandbox-enforced (see the reviewer and panelist
-  hardening note below).
+  `--inline-diff` embeds it. How far the native reviewer and panelist `Bash` is
+  trusted is in the reviewer and panelist hardening note below.
 - **Child env.** `CREW_HOST` and every identity name
   (`child_env.IDENTITY_ENV_NAMES`, project-dir names included) are scrubbed
   before every provider child, probes included, so a nested crew re-detects its
@@ -117,11 +117,14 @@ The review-bearing recipes rely on these mechanics.
   inadvisable. `run.json` is write-once; a re-prep of the same spec resumes,
   with landed valid seats left out of the pending lists. Prep runs nothing.
 - **Frozen snapshot and heal order.** Seat prompts are staged against the frozen
-  `target.md` / `target.diff`, and only `review-prep` writes a run dir's prompts.
-  On resume, a snapshot that no longer hashes to `target_sha256` heals in a
-  fixed order: every roster seat's `<seat>.json` first moves to
-  `<seat>.json.pre-heal` (it may have reviewed tampered bytes), then the snapshot
-  is rewritten. A failed move exits 2 with the snapshot unrepaired.
+  `target.md` / `target.diff`, and only `review-prep` writes a run dir's prompts,
+  Task-seat prompts included: the review commands stopped calling
+  `render --stage-all`, because a separate render re-resolves the live target
+  and reopens the drift window the frozen snapshot closes. On resume, a
+  snapshot that no longer hashes to `target_sha256` heals in a fixed order:
+  every roster seat's `<seat>.json` first moves to `<seat>.json.pre-heal` (it
+  may have reviewed tampered bytes), then the snapshot is rewritten. A failed
+  move exits 2 with the snapshot unrepaired.
 - **Prep clears stale subprocess seat files.** Before printing, prep removes each
   pending subprocess seat's non-valid `<seat>.json`, which keeps `wait`'s
   existence barrier honest without a race (no launch exists yet). `run` repeats
@@ -138,7 +141,8 @@ The review-bearing recipes rely on these mechanics.
   persists those itself, so waiting on one would deadlock.
 - **`persist-seat`** writes one Task-seat result; an empty output is `ok=false`,
   never a fabricated success. Without `--run-id` while a session pointer exists
-  it exits 2, because attribution through a mutable pointer was a real bug.
+  it exits 2: completion-time attribution through a mutable pointer was the
+  stale-fold bug run scoping closes.
   `persist-seat --verify` exit codes: 0 when the landed record has boolean
   `ok=true`; 4 for any other landed record (failed, malformed, unreadable); 2
   with `verify: seat file missing, fall back` when the `-f` file is missing; any
@@ -146,8 +150,8 @@ The review-bearing recipes rely on these mechanics.
 - **`collect` reads only the named seats** and never globs, so a stale file from
   an earlier panel cannot fold in. A run-scoped read also checks each file's
   stamps, `name` and panel membership against `run.json` and renders a mismatch
-  as `skipped: stale result`. `--group` never drops a finding (unparseable seats
-  render raw).
+  as `skipped: stale result`. `--group` never drops a finding: an unparseable
+  seat renders verbatim in the `## RAW / UNPARSED SEATS` section.
 - **Non-destructive `repair-seat`.** The formatter's reformat goes to a separate
   `repaired_output`, only if it parses; the original `output` is never
   overwritten, and `--full` and the raw section always render it.
@@ -156,7 +160,7 @@ The review-bearing recipes rely on these mechanics.
   header is advisory, and a loop recipe (build, measure-twice) must not certify
   a completion over NOT MET without the user's `--force`. `crew state record-verdict` recounts usable
   seats itself against the identity frozen in loop state, and that count
-  decides: a below-quorum completion is exit 3, cleared only by `--force`.
+  decides (its exit-3 advisories are under "Review verbs" in Loop state).
 
 ## Write-mode and Pi bridges
 
@@ -180,8 +184,10 @@ The review-bearing recipes rely on these mechanics.
 
 ## Other subcommands
 
-- `debate` is scaffold-only: it never runs a seat (the round loop is in
-  `commands/debate.md`).
+- `debate` is scaffold-only: it writes the debate dir, `question.md` and an
+  empty `subprocess.json` and never runs a seat (the round loop is in
+  `commands/debate.md`; the reason is under "Why each seat runs in its own
+  shell").
 - `doctor` and `scaffold-config` put only the payload on stdout, because
   `init.md` parses it. `doctor` is non-billable; `probe` is the billable smoke.
 - `swab` is dry-run by default; `--yes` deletes only what `artifact_prune`
@@ -196,27 +202,16 @@ The review-bearing recipes rely on these mechanics.
 The commands pass `--panel` / `--seats` straight to `crew review-prep`, which
 owns resolution and prints the subprocess and Task splits and the Task model
 pins; the orchestrator hardcodes no seat or pin. `/crew:debate` cannot call
-`review-prep`, so it uses `crew seats --debate`.
+`review-prep` (it resolves its panel in the command markdown), so
+`crew seats --debate` prints the full debate panel, including the
+`debate_panel` tier that `review-prep` has no equivalent for. Extending the
+existing `seats` subcommand is the lightest hook; a `debate-prep` mirror of
+`review-prep` would be heavyweight.
 
 Config layers, highest first: project `.crew/config.toml`, the current host's
 harness file, shared `~/.crew-config.toml`, resolved per key under the CLI flag.
 Every per-file warning names its file; an invalid value is dropped with a
 warning, never clamped.
-
-## Provider / seat model
-
-- **Providers own external execution; the resolver owns host placement.** The
-  provider adapters invoke external CLIs and return `ProviderResult`. Claude
-  catalog seats are native Task dispatches on a Claude host, but use
-  `ClaudeProvider` through the claude CLI on hosts without a native Claude
-  channel. This keeps the orchestrator's native ownership while making the
-  external path explicit and testable.
-- **"One prompt builder" evolves an older contract.** The rule that `render`
-  BUILDS the prompt for ANY seat, including Claude Task seats, also supports
-  external Claude seats. Host resolution decides whether the engine executes a
-  seat or the orchestrator dispatches it, while the shared prompt builder keeps
-  the two paths from drifting. The parity test in `test-multiagent.py` asserts
-  `render` output == `prompts.build_prompt(...)`.
 
 ## Why the provider supervisor exists
 
@@ -295,31 +290,6 @@ Opt-in for COST (premium/metered Cursor buckets):
 - `cursor-grok` — grok-4.5-xhigh draws that same shared premium MAX allotment,
   so it's opt-in for the same reason as `cursor-glm`.
 
-## Why the debate panel uses `seats --debate`, not a `debate-prep` mirror
-
-`/crew:debate` cannot call `review-prep` (it resolves its panel in the command
-markdown), so `crew seats --debate` prints the FULL debate panel. Extending the
-existing `seats` subcommand is the lightest hook — not a heavyweight `debate-prep`
-mirror of `review-prep`. Note debate adds the `debate_panel` tier that
-`review-prep` has no equivalent for.
-
-## Why `crew state …` routes through the dispatcher instead of a plugin-root shim
-
-`crew-state.py` does a bare `from models import …` with NO `sys.path` guard. A
-plugin-root `crew-state.py` shim would put the plugin root (not `scripts/`) on
-`sys.path[0]` and break that import. The `crew` dispatcher's guard already adds
-`scripts/`, so routing `crew state …` through it resolves the import with NO edit
-to `crew-state.py`.
-
-## Why `debate` is scaffold-only
-
-The old internal `_fan_out` branch inside `debate` was a killability split-brain
-vs. `review-prep` (seats hidden in a thread pool instead of per-seat visible
-shells). Making `debate` scaffold-only — it writes the dir + `question.md` + an
-empty `subprocess.json` and never runs seats internally — removed that split-brain;
-the single-round path now fans seats out per-seat with `run <seat>`, same as the
-review-bearing commands.
-
 ## Why review folders are named for the day and the target
 
 A review run lives at `.crew/reviews/<session folder>/<run id>/`, and both names
@@ -355,8 +325,6 @@ are meant to be read by a person.
 
 ## `collect --group` merge decisions (labels)
 
-- **Decision-C** — a finding is NEVER dropped: any non-parseable seat is rendered
-  verbatim in the RAW / UNPARSED SEATS section.
 - **Decision-D** — merge predicate: severity is the only hard partition; within a
   severity, COMPLETE-LINKAGE clustering on
   `path_compatible AND line_compatible AND jaccard>=0.5`.
@@ -371,9 +339,7 @@ gloss lives here.
   with the prep JSON's `--run-id` (engine-owned filename + six-field core shape,
   stamped with the run identity from the run dir's own `run.json`, under the
   preserve-valid write rule; a catalog seat's name is its own slug), NOT a
-  hand-rolled Write-tool `<seat>.json`. Without `--run-id` while a session
-  pointer exists, `persist-seat` refuses (exit 2): completion-time attribution
-  by mutable pointer is the stale-fold bug the run scoping closes.
+  hand-rolled Write-tool `<seat>.json`.
 - **Decision-I** — the WHOLE panel (subprocess AND Task seats) flows through ONE
   grouped `collect`, including the Claude-only branch (subprocess seats empty),
   which collects over the Task seats alone. There is NO "synthesize from raw Task
@@ -412,8 +378,7 @@ gloss lives here.
 
 - **Why `--verify` exists.** The old grep gate was markdown prose enforcing an
   engine-checkable fact. Exit codes are allowlistable and un-driftable, while
-  the grep string was neither, so all three review-bearing commands now gate
-  the landed record through the flag.
+  the grep string was neither.
 
 ## Reviewer / panelist seat — maintainer hardening note (moved from the agents)
 
@@ -439,29 +404,47 @@ fields, so it's a no-op, not enforcement.
   session ended at its first stop attempt.
 - **SessionStart context goes through `additionalContext`**
   (`SessionStartResult.with_context`), not `message`.
-- **`build_plugin_guidance` names no other plugin's skill and no LSP.** crew
-  cannot see whether another plugin is installed, and its skill list once
-  advertised a deleted skill for days; stack detection belongs to the plugin
-  that ships the skills. A test in `tests/test-hooks.py` pins this.
+- **`build_plugin_guidance` names no other plugin's skill and no LSP.** It used
+  to walk the tree for Kotlin, Gradle and Exposed markers, name another
+  plugin's matching skills, and order a Kotlin LSP load; both halves asserted
+  what crew cannot verify. crew cannot see whether another plugin is installed,
+  and a skill that plugin had deleted went on being advertised for days: stack
+  detection belongs to the plugin that ships the skills, the only one that can
+  gate each name on the skill being present. The LSP block ordered a required
+  `ToolSearch(query='select:LSP')` first action without being able to check
+  that the tool exists, is configured for Kotlin, or has a server running;
+  language-server wiring is harness configuration, so it is gone rather than
+  moved. A test in `tests/test-hooks.py` pins this.
 - `CREW_HOOK_DEBUG` appends to `.crew/hook-payload-keys.txt`, which nothing
   sweeps: truncate it by hand.
 
 ## Loop state
 
 - **Schema version and refuse-to-touch.** Every write stamps
-  `"schema": SCHEMA_VERSION` (absent loads as 1). Every mutating path, the Stop
-  hook and the `crew state` verbs, refuses a newer-schema file with the bytes
-  untouched (the hook allows the stop with a loud diagnostic): a downgrade must
-  never clobber a live newer-format loop. A corrupt file is set aside as
-  `<name>.corrupt` by the hook and `init`; `set` and `deactivate` refuse.
+  `"schema": SCHEMA_VERSION` (absent loads as 1). Version 2 added the
+  hook-owned termination fields; 3 unified both loops into one `LoopState` with
+  a single `task` field (a load coalesces the legacy `prompt` /
+  `task_description`). Every mutating path, the Stop hook and the `crew state`
+  verbs, refuses a newer-schema file with the bytes untouched (the hook allows
+  the stop with a loud diagnostic): a downgrade must never clobber a live
+  newer-format loop. A corrupt file is set aside as `<name>.corrupt` by the hook
+  and `init`; `set` and `deactivate` refuse. `LoopState.load` returns the
+  default state for a missing or unreadable file, so a caller handles a missing
+  file without special-casing it.
 - **One locked read-modify-write (`update_state_json`).** Hook and CLI are two
-  processes on one file, and an atomic replace does not make the
-  read-modify-write atomic: an unlocked `set` once rolled back a `stop_fires`
-  bump. Every mutation holds `fcntl.flock` on a sibling `<state-file>.lock`
-  (the replace changes the state file's inode) across read and write, and each
+  processes on one file, and an atomic write makes the replace indivisible, not
+  the read-modify-write around it. Two unlocked writers each rebuild the file
+  from what they read before the other landed, and whichever replaces last
+  erases the other's field: that is how an allowlisted but unlocked `set` once
+  rolled back a `stop_fires` bump and how a hook save reverted `last_verdict`.
+  Every mutation holds `fcntl.flock` on a sibling `<state-file>.lock` (the
+  replace changes the state file's inode) across read and write, and each
   `mutate_fn` touches only its owner's keys. The wait is bounded (2s, under the
   hook's 5s budget); on failure the hook fails open (allow plus `systemMessage`,
   since blocking without writing would nudge forever) and the CLI exits 2.
+  Without `fcntl` (non-POSIX) the write still happens, unlocked, with a stderr
+  note: last-writer-wins beats wedging every state write on a platform that
+  cannot lock.
 - **`AGENT_SETTABLE`.** `crew state set` writes only `plan_file`, field-level,
   because a whole-state save would carry back a stale snapshot of the hook's
   counters; anything else exits 2.
@@ -483,14 +466,17 @@ fields, so it's a no-op, not enforcement.
   failure counter), plus quorum, pointer divergence and target drift on a
   completing verdict. `--force` is the human's call, never the agent's
   convenience. Hard errors stay exit 2, FAILED over a usable panel among them.
-  REVISE and REJECT advance `revision_round` (its only writer), except
-  `REVISE --minor-only`, which completes instead; the three-round hand-back is
-  recipe text, not an engine bound. A second consecutive FAILED deactivates the
+  REVISE and REJECT advance `revision_round` (`record-verdict` is its only
+  writer), except `REVISE --minor-only`, which completes instead; the
+  three-round hand-back is recipe text, not an engine bound. A second consecutive FAILED deactivates the
   loop in the same transaction (`review_failed`).
 - **Gated `deactivate`.** A live loop turns off only from `phase: done`
   (`exit_kind: approved`) or with `--cancel` (legal from any phase, because an
   escape hatch a phase check could veto is not one). Pass the `--session-id`
-  `init` used.
+  `init` used. On a loop that is already off, `deactivate --reason` lands in
+  `deactivate_reason`, because `reason` there is the exit that ended the loop
+  and `init` quotes a tripped bound back when it refuses to restart. The first
+  terminal `exit_kind` stands.
 - The `build-state-*` / `measure-twice-state-*` file prefixes and the `bl` /
   `mt` aliases are load-bearing across the hook, state discovery and the
   cleanup globs.
@@ -500,117 +486,75 @@ fields, so it's a no-op, not enforcement.
 The Stop hook writes only what a Stop hook can honestly observe. Each of these
 five rules is a bug that already happened.
 
-1. **It counts fires, not rounds.** It writes only `stop_fires`,
-   `parked_fires`, `started_at`, and the deactivation when a bound trips. A
-   round counter with no honest writer once read `Round 1/N` forever.
+1. **It counts fires, not rounds.** It writes only the counters `stop_fires`
+   and `parked_fires`, the stamps `_hook_owned` puts on every persisted fire
+   (`schema`, `session_id`, `started_at`, `max_stop_fires`,
+   `max_parked_fires`), the deactivation when a bound trips, and a cleared
+   `awaiting_input` (rule 3). A round counter with no honest writer once read
+   `Round 1/N` forever, and the hook once incremented a field named `iteration`
+   on every fire, silently redefining "revision round" as "Stop fire". The
+   field is gone rather than faked: nothing in the Stop path can see a revision
+   round. The budget a loop runs on is `stop_fires` / `max_stop_fires` plus
+   elapsed time against `deadline_minutes`, which is what `crew state show`,
+   the nudge and the SessionStart banner report.
 2. **Termination bounds are hook-owned, and the sanctioned paths to them are
-   closed** (`AGENT_SETTABLE`, the validated `--deadline-minutes`, `init`'s
-   force-exit refusal; `active` is not settable either). A live loop cornered by
-   a cap it hit merely for waiting once reset its own counter 30 times. This is
-   reliability hardening, not a security boundary: it makes every remaining
-   route conspicuous. Counters and `started_at` are read defensively, so garbage
-   falls back to a real bound instead of disabling enforcement.
+   closed**: the `AGENT_SETTABLE` allowlist and the field-level `set`, the
+   validated `--deadline-minutes`, and `init`'s refusal over a force-exited
+   loop; `active` is not settable either. In the counter-reset livelock, a live
+   loop, cornered by a cap it kept hitting merely for waiting, had reset its own
+   counter 30 times through `crew state set`, in good faith, one call at a
+   time, and made the force-exit unreachable. This is reliability hardening,
+   not a security boundary: the agent still has Write and Edit on the state
+   file. What the closed paths remove is every sanctioned, convenient,
+   plausibly innocent route, so each remaining one (hand-editing state,
+   `init --force`) is a conspicuous act.
+
+   Reads are defensive. The counters are read through `effective_count`, so a
+   garbage value falls back to a real bound instead of raising into the
+   fail-open handler and disabling enforcement for that fire. `started_at` is
+   read the same way (`effective_started_at`) and self-heals: a missing,
+   unparseable, wrongly typed or future-dated stamp would leave elapsed time
+   unknown or negative, so the deadline would never trip; the fire restamps it
+   to now and persists that, so an adopted old loop is still bounded.
 3. **Waiting is free but bounded, in two shapes.** A parked turn (non-empty
    `background_tasks` or `session_crons`) and an `awaiting_input` loop (blocked
    on the human, set by `crew state await`, cleared by the review verbs) allow
-   the stop without a `stop_fire`. Blocking a wait forced the agent to poll,
-   which burned the counter and flooded context until compaction erased the
-   panel from its memory.
+   the stop without a `stop_fire`. Blocking a Stop while the session waited
+   forced a turn with nothing to do, so the agent polled. That busy-wait burned
+   the counter and flooded context until compaction wiped its memory of the
+   panel mid-flight, and it re-ran the panel over its own completed seats.
+   `awaiting_input` covers the same failure for a human wait (an `ok=false`
+   executor stop, an exit-3 `--force` advisory, an `AskUserQuestion`), where
+   nothing is in flight and the session is not parked. The past-cap nudge
+   (rule 4) also clears it, so a resumed loop re-arms; it gets a dedicated verb
+   because it bounds nothing and so does not belong in `AGENT_SETTABLE`.
 4. **`max_parked_fires` (20) is the escape valve for both waits**, since any
    background shell parks every Stop. `parked_fires` counts consecutive waits
    and resets on any blocking fire; past the cap a parked Stop is nudged (one
-   `stop_fire`), which also resets the run.
+   `stop_fire`), which also resets the run. That reset is a fix: `parked_fires`
+   once kept counting across blocking fires, and in a session whose every
+   turn-end is parked the nothing-in-flight reset is unreachable, so legitimate
+   panel waits exhausted the cap cumulatively. Now a shell that never exits
+   costs one nudge per cap-length run of parks, not a blocked stop on every
+   later turn-end. The cap is a bound, not a budget: every turn that ends while
+   a seat shell or a backgrounded `crew wait` is in flight counts one parked
+   fire (per turn, not per shell), and a loop that never ends a turn with
+   nothing in flight carries the count across rounds.
 5. **Termination beats parking.** The stop-fire cap and the wall-clock deadline
    are evaluated before the parked check. The wall clock is the only bound in a
-   unit the agent cannot spend.
+   unit the agent cannot spend; with the user-config no-deadline opt-out, the
+   stop-fire cap is the only bound on a running loop.
 
 **Known limitation.** Bounds are evaluated only on a Stop fire, and nothing fires
 on a timer. A session parked on a task that hangs forever is never re-invoked,
 so no bound (the deadline included) is evaluated; `max_parked_fires` bounds it
-once turns resume, and the session-start sweep removes an active state file
-after 7 days. The deadline caps a loop that keeps running, not one that is
-asleep, and only while the clock is on.
+once turns resume, and the session-start sweep removes its active state file
+(see "Orphan cleanup"). The deadline caps a loop that keeps running, not one
+that is asleep, and only while the clock is on.
 
 **Deliberately not added: a stall timer.** One panel seat legitimately takes
 minutes, so a stall timer risks killing healthy work, and any late-landing seat
 would reset it forever. The absolute deadline does the job.
-
-## Why the Stop hook writes only what it can observe
-
-- **No round counter in the hook.** The hook once incremented a field named
-  `iteration` on every fire, silently redefining "revision round" as "Stop
-  fire". The field is gone rather than faked: nothing in the Stop path can see a
-  revision round. `revision_round` has one honest writer, `record-verdict`, and
-  the budget a loop runs on is `stop_fires` / `max_stop_fires` plus elapsed time
-  against `deadline_minutes`, which is what `crew state show`, the nudge and the
-  SessionStart banner report.
-- **The counter-reset livelock.** A live loop, cornered by a cap it kept hitting
-  merely for waiting, reset its own counter 30 times through `crew state set`,
-  in good faith, one call at a time, and made the force-exit unreachable. Hence
-  the `AGENT_SETTABLE` allowlist, the field-level `set`, and `init`'s refusal
-  over a force-exited loop. The agent still has Write and Edit on the state
-  file. What the allowlist removes is every sanctioned, convenient, plausibly
-  innocent path, so each remaining route (hand-editing state, `init --force`) is
-  a conspicuous act.
-- **Defensive reads.** The counters are read through `effective_count`, so a
-  garbage value falls back to a real bound instead of raising into the
-  fail-open handler and disabling enforcement for that fire. `started_at` is
-  read the same way (`effective_started_at`) and self-heals: a missing,
-  unparseable, wrongly typed or future-dated stamp would leave elapsed time
-  unknown or negative, so the deadline would never trip; the fire restamps it to
-  now and persists that.
-- **The busy-wait.** Blocking a Stop while the session waited forced a turn with
-  nothing to do, so the agent polled. That burned the counter and flooded
-  context until compaction wiped its memory of the panel mid-flight, and it
-  re-ran the panel over its own completed seats. `awaiting_input` covers the
-  same failure for a human wait (an `ok=false` executor stop, an exit-3
-  `--force` advisory, an `AskUserQuestion`), where nothing is in flight and the
-  session is not parked. The past-cap nudge also clears it, so a resumed loop
-  re-arms; it gets a dedicated verb because it bounds nothing and so does not
-  belong in `AGENT_SETTABLE`.
-- **The cumulative parked cap.** `parked_fires` once kept counting across
-  blocking fires. In a session whose every turn-end is parked, the
-  nothing-in-flight reset is unreachable, so legitimate panel waits exhausted
-  the cap cumulatively. The past-cap nudge now resets the run too, so a shell
-  that never exits costs one nudge per cap-length run of parks, not a blocked
-  stop on every later turn-end. The cap is a bound, not a budget: every turn
-  that ends while a seat shell or a backgrounded `crew wait` is in flight counts
-  one parked fire (per turn, not per shell), and a loop that never ends a turn
-  with nothing in flight carries the count across rounds.
-- **No-deadline loops.** With the user-config no-deadline opt-out, the stop-fire
-  cap is the only bound on a running loop.
-
-## Loop state notes
-
-- **Why the write is locked.** An atomic write makes the replace indivisible,
-  not the read-modify-write around it. Two unlocked writers each rebuild the
-  file from what they read before the other landed, and whichever replaces last
-  erases the other's field: that is how an allowlisted `set` rolled back a
-  `stop_fires` bump and how a hook save reverted `last_verdict`. Without `fcntl`
-  (non-POSIX) the write still happens, unlocked, with a stderr note:
-  last-writer-wins beats wedging every state write on a platform that cannot
-  lock.
-- **Schema history.** Version 2 added the hook-owned termination fields; 3
-  unified both loops into one `LoopState` with a single `task` field (a load
-  coalesces the legacy `prompt` / `task_description`). The hook stamps a missing
-  `started_at` on the first fire, so an adopted old loop is still bounded.
-- **`reason` on a finished loop.** On a loop that is already off, `deactivate
-  --reason` lands in `deactivate_reason`, because `reason` there is the exit
-  that ended the loop and `init` quotes a tripped bound back when it refuses to
-  restart. The first terminal `exit_kind` stands.
-
-## Why crew's SessionStart names no skills and no LSP
-
-`build_plugin_guidance` used to walk the tree for Kotlin, Gradle and Exposed
-markers, name another plugin's matching skills, and order a Kotlin LSP load.
-Both halves asserted what crew cannot verify. The skill list named that plugin's
-skills without being able to see it, and a skill that plugin had deleted went on
-being advertised for days; only the plugin that ships the skills can gate each
-name on the skill being present. The LSP block ordered a required
-`ToolSearch(query='select:LSP')` first action without being able to check that
-the tool exists, is configured for Kotlin, or has a server running.
-Language-server wiring is harness configuration, so it is gone rather than
-moved.
 
 ## Orphan cleanup
 
@@ -632,31 +576,26 @@ moved.
   aged, path still the held inode). An acquire touches the mtime, so a live
   loop's lock never ages out.
 - **Report-only for review-run and debate dirs.** The hook never deletes
-  review-run dirs, debate dirs or aged `.crew/pi-recipe-*.md` files: destructive
-  removal from an unattended hook was the wrong venue. It counts them through
-  `artifact_prune.collect_prunable` (the list `crew swab` acts on) and returns
-  one line pointing at `crew swab` on `additionalContext`. `crew swab` owns
-  their deletion.
+  review-run dirs, debate dirs or aged `.crew/pi-recipe-*.md` files. Its old
+  review-run sweep carried three data-loss bugs (an over-broad run-id pattern,
+  following symlinks, and sweeping a live run), all from doing destructive work
+  in an unattended hook, the wrong venue. The hook now enumerates those dirs
+  and files count-only through `artifact_prune.collect_prunable` (the list
+  `crew swab` acts on; exact sizing is the attended command's job, never a walk
+  on every session start) and
+  returns one line pointing at `crew swab` on `additionalContext`. `crew swab`,
+  where a person reads the list first, owns their deletion.
 
-## Why session-start stopped deleting review runs
-
-The old review-run sweep carried three data-loss bugs: an over-broad run-id
-pattern, following symlinks, and sweeping a live run. All three came from doing
-destructive work in an unattended hook, so the hook now only reports. It
-enumerates count-only (exact sizing is the attended command's job, never a walk
-on every session start), and `crew swab`, where a person reads the list first,
-deletes.
-
-## Why the review commands run one seat per shell
+## Why each seat runs in its own shell
 
 Each subprocess seat runs as its own background `crew run <seat>` call, a
 visible and killable shell, instead of one `crew review` call that hides every
-seat in `_fan_out`'s thread pool. The run-dir `<seat>.json`, never the shell's
-stdout, is the result, and the backgrounded `crew wait` is the barrier. A
-running seat shell parks the Stop hook, which the loop contract allows and
-`max_parked_fires` bounds. Debate's seats write outside a review run, so it
-awaits each seat shell instead.
-
-`review-prep` also stages every Task-seat prompt itself; the review commands
-stopped calling `render --stage-all` because a separate render re-resolves the
-live target and reopens the drift window the frozen snapshot closes.
+seat in `_fan_out`'s thread pool. `debate` once had the same hidden fan-out, an
+internal `_fan_out` branch that was a killability split-brain against
+`review-prep`; making it scaffold-only removed that, and its single-round path
+now fans seats out per seat with `run <seat>`, like the review-bearing
+commands. The run-dir `<seat>.json`, never the shell's stdout, is the result,
+and the backgrounded `crew wait` is the barrier. A running seat shell parks the
+Stop hook, which the loop contract allows and `max_parked_fires` bounds.
+Debate's seats write outside a review run, so it awaits each seat shell
+instead.
