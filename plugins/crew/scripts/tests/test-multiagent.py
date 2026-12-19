@@ -8783,7 +8783,7 @@ _ROSTER_REVIEW_DOCS = [
 ]
 # Canonical docs that carry the built-in-vs-runtime explanatory sentence. init.md
 # is the narrow anchored exception (premium-add-back only); it carries no sentence.
-_ROSTER_SENTENCE_DOCS = ["README.md", "plugins/crew/scripts/CLAUDE.md"]
+_ROSTER_SENTENCE_DOCS = ["README.md"]
 
 # Expected (file, kind) anchor pairs. Any seat-roster: marker in the scan set
 # that is NOT one of these (unknown kind, duplicate, or a marker in a
@@ -8791,7 +8791,6 @@ _ROSTER_SENTENCE_DOCS = ["README.md", "plugins/crew/scripts/CLAUDE.md"]
 _ROSTER_EXPECTED = {
     "README.md": {"default", "preset:lite", "preset:solo", "preset:quick",
                   "opt-in", "task-opt-in", "all"},
-    "plugins/crew/scripts/CLAUDE.md": {"default", "opt-in", "task-opt-in"},
     "plugins/crew/commands/init.md": {"premium-add-back"},
 }
 
@@ -9102,8 +9101,7 @@ def _roster_drill(root: Path):
         ("seat swap on README default line", "README.md",
          lambda t: mutate_roster_line(t, "default",
              lambda l: l.replace("`luna`", "`cursor-zzz`", 1))),
-        ("stale name on scripts/CLAUDE.md opt-in line",
-         "plugins/crew/scripts/CLAUDE.md",
+        ("stale name on README opt-in line", "README.md",
          lambda t: mutate_roster_line(t, "opt-in",
              lambda l: l.rstrip() + ", `cursor-stale`")),
         ("fake 4-name line in build.md", "plugins/crew/commands/build.md",

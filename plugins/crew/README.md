@@ -26,4 +26,4 @@ See the [project README](../../README.md) for the command reference and examples
 
 ## Development
 
-See [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) for the development guide, [`scripts/CLAUDE.md`](./scripts/CLAUDE.md) for the state machine internals, and [`docs/engine-notes.md`](./docs/engine-notes.md) for the rationale/history behind the engine contracts.
+See [`.claude/CLAUDE.md`](../../.claude/CLAUDE.md) for the development guide, [`scripts/CLAUDE.md`](./scripts/CLAUDE.md) for the rules to know before editing a script, and [`docs/engine-notes.md`](./docs/engine-notes.md) for the engine's mechanics, contracts and their rationale.

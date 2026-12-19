@@ -18,7 +18,7 @@ $ARGUMENTS
 - Use `<session_segment>`, never the raw id, in reconstructed run paths.
 - Reference files with `Read`; never paste their contents into a prompt.
 - The engine enforces run-scoping, preserve-valid, and anchoring mechanics:
-  see `scripts/CLAUDE.md`.
+  see `docs/engine-notes.md`.
 
 ## Panel options
 

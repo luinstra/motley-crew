@@ -42,7 +42,7 @@ $ARGUMENTS
   "${CLAUDE_PLUGIN_ROOT}/crew" state await mt --session-id <session-id>
   ```
 - The engine enforces and tests the mechanics these recipes rely on
-  (run-scoping, preserve-valid, anchoring, quorum recount): `scripts/CLAUDE.md`.
+  (run-scoping, preserve-valid, anchoring, quorum recount): `docs/engine-notes.md`.
 
 ## Panel options (optional)
 
@@ -523,7 +523,7 @@ refused there.
 - A **SECOND consecutive `FAILED`** verdict: terminal in-place deactivation
   (`exit_kind=review_failed`); a single FAILED does not end it
 - A hook-owned safety limit trips (stop-fire cap or wall-clock deadline; see
-  `scripts/CLAUDE.md`)
+  "Stop hook: the loop contract" in `docs/engine-notes.md`)
 - User runs `/crew:cancel-measure-twice`
 
 ---

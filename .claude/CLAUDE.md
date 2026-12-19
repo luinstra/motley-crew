@@ -115,7 +115,8 @@ their deletion (dry-run by default, `--yes` to remove).
 
 | Guide | Coverage |
 |-------|----------|
-| [Scripts Guide](../plugins/crew/scripts/CLAUDE.md) | Engine, hook and loop-state rules |
+| [Scripts Guide](../plugins/crew/scripts/CLAUDE.md) | Rules to know before editing a script (auto-loaded) |
+| [Engine Notes](../plugins/crew/docs/engine-notes.md) | Engine, hook and loop-state mechanics, contracts and rationale |
 | [plugins/crew/docs/CLAUDE.md](../plugins/crew/docs/CLAUDE.md) | **User instructions** (installed as `crew-instructions.md` by `/crew:crew-config`) |
 
 ## Working Here Checklist

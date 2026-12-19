@@ -48,7 +48,7 @@ a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
   "${CLAUDE_PLUGIN_ROOT}/crew" state await bl --session-id <session-id>
   ```
 - The engine enforces and tests the mechanics these recipes rely on
-  (run-scoping, preserve-valid, anchoring, quorum recount): `scripts/CLAUDE.md`.
+  (run-scoping, preserve-valid, anchoring, quorum recount): `docs/engine-notes.md`.
 
 ## Panel options (optional)
 
@@ -140,8 +140,8 @@ the fork at those sites). The step yields the round's **summary**.
 
 **If `executor == "crew:executor"` (default) OR `task_model` is non-null** (a
 Claude seat resolved native; branch on `task_model`, never `channel`): spawn
-the executor agent with the caller's PROMPT verbatim (INCLUDING its `Create
-todos to track progress.` sentence); the summary is the Task's returned text.
+the executor agent with the caller's PROMPT verbatim; the summary is the Task's
+returned text.
 Omit the `model` line only when `task_model` is null; never drop a non-null pin
 (that would run the round at the session's model, not the seat the user chose):
 
@@ -154,10 +154,9 @@ Task(
 ```
 
 **Else (an external subprocess seat `<executor>`):** it runs via `crew
-dispatch` (a subprocess seat has no `TodoWrite`).
+dispatch`.
 
-1. **Write the spill ONCE, before the attempt loop:** the PROMPT minus the
-   `Create todos to track progress.` sentence, to
+1. **Write the spill once, before the attempt loop:** the PROMPT, to
    `<project-root>/.crew/executor-task-<session-id>.txt` (Write tool).
    Every attempt re-reads this ONE file; do NOT rewrite or delete it between
    attempts.
@@ -240,7 +239,7 @@ capture the summary for Step 2b:
 ```
 Execute: <the task>
 
-Work through the task systematically. Create todos to track progress. Implement the changes, run builds/tests where applicable, and report back: what you changed, what you verified, and any blockers.
+Work through the task systematically. Implement the changes, run builds/tests where applicable, and report back: what you changed, what you verified, and any blockers.
 ```
 
 ## Step 2: Get Multi-Model Verification
@@ -614,7 +613,8 @@ refused there.
   (`exit_kind=review_failed`); a single FAILED does not end it.
 - User runs `/crew:cancel-build`.
 - A hook-owned safety limit trips (stop-fire cap or wall-clock deadline; see
-  `scripts/CLAUDE.md`). Report where the work stands; do NOT re-init the loop.
+  "Stop hook: the loop contract" in `docs/engine-notes.md`). Report where the
+  work stands; do not re-init the loop.
 - The turn is PARKED: background work still in flight, the Stop is ALLOWED,
   the loop stays active and resumes when it completes (consecutive parked
   turns are capped).

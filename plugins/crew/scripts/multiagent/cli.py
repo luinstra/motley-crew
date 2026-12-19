@@ -3407,7 +3407,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     NEVER resolves a task seat through the subprocess registry, NEVER spawns it,
     NEVER runs it — Claude-seat ownership (the dispatch) stays with the
     orchestrator (the deliberately-rejected ``TaskProvider`` boundary;
-    scripts/CLAUDE.md "Providers and host-resolved seats"). What this function DOES own is the
+    docs/engine-notes.md "Providers and host-resolved seats"). What this function does own is the
     NAME-level split + model-pin resolution that feeds that dispatch.
     """
     # 0. Review mode ONLY. A discuss prep over the same inputs would collide
@@ -4995,8 +4995,8 @@ def cmd_swab(args: argparse.Namespace) -> int:
 _PI_ROLES = (
     "advisor", "executor", "reader", "document-writer", "formatter", "scribe",
 )
-# Agent frontmatter tool names to Pi tool names. TodoWrite has no Pi tool and is
-# dropped; any other unmapped name refuses the role rather than run it short.
+# Agent frontmatter tool names to Pi tool names. An unmapped name refuses the
+# role rather than run it short.
 _PI_TOOL_MAP = {
     "Read": "read", "Grep": "grep", "Glob": "find", "Write": "write",
     "Edit": "edit", "Bash": "bash", "WebFetch": "web_fetch",
@@ -5027,8 +5027,6 @@ def _agent_profile(role: str) -> tuple[str, str, str, str]:
     named = [part.strip() for part in frontmatter.get("tools", "").split(",") if part.strip()]
     tools: list[str] = []
     for tool in named:
-        if tool == "TodoWrite":
-            continue
         name = _PI_TOOL_MAP.get(tool)
         if name is None:
             raise ValueError(f"role {role!r} needs tool {tool!r}, which Pi has no match for")
@@ -5095,9 +5093,8 @@ def cmd_agent_run(args: argparse.Namespace) -> int:
             )
         else:
             instructions += (
-                "\n\nYou run as a Pi CLI child: no Claude Code tools, Task delegation or "
-                "TodoWrite are available. Track multi-step work as a short checklist in "
-                "your replies.\n"
+                "\n\nYou run as a Pi CLI child: no Claude Code tools or Task delegation "
+                "are available.\n"
             )
         if guarded:
             instructions += ("Leave ALL of your changes UNCOMMITTED and UNSTAGED, and stay "
