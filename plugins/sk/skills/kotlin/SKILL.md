@@ -5,21 +5,6 @@ description: Use whenever a request involves Kotlin code or Kotlin-specific conc
 
 # Kotlin Patterns
 
-## Data Classes
-
-```kotlin
-data class Order(
-    val id: OrderId,
-    val customerId: CustomerId,
-    val items: List<OrderItem>,
-    val status: OrderStatus,
-    val createdAt: Instant,
-)
-
-// Use copy() for immutable updates
-val updated = order.copy(status = OrderStatus.SHIPPED)
-```
-
 ## Identifier Types
 
 Use typed identifiers instead of raw types:
@@ -40,23 +25,6 @@ fun findOrder(id: Long): Order?  // Ambiguous!
 ```
 
 ## Sealed Classes & Interfaces
-
-Model restricted type hierarchies — the compiler enforces exhaustive `when`:
-
-```kotlin
-sealed interface PaymentResult {
-    data class Success(val transactionId: TransactionId) : PaymentResult
-    data class Declined(val reason: String) : PaymentResult
-    data class Error(val exception: Throwable) : PaymentResult
-}
-
-// Compiler enforces all branches — no `else` needed
-fun handle(result: PaymentResult): String = when (result) {
-    is PaymentResult.Success -> "Paid: ${result.transactionId}"
-    is PaymentResult.Declined -> "Declined: ${result.reason}"
-    is PaymentResult.Error -> "Error: ${result.exception.message}"
-}
-```
 
 **Prefer `sealed interface` over `sealed class`** — interfaces allow implementing multiple sealed hierarchies and don't waste the single inheritance slot.
 
@@ -92,22 +60,6 @@ val id = order.id!!  // NEVER do this
 val result = response.body!! // Test: response is mocked to be non-null
 ```
 
-## Preconditions
-
-```kotlin
-// requireNotNull - throws IllegalArgumentException
-val user = requireNotNull(findUser(id)) { "User not found: $id" }
-
-// require - validates arguments
-require(order.items.isNotEmpty()) { "Order must have items" }
-
-// checkNotNull - throws IllegalStateException
-val session = checkNotNull(currentSession) { "No active session" }
-
-// check - validates state
-check(isInitialized) { "Service not initialized" }
-```
-
 ## Extension Functions
 
 ```kotlin
@@ -120,19 +72,6 @@ fun <T> List<T>.secondOrNull(): T? = getOrNull(1)
 
 // Avoid: Extensions that should be methods
 // DON'T: fun Order.save(repo: OrderRepository) - should be repo.save(order)
-```
-
-## Collection Operations
-
-```kotlin
-// Prefer single-pass operations
-val orderIds = orders.mapTo(mutableSetOf()) { it.id }
-
-// Or use stdlib
-val orderIds = orders.map { it.id }.toSet()
-
-// Avoid multiple iterations
-// DON'T: orders.filter { }.map { }.filter { } when one pass suffices
 ```
 
 ## Coroutines
@@ -157,39 +96,9 @@ fun processOrders(orders: List<Order>) {
 }
 ```
 
-### Dispatcher Selection
-
-| Dispatcher | Use For |
-|------------|---------|
-| `Dispatchers.IO` | Database calls, file I/O, network |
-| `Dispatchers.Default` | CPU-intensive computation |
-| `Dispatchers.Main` | UI updates (Android/desktop only) |
-
-```kotlin
-// Switch dispatcher for blocking I/O
-suspend fun fetchUser(id: UserId): User = withContext(Dispatchers.IO) {
-    repository.findById(id) ?: throw UserNotFoundException(id)
-}
-```
-
 ### Suspend vs Blocking
 
 Mark functions `suspend` when they perform I/O or call other suspend functions. Never block a coroutine with `Thread.sleep` or blocking I/O without switching dispatchers.
-
-```kotlin
-// DO: suspend function for async work
-suspend fun sendNotification(user: User) {
-    withContext(Dispatchers.IO) {
-        emailClient.send(user.email, buildMessage())
-    }
-}
-
-// DON'T: blocking call on coroutine thread
-fun sendNotification(user: User) {
-    Thread.sleep(1000)  // Blocks the coroutine thread
-    emailClient.send(user.email, buildMessage())
-}
-```
 
 ## Logging
 
@@ -250,14 +159,6 @@ Key rules:
 - No unused imports
 
 **Avoid using @Suppress** to silence problems whenever practical.
-
-## Common Rationalizations
-
-| Excuse | Reality |
-|--------|---------|
-| "I'll just use `!!` this once" | Use `requireNotNull` or `checkNotNull`. No exceptions. |
-| "I'll add null checks later" | Add them now. Retrofitting null safety is painful. |
-| "This extension is cleaner" | If it hides side effects, make it a method. |
 
 ## Checklist
 

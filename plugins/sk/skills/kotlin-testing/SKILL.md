@@ -147,63 +147,9 @@ test("test create") { /* ... */ }
 test("testError") { /* ... */ }
 ```
 
-### Lifecycle Hooks
-
-| Hook | When | Use Case |
-|------|------|----------|
-| `beforeSpec` | Once before all tests in spec | Container startup |
-| `afterSpec` | Once after all tests in spec | Container cleanup |
-| `beforeEach` / `beforeTest` | Before each test | Reset mocks |
-| `afterEach` / `afterTest` | After each test | Clean test data |
-
 ---
 
 ## MockK Patterns
-
-### Creating Mocks
-
-```kotlin
-// Strict mock (throws on unstubbed calls)
-val repository = mockk<OrderRepository>()
-
-// Relaxed mock (returns default values for unstubbed calls)
-val logger = mockk<Logger>(relaxed = true)
-```
-
-### Stubbing
-
-```kotlin
-// Return a value
-every { repository.findById(any()) } returns order
-
-// Return null
-every { repository.findById(any()) } returns null
-
-// Throw an exception
-every { repository.save(any()) } throws IllegalStateException("DB error")
-
-// Return different values on successive calls
-every { repository.findById(any()) } returnsMany listOf(null, order)
-```
-
-### Verification
-
-```kotlin
-// Verify method was called
-verify { repository.save(order) }
-
-// Verify method was NOT called
-verify(exactly = 0) { repository.delete(any()) }
-
-// Verify call count
-verify(exactly = 2) { repository.findById(any()) }
-
-// Verify order of calls
-verifyOrder {
-    repository.findById(any())
-    repository.save(any())
-}
-```
 
 ### Slot-Based Capture (Important!)
 
@@ -232,61 +178,6 @@ captured.created shouldBe dateTimeProvider.now()
 ---
 
 ## Kotest Matchers
-
-Beyond `shouldBe`, Kotest provides expressive matchers for common assertions:
-
-### Exception Testing
-
-```kotlin
-// Verify exception type and message
-val exception = shouldThrow<IllegalArgumentException> {
-    service.create(invalidOrder)
-}
-exception.message shouldContain "must have items"
-
-// Verify no exception thrown
-shouldNotThrowAny {
-    service.create(validOrder)
-}
-```
-
-### Collection Matchers
-
-```kotlin
-// Exact contents (order matters)
-result.items shouldContainExactly listOf(item1, item2)
-
-// Contains subset (order doesn't matter)
-result.tags shouldContainAll listOf("active", "verified")
-
-// Size and emptiness
-result.errors.shouldBeEmpty()
-result.items shouldHaveSize 3
-
-// Single element matching
-result.items shouldContain item1
-result.items shouldHaveAtLeastSize 1
-```
-
-### Type and Null Matchers
-
-```kotlin
-// Type checking
-result shouldBeInstanceOf<SuccessResponse>()
-result.shouldBeTypeOf<OrderCreatedEvent>()  // exact type, no subtypes
-
-// Null assertions
-result.shouldNotBeNull()
-optionalValue.shouldBeNull()
-```
-
-### String Matchers
-
-```kotlin
-result.message shouldStartWith "Order"
-result.email shouldMatch Regex(".+@.+\\..+")
-result.name.shouldNotBeBlank()
-```
 
 ### Soft Assertions
 
@@ -374,21 +265,11 @@ test("should create order when valid input provided") {
 }
 ```
 
+Keep the Arrange/Act/Assert comments even in a simple test, and don't hide test data behind helpers: a helper that hides it makes failures harder to debug.
+
 ---
 
 ## Common Mistakes
-
-**Using random IDs or current dates**
-
-```kotlin
-// DON'T:
-val orderId = UUID.randomUUID()
-val now = OffsetDateTime.now()
-
-// DO:
-val orderId = idProvider.nextId()
-val now = dateTimeProvider.now()
-```
 
 **Missing verify calls**
 
@@ -405,35 +286,6 @@ test("should call repository create method") {
     verify { repository.create(order) }
 }
 ```
-
-**Tests depending on execution order**
-
-```kotlin
-// DON'T: Relying on state from previous test
-test("should find created order") {
-    val order = repository.findById(previouslyCreatedId)  // What ID?
-}
-
-// DO: Each test creates its own data
-test("should find created order") {
-    val order = Order(id = OrderId(idProvider.nextId()))
-    repository.create(order)
-    val found = repository.findById(order.id)
-    found shouldBe order
-}
-```
-
----
-
-## Common Rationalizations
-
-| Excuse | Reality |
-|--------|---------|
-| "Just this once I'll use UUID.randomUUID()" | Use TestIdProvider. Debugging flaky tests is worse. |
-| "The test is simple, I don't need AAA comments" | Future you will thank present you. Add the comments. |
-| "I'll verify the mock call later" | Add verify now. Missing verifications cause silent failures. |
-| "This helper makes tests cleaner" | Helpers that hide test data make failures harder to debug. |
-| "I'll just call now() in the test" | TestDateTimeProvider exists. Use it. |
 
 ---
 

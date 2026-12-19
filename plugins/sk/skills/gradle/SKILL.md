@@ -85,106 +85,7 @@ Lockfiles ensure reproducible builds:
 ./gradlew build  # Fails if lockfiles are stale
 ```
 
-## Common Tasks
-
-```bash
-# Build
-./gradlew build                     # Build all modules
-./gradlew :module-name:build        # Build specific module
-./gradlew compileKotlin             # Compile only
-
-# Test
-./gradlew test                      # Run all tests
-./gradlew test -i                   # Verbose output
-./gradlew :module:test              # Test specific module
-./gradlew :module:test --tests "ClassName"           # Single class
-./gradlew :module:test --tests "*ClassName.testName" # Single test
-
-# Code Quality
-./gradlew spotlessCheck             # Check formatting
-./gradlew spotlessApply             # Fix formatting
-./gradlew detekt                    # Run linter
-./gradlew check                     # All quality checks
-
-# Dependencies
-./gradlew dependencies              # Show dependency tree
-./gradlew dependencyInsight --dependency exposed-core  # Specific dependency
-
-# Clean
-./gradlew clean                     # Remove build outputs
-./gradlew clean build               # Clean build
-```
-
-## Multi-Module Structure
-
-```
-project/
-├── build.gradle.kts          # Root build file
-├── settings.gradle.kts       # Module discovery
-├── gradle/
-│   └── libs.versions.toml    # Version catalog
-├── gradle.lockfile           # Root lockfile
-├── module-a/
-│   ├── build.gradle.kts
-│   └── gradle.lockfile
-└── module-b/
-    ├── build.gradle.kts
-    └── gradle.lockfile
-```
-
-### settings.gradle.kts
-
-```kotlin
-rootProject.name = "my-project"
-
-// Include subprojects
-include(":module-a")
-include(":module-b")
-
-// Or use auto-discovery
-rootDir.listFiles()
-    ?.filter { it.isDirectory && File(it, "build.gradle.kts").exists() }
-    ?.forEach { include(":${it.name}") }
-```
-
-### Module build.gradle.kts
-
-```kotlin
-plugins {
-    alias(libs.plugins.kotlin.jvm)
-}
-
-dependencies {
-    implementation(project(":module-a"))  // local project dependency
-    implementation(libs.exposed.core)      // External dependency
-
-    testImplementation(libs.bundles.kotest)
-}
-```
-
-## Writing Custom Tasks
-
-```kotlin
-tasks.register("myTask") {
-    group = "custom"
-    description = "Does something useful"
-
-    doLast {
-        println("Running my task")
-    }
-}
-
-// Task with inputs/outputs (for caching)
-tasks.register<Copy>("copyConfigs") {
-    from("src/main/resources/config")
-    into("$buildDir/configs")
-}
-
-// Task depending on another
-tasks.register("fullBuild") {
-    dependsOn("build", "test", "spotlessApply")
-}
-```
+Each module keeps its own `gradle.lockfile` beside its `build.gradle.kts`, and plugins come from the catalog too (`alias(libs.plugins.kotlin.jvm)`).
 
 ## Gradle Properties
 
@@ -200,16 +101,6 @@ org.gradle.caching=true
 
 # Kotlin
 kotlin.code.style=official
-
-# Custom properties
-myapp.version=1.0.0
-```
-
-Access in build.gradle.kts:
-```kotlin
-val appVersion: String by project
-// or
-val appVersion = project.findProperty("myapp.version") as String? ?: "0.0.1"
 ```
 
 ## Common Mistakes

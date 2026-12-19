@@ -504,9 +504,9 @@ All skills ship in the **sk plugin** (the `crew` plugin ships no skills).
 
 | Skill | Triggers On | Provides |
 |-------|-------------|----------|
-| **git** | Git commits, branching, rebase, stash, cherry-pick, history | Commit style, atomic commits, rebase/conflict handling |
+| **git** | Git commits, branching, rebase, stash, cherry-pick, history | Commit style, atomic commits, rebase and push safety |
 | **python** | Python code, exceptions, logging, dataclasses, pathlib, uv/ruff/pytest | Python idioms, project tooling patterns |
-| **kotlin** | Kotlin code, data classes, null safety | Kotlin patterns (null safety, data classes, extensions) |
+| **kotlin** | Kotlin code, data classes, null safety | Kotlin patterns (typed IDs, sealed interfaces, null safety, extensions, coroutines) |
 | **kotlin-testing** | Tests, Kotest, MockK, TestIdProvider | Test utilities, DatabaseTest, Testcontainers patterns |
 | **exposed** | Exposed ORM, database queries | Repository patterns, transaction handling |
 | **gradle** | Gradle builds, dependencies | Version catalogs, lockfiles, plugin patterns |

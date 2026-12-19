@@ -5,7 +5,7 @@ description: Use for ANY git or version-control task. Triggers: commit, stash, r
 
 # Git Skill
 
-Expert guidance for git operations: commits, rebasing, history search, and conflict resolution.
+Expert guidance for git operations: commits, commit messages, rebasing and safe pushes.
 
 ## Core Principle: Logical Cohesion
 
@@ -146,24 +146,6 @@ git commit --fixup=<sha>
 git rebase --autosquash origin/main
 ```
 
-Operations in interactive rebase (for user reference):
-- `pick` - keep commit as-is
-- `reword` - change commit message
-- `squash` - combine with previous commit
-- `fixup` - combine with previous, discard message
-- `drop` - remove commit entirely
-
-## History Search
-
-| Goal | Command |
-|------|---------|
-| When was "X" added? | `git log -S "X" --oneline` |
-| Commits changing "X" | `git log -G "X" --oneline` |
-| Who wrote line N? | `git blame -L N,N file` |
-| Changes to a file | `git log --oneline -- path/to/file` |
-| Find when bug started | `git bisect start && git bisect bad && git bisect good <known-good>` |
-| Show commit details | `git show <sha>` |
-
 ## Safety Rules
 
 ### Never Do
@@ -188,42 +170,4 @@ git status
 git diff --staged
 ```
 
-## Conflict Resolution
-
-When conflicts occur:
-
-1. **Understand both sides** - read the conflict markers carefully
-2. **Check the intent** - `git log --merge` shows commits causing conflict
-3. **Resolve thoughtfully** - don't just pick one side blindly
-4. **Test after resolving** - make sure it still works
-5. **Continue the operation** - `git rebase --continue` or `git merge --continue`
-
-```bash
-# See what's conflicting
-git status
-
-# After resolving
-git add <resolved-files>
-git rebase --continue
-```
-
-## Commit Workflow
-
-```bash
-# 1. See what changed
-git status
-git diff
-
-# 2. Stage selectively (not just `git add .`)
-git add -p  # interactive staging
-
-# 3. Review staged changes
-git diff --staged
-
-# 4. Commit with good message
-git commit
-
-# 5. Verify
-git log -1
-git show
-```
+Stage selectively rather than `git add .`.

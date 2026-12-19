@@ -235,25 +235,7 @@ UserTable.insertIgnore {
 
 ## Testing
 
-Use Kotest with TestContainers:
-
-```kotlin
-class UserRepositoryTest : FunSpec({
-    val postgres = PostgreSQLContainer("postgres:16")
-
-    beforeSpec { postgres.start() }
-    afterSpec { postgres.stop() }
-
-    test("creates user") {
-        val database = Database.connect(postgres.jdbcUrl, postgres.username, postgres.password)
-        val repo = UserRepository(database)
-
-        val user = repo.create(User(...))
-
-        user.id shouldNotBe null
-    }
-})
-```
+Repository tests run against a real Postgres through Testcontainers (see sk:kotlin-testing).
 
 ## Common Mistakes
 

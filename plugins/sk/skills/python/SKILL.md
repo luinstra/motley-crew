@@ -90,22 +90,6 @@ class Order:
 
 **All function signatures must have type hints.** No exceptions for "simple" functions.
 
-```python
-# DO:
-def find_user(user_id: UUID) -> User | None:
-    ...
-
-def process_orders(orders: list[Order]) -> list[ProcessedOrder]:
-    ...
-
-# DON'T:
-def find_user(user_id):
-    ...
-
-def process_orders(orders):
-    ...
-```
-
 ### Modern Syntax (3.10+)
 
 ```python
@@ -154,21 +138,7 @@ match order.status:
         refund_order(order)
 ```
 
-## Pattern Matching
-
-Use `match` for complex branching — cleaner than if/elif chains:
-
-```python
-match event:
-    case OrderCreated(order_id=oid, customer=c):
-        notify_customer(c, oid)
-    case PaymentReceived(amount=a) if a > 0:
-        process_payment(a)
-    case PaymentReceived(amount=a):
-        log_zero_payment(a)
-    case _:
-        logger.warning(f"Unhandled event: {event}")
-```
+Use `match` for complex branching: cleaner than if/elif chains.
 
 ## Error Handling
 
@@ -191,22 +161,7 @@ except Exception:
     return None  # Silently swallows everything
 ```
 
-### Custom Exceptions
-
-```python
-class AppError(Exception):
-    """Base for all application errors."""
-
-class UserNotFoundError(AppError):
-    def __init__(self, user_id: UUID) -> None:
-        self.user_id = user_id
-        super().__init__(f"User not found: {user_id}")
-
-class ValidationError(AppError):
-    def __init__(self, field: str, message: str) -> None:
-        self.field = field
-        super().__init__(f"{field}: {message}")
-```
+Application errors derive from one `AppError(Exception)` base.
 
 ## Logging
 
@@ -229,41 +184,11 @@ logger.info(f"Processing order {order_id}")  # Builds string even if INFO is off
 
 ## File & Path Handling
 
-Use `pathlib`, not `os.path`:
-
-```python
-from pathlib import Path
-
-# DO:
-config_path = Path("config") / "settings.toml"
-if config_path.exists():
-    content = config_path.read_text()
-
-# Iterate files
-for py_file in Path("src").rglob("*.py"):
-    process(py_file)
-
-# DON'T:
-import os
-config_path = os.path.join("config", "settings.toml")
-if os.path.exists(config_path):
-    with open(config_path) as f:
-        content = f.read()
-```
+Use `pathlib`, not `os.path`.
 
 ## String Formatting
 
-**f-strings for everything.** No `.format()`, no `%` formatting:
-
-```python
-# DO:
-message = f"Order {order.id} shipped to {order.customer.name}"
-query = f"SELECT * FROM users WHERE id = {user_id!r}"
-
-# DON'T:
-message = "Order {} shipped to {}".format(order.id, order.customer.name)
-message = "Order %s shipped to %s" % (order.id, order.customer.name)
-```
+**f-strings for everything.** No `.format()`, no `%` formatting.
 
 **Exception:** logger calls use `%s` formatting (see Logging section above) because it defers string construction.
 
@@ -318,115 +243,15 @@ testpaths = ["tests"]
 
 ### uv (Package Manager)
 
-**Always use `uv`, never `pip` or `pip install`.**
-
-```bash
-# Create a new project
-uv init my-project
-cd my-project
-
-# Add dependencies
-uv add pydantic httpx
-
-# Add dev dependencies
-uv add --group dev pytest ruff mypy
-
-# Run commands in the project environment
-uv run python main.py
-uv run pytest
-uv run ruff check .
-
-# Sync environment from lockfile
-uv sync
-
-# Update lockfile
-uv lock
-```
-
-**Key files:**
-- `pyproject.toml` — project config and dependencies
-- `uv.lock` — lockfile (commit this)
-- `.python-version` — pinned Python version
-
-```bash
-# Pin Python version
-uv python pin 3.14
-
-# Install a specific Python version
-uv python install 3.14
-```
+**Always use `uv`, never `pip` or `pip install`.** Add dependencies with `uv add` (dev ones with `uv add --group dev`), run tools with `uv run`, commit `uv.lock`, and pin the interpreter in `.python-version` (`uv python pin 3.14`).
 
 ### ruff (Formatting & Linting)
 
 ```bash
-# Check for issues
-uv run ruff check .
-
-# Fix auto-fixable issues
-uv run ruff check --fix .
-
-# Format code
-uv run ruff format .
-
-# Run both (typical workflow)
 uv run ruff format . && uv run ruff check --fix .
 ```
 
 **Run after completing a batch of edits**, not after every file.
-
-## Common Patterns
-
-### Context Managers
-
-```python
-# For resource cleanup
-from contextlib import contextmanager
-
-@contextmanager
-def database_transaction(db: Database):
-    conn = db.connect()
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-# Usage
-with database_transaction(db) as conn:
-    conn.execute(query)
-```
-
-### Comprehensions Over Loops
-
-```python
-# DO: comprehension for transforms
-order_ids = [order.id for order in orders]
-active = {u.id: u for u in users if u.is_active}
-
-# DON'T: loop for simple transforms
-order_ids = []
-for order in orders:
-    order_ids.append(order.id)
-
-# EXCEPTION: use a loop when the body has side effects or is complex
-for order in orders:
-    send_notification(order.customer)
-    update_inventory(order.items)
-```
-
-## Common Rationalizations
-
-| Excuse | Reality |
-|--------|---------|
-| "It's just a script, dicts are fine" | Scripts become services. Use dataclasses from the start. |
-| "Type hints slow me down" | They save 10x the time in debugging later. |
-| "I'll just `pip install` real quick" | Use `uv add`. Keep the lockfile clean. |
-| "print() is fine for debugging" | Use `logger.debug()`. Print statements get committed. |
-| "I know the shape, I don't need a class" | You know it. The next person doesn't. |
-| "bare except catches everything" | That's the problem. Catch what you expect. |
 
 ## Checklist
 

@@ -246,12 +246,6 @@ def build_guidance(stack_hints: list[str]) -> str:
         f"Project stack detected: {', '.join(stack_hints)}.",
         "",
         f"**sk skills for this stack**: {skill_list}",
-        "Invoke the matching `Skill(<name>)` BEFORE writing code in that domain (lazy-load).",
-        "When you invoke a skill, prefix your NEXT user-facing message with "
-        "`[skill: <name>]` so the user can see it loaded.",
-        "",
-        "**In your first reply this session**, include a single status line "
-        f"(after any leading thought, before substantive content): `🔧 [sk] skills ready: {skill_list}`",
         "</system-reminder>",
     ])
 

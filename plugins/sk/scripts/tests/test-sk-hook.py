@@ -303,17 +303,22 @@ def main() -> int:
             log_fail("hook output: stack line wrapped in a <system-reminder>",
                      "stack line inside <system-reminder>", context[:300])
 
-        if "🔧 [sk]" in context:
-            log_pass("hook output: carries the first-reply status line")
-        else:
-            log_fail("hook output: carries the first-reply status line", "🔧 [sk] …", context[:300])
-
         py_context = context_of(run_hook(py))
         if "sk:python" in py_context and "sk:kotlin" not in py_context:
             log_pass("hook output: a Python tree names sk:python and no Kotlin skill")
         else:
             log_fail("hook output: a Python tree names sk:python and no Kotlin skill",
                      "sk:python without sk:kotlin", py_context[:300])
+
+        # The hook names skills and nothing more: no status banner, no
+        # invocation mandate, no skill-load prefix.
+        removed = [d for d in ("skills ready", "Skill(", "[skill:")
+                   if d in context or d in py_context]
+        if not removed:
+            log_pass("hook output: carries no status banner, invocation mandate or skill prefix")
+        else:
+            log_fail("hook output: carries no status banner, invocation mandate or skill prefix",
+                     "none of them", str(removed))
 
         # sk:git is action-triggered, not structural: no tree should surface it.
         if "sk:git" not in context and "sk:git" not in py_context:
