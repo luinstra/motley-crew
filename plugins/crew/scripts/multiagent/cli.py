@@ -3692,7 +3692,7 @@ def cmd_review_prep(args: argparse.Namespace) -> int:
     NEVER resolves a task seat through the subprocess registry, NEVER spawns it,
     NEVER runs it — Claude-seat ownership (the dispatch) stays with the
     orchestrator (the deliberately-rejected ``TaskProvider`` boundary;
-    scripts/CLAUDE.md "Provider = executor"). What this function DOES own is the
+    scripts/CLAUDE.md "Providers and host-resolved seats"). What this function DOES own is the
     NAME-level split + model-pin resolution that feeds that dispatch.
     """
     # 0. Review mode ONLY. A discuss prep over the same inputs would collide

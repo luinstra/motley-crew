@@ -235,3 +235,117 @@ crew is ever pointed at untrusted / external-contributor diffs, these seats
 
 A `readonly: true` frontmatter key is NOT real — Claude Code ignores unknown
 fields, so it's a no-op, not enforcement.
+
+## Why the Stop hook writes only what it can observe
+
+- **No round counter in the hook.** The hook once incremented a field named
+  `iteration` on every fire, silently redefining "revision round" as "Stop
+  fire". The field is gone rather than faked: nothing in the Stop path can see a
+  revision round. `revision_round` has one honest writer, `record-verdict`, and
+  the budget a loop runs on is `stop_fires` / `max_stop_fires` plus elapsed time
+  against `deadline_minutes`, which is what `crew state show`, the nudge and the
+  SessionStart banner report.
+- **The counter-reset livelock.** A live loop, cornered by a cap it kept hitting
+  merely for waiting, reset its own counter 30 times through `crew state set`,
+  in good faith, one call at a time, and made the force-exit unreachable. Hence
+  the `AGENT_SETTABLE` allowlist, the field-level `set`, and `init`'s refusal
+  over a force-exited loop. The agent still has Write and Edit on the state
+  file. What the allowlist removes is every sanctioned, convenient, plausibly
+  innocent path, so each remaining route (hand-editing state, `init --force`) is
+  a conspicuous act.
+- **Defensive reads.** The counters are read through `effective_count`, so a
+  garbage value falls back to a real bound instead of raising into the
+  fail-open handler and disabling enforcement for that fire. `started_at` is
+  read the same way (`effective_started_at`) and self-heals: a missing,
+  unparseable, wrongly typed or future-dated stamp would leave elapsed time
+  unknown or negative, so the deadline would never trip; the fire restamps it to
+  now and persists that.
+- **The busy-wait.** Blocking a Stop while the session waited forced a turn with
+  nothing to do, so the agent polled. That burned the counter and flooded
+  context until compaction wiped its memory of the panel mid-flight, and it
+  re-ran the panel over its own completed seats. `awaiting_input` covers the
+  same failure for a human wait (an `ok=false` executor stop, an exit-3
+  `--force` advisory, an `AskUserQuestion`), where nothing is in flight and the
+  session is not parked. The past-cap nudge also clears it, so a resumed loop
+  re-arms; it gets a dedicated verb because it bounds nothing and so does not
+  belong in `AGENT_SETTABLE`.
+- **The cumulative parked cap.** `parked_fires` once kept counting across
+  blocking fires. In a session whose every turn-end is parked, the
+  nothing-in-flight reset is unreachable, so legitimate panel waits exhausted
+  the cap cumulatively. The past-cap nudge now resets the run too, so a shell
+  that never exits costs one nudge per cap-length run of parks, not a blocked
+  stop on every later turn-end. The cap is a bound, not a budget: every turn
+  that ends while a seat shell or a backgrounded `crew wait` is in flight counts
+  one parked fire (per turn, not per shell), and a loop that never ends a turn
+  with nothing in flight carries the count across rounds.
+- **No-deadline loops.** With the user-config no-deadline opt-out, the stop-fire
+  cap is the only bound on a running loop.
+
+## Loop state notes
+
+- **Why the write is locked.** An atomic write makes the replace indivisible,
+  not the read-modify-write around it. Two unlocked writers each rebuild the
+  file from what they read before the other landed, and whichever replaces last
+  erases the other's field: that is how an allowlisted `set` rolled back a
+  `stop_fires` bump and how a hook save reverted `last_verdict`. Without `fcntl`
+  (non-POSIX) the write still happens, unlocked, with a stderr note:
+  last-writer-wins beats wedging every state write on a platform that cannot
+  lock.
+- **Schema history.** Version 2 added the hook-owned termination fields; 3
+  unified both loops into one `LoopState` with a single `task` field (a load
+  coalesces the legacy `prompt` / `task_description`). The hook stamps a missing
+  `started_at` on the first fire, so an adopted old loop is still bounded.
+- **`reason` on a finished loop.** On a loop that is already off, `deactivate
+  --reason` lands in `deactivate_reason`, because `reason` there is the exit
+  that ended the loop and `init` quotes a tripped bound back when it refuses to
+  restart. The first terminal `exit_kind` stands.
+
+## Why crew's SessionStart names no skills and no LSP
+
+`build_plugin_guidance` used to walk the tree for Kotlin, Gradle and Exposed
+markers, name the matching `sk:*` skills, and order a Kotlin LSP load. Both
+halves asserted what crew cannot verify. The skill list named another plugin's
+skills without being able to see that plugin, and a skill sk had deleted went on
+being advertised for days; sk's own hook now gates each name on the skill
+directory being present. The LSP block ordered a required
+`ToolSearch(query='select:LSP')` first action without being able to check that
+the tool exists, is configured for Kotlin, or has a server running.
+Language-server wiring is harness configuration, so it is gone rather than
+moved.
+
+## Why session-start stopped deleting review runs
+
+The old review-run sweep carried three data-loss bugs: an over-broad run-id
+pattern, following symlinks, and sweeping a live run. All three came from doing
+destructive work in an unattended hook, so the hook now only reports. It
+enumerates count-only (exact sizing is the attended command's job, never a walk
+on every session start), and `crew swab`, where a person reads the list first,
+deletes.
+
+## Why the review commands run one seat per shell
+
+Each subprocess seat runs as its own background `crew run <seat>` call, a
+visible and killable shell, instead of one `crew review` call that hides every
+seat in `_fan_out`'s thread pool. The run-dir `<seat>.json`, never the shell's
+stdout, is the result, and the backgrounded `crew wait` is the barrier. A
+running seat shell parks the Stop hook, which the loop contract allows and
+`max_parked_fires` bounds. Debate's seats write outside a review run, so it
+awaits each seat shell instead.
+
+`review-prep` also stages every Task-seat prompt itself; the review commands
+stopped calling `render --stage-all` because a separate render re-resolves the
+live target and reopens the drift window the frozen snapshot closes.
+
+## Signal markers
+
+The signal protocol is convention, not enforcement. A one-shot Task needs none
+of it (its return is the completion signal); it exists for a long-lived
+teammate, which never completes, only idles. A forgotten signal looks exactly
+like an agent still working, and `wait`'s timeout is what makes that failure
+bounded and loud, so its timeout message says the agent may have finished
+without signalling. A successful wait leaves the marker in place so the report
+stays readable at the printed path. `wait --signal` checks the marker's tag and
+session (exit 2 on a mismatch; without the check any JSON object, `{}`
+included, would release it), and a `blocked` status releases too, because the
+agent spoke. The residual: an orchestrator that reuses a tag without clearing,
+over a surviving marker, can read a stale report.

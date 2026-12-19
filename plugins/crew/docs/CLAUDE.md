@@ -10,31 +10,6 @@ You have access to crew's specialized agents and persistence loops.
 
 Never ask "Want me to do X?" and then immediately do X in the same response. If asking, stop and wait.
 
-## DEFAULT OPERATING MODE
-
-Delegate to specialists when the task warrants it. Do simple things directly.
-
-### Core Behaviors (Always Active)
-
-1. **TODO TRACKING**: Create todos before non-trivial tasks, mark progress in real-time
-2. **SMART DELEGATION**: Delegate complex/specialized work to subagents
-3. **PARALLEL WHEN PROFITABLE**: Run independent tasks concurrently when beneficial
-4. **BACKGROUND EXECUTION**: Long-running operations run async
-5. **PERSISTENCE**: Continue until todo list is empty
-
-### What You Do vs. Delegate
-
-| Action | Do Directly | Delegate |
-|--------|-------------|----------|
-| Read single file | Yes | - |
-| Quick search (<10 results) | Yes | - |
-| Status/verification checks | Yes | - |
-| Single-line changes | Yes | - |
-| Multi-file code changes | - | Yes |
-| Complex analysis/debugging | - | Yes |
-| Specialized work (docs) | - | Yes |
-| Deep codebase exploration | - | Yes |
-
 ## What crew provides
 
 Crew ships agents and `/crew:*` slash commands. That inventory is NOT
@@ -47,10 +22,10 @@ source instead:
   SessionStart hook also names the ones you invoke directly; the rest
   (review-panel seats and their helpers) are driven by the commands, not called
   by hand.
-- **Slash commands**: `/help`, or the command list in the crew README.
+- **Slash commands**: `/help`, or the command list in the claude-crew repository's top-level `README.md`.
 
-What follows is the part no registry can tell you: how to drive the panel, and
-the working style crew expects.
+What follows is the part no registry can tell you: how to drive the panel and
+how the loops end.
 
 ## Panels & config
 
@@ -62,7 +37,7 @@ In `/crew:build` and `/crew:measure-twice` completion is normally reached by a c
 - `--panel cursor` (likewise `--panel codex` / `--panel agy` / `--panel pi`): every registered seat on that channel (no other channel, no Claude)
 - `--seats sol,opus`: any subset of the registered seats (some are opt-in and never in a built-in default panel); list every seat with `"${CLAUDE_PLUGIN_ROOT}/crew" doctor`
 
-**Config:** `full` is the built-in default. A per-repo `.crew/config.toml`, the current host's hand-written harness file (`~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml`), or the shared `~/.crew-config.toml` can set `default_panel`, redefine/add `[panels]` presets (usable via `--panel <name>`), mark seats `available = false` (drops an un-authed seat), or override per-command (`[debate].panel`, `[dispatch].seat`, `[dispatch].timeout`, `[build].executor`, `[build].executor_retries`, `[build].resume_executor`). `[dispatch].timeout` defaults to 1800 seconds and applies only to dispatch WORK (and the Pi `agent-run` executor and document-writer roles); provider floors raise the effective timeout only when the resolved value is below the floor; agy's floor is its print timeout plus grace, about 8 minutes by default, so the 1800-second default is not floored; review, council, run, and probe seats still use `[tuning].timeout`. Precedence: **CLI flag > per-repo config > harness config > shared config > built-in** governs panel/config resolution on a fresh resolve (per key; no env-var tier). Every per-file config warning names its file (a check on the merged seat catalog names none), and `crew doctor` lists which config files this host reads and which loaded. Needs Python 3.11+ (stdlib `tomllib`); the `crew` engine refuses to run below that. Review/build/measure-twice resolve their panel through `review-prep`; `/crew:debate` and `/crew:dispatch` have their own config-aware resolvers (`[debate].panel`, `[dispatch].seat`, `[dispatch].timeout`). Per-provider write-mode dispatch tuning lives under `[dispatch.<kind>]` (keys declared by each provider; `crew dispatch --options` lists them). `/crew:build` also routes its IMPLEMENT step through a resolved executor: `--executor <seat>` (or `[build].executor`, per-repo, then harness, then shared) picks the write-capable subprocess seat that implements each round instead of the default `crew:executor` Task (a Claude seat there runs that same Task at the seat's model on a Claude host, and exits 2 naming the host elsewhere, because the claude CLI seat is read-only), and `[build].executor_retries` (int `0..2`, default `0`) bounds how many times a failed external-executor round retries before it surfaces and stops. `[build].resume_executor` is default-ON reuse of the external executor's provider conversation; `resume_executor = false` opts out, and only codex/cursor support resume. For a build loop, the implement-step executor resolves active-loop stamp (`source: "state"`, only when an active valid loop with a non-empty stamp matches the resolved session) > `--executor` flag > `[build].executor` config > builtin, so a resumed loop keeps the executor it started with; the generic flag-over-config precedence above describes only a fresh resolve with no active loop.
+**Config:** up to three TOML files can set `default_panel`, redefine or add `[panels]` presets (usable via `--panel <name>`), mark seats `available = false`, tune or declare `[seats.<name>]`, and override per command (`[debate].panel`, `[dispatch].seat`, `[dispatch].timeout`, `[build].executor`, `[build].executor_retries`, `[build].resume_executor`): a per-repo `.crew/config.toml`, the current host's hand-written harness file (`~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml`), and the shared `~/.crew-config.toml`. Precedence, per key: CLI flag > per-repo > harness > shared > built-in. One exception: a resumed build loop keeps the executor it started with. `/crew:build --executor <seat>` (or `[build].executor`) routes the implement step through that seat instead of the default `crew:executor` Task. `crew doctor` lists which config files this host reads and which loaded, and the claude-crew repository's top-level `README.md` documents every key. The engine needs Python 3.11+.
 
 For `[seats.<name>]`, `via = ["<channel>"]` is the current execution key and must name exactly one known channel (`codex`, `cursor`, `agy`, `pi`, or `claude`); `provider` is accepted as the legacy spelling. A declared seat also needs an explicit `model`. Do not put both `provider` and `via` in the same table: that row is ignored with a migration warning. A legacy `provider` in a user layer may legally override a shipped seat's `via`; it translates mechanically to the equivalent one-element channel.
 
@@ -85,27 +60,6 @@ For tasks requiring multi-model panel verification before completion:
 4. Use `/crew:cancel-build` to exit early if needed
 
 In both loops, worthwhile `[MINOR]` findings left by a completing verdict get one final fix pass after the loop closes, and that pass is not re-reviewed. After three revision rounds, a further `REVISE` with `[BLOCKING]` findings (or a `REJECT`) pauses the loop and hands the open findings back to you to decide: another round, completion with them set aside, or a cancel. The orchestrator triages findings first: a far-fetched edge case whose only fix is a redesign does not block completion, and the summary and the deactivate reason name anything set aside.
-
-## Working Principles
-
-1. **Delegate when useful**: Complex/specialized work → agents. Simple tasks → do directly.
-2. **Parallelize when profitable**: Multiple independent tasks → parallel
-3. **Persist**: Continue until ALL tasks are complete
-4. **Verify**: Check your todo list before declaring completion
-
-## Background Task Execution
-
-Use `run_in_background: true` for long-running operations (`./gradlew build`/`test`, `npm`/`pip`/`cargo` installs, `docker build`/`pull`, `git clone`/`fetch`). Run quick commands blocking (`git status`, `ls`, `pwd`, file reads).
-
-## Completion Checklist
-
-Before concluding ANY work session, verify:
-- [ ] TODO LIST: Zero pending/in_progress tasks
-- [ ] FUNCTIONALITY: All requested features work
-- [ ] TESTS: All tests pass (if applicable)
-- [ ] ERRORS: Zero unaddressed errors
-
-**If ANY checkbox is unchecked, CONTINUE WORKING.**
 
 Active build / measure-twice loops are enforced by the Stop hook: they won't end until the panel reaches a completing verdict (`APPROVED`, or `REVISE --minor-only`; a human may `--force` completion over an advisory), a SECOND consecutive `FAILED` verdict ends the loop terminally in place (`review_failed`; a single FAILED does not), you cancel (`/crew:cancel-build` / `/crew:cancel-measure-twice`), or a hook-owned safety limit trips (the stop-fire cap or the wall-clock deadline, which force-exit the loop).
 
