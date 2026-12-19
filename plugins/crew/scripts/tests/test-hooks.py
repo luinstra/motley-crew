@@ -55,7 +55,7 @@ def log_section(name: str) -> None:
 # One empty dir shared by every subprocess env this suite builds: HOME is ALWAYS
 # neutralized to it so the scripts under test can never read from — or clean up! —
 # the developer's real home (session-start.py runs stale-file cleanup over
-# ~/.claude/todos and counts real pending todos into its status messages).
+# ~/.claude and counts real pending todos into its status messages).
 # Tests that need a populated HOME override env["HOME"] after building the env.
 _NEUTRAL_HOME = tempfile.mkdtemp(prefix="crew-test-neutral-home-")
 
@@ -624,11 +624,8 @@ def main():
         log_fail("persistent-mode recorder runs once when the hook body raises",
                  "one recorder call", repr(_recorder_calls))
 
-    # Global-state isolation: every subprocess env pins HOME to _NEUTRAL_HOME
-    # (see _neutral_env), so the scripts under test can never read from — or
-    # clean up — the developer's real ~/.claude. This replaces the old
-    # rename-aside of the real ~/.claude/todos, which mutated the real home
-    # and stranded it in todos.test-backup if a run crashed mid-way.
+    # HOME is pinned to _NEUTRAL_HOME (see _neutral_env), so the scripts under
+    # test never touch the real ~/.claude.
     try:
         # Create temp directory for tests
         with tempfile.TemporaryDirectory() as test_dir:
@@ -770,6 +767,32 @@ def main():
                     f"`crew state deactivate {alias}`",
                 )
                 (crew_dir / state_name).unlink()
+
+            # Session start leaves ~/.claude/todos alone: Claude Code owns those
+            # files, so neither an empty one nor an old one is crew's to delete.
+            # The old file is this session's and holds a null entry, so the
+            # count proves the hook read it and skipped the non-object.
+            todos_dir = Path(_NEUTRAL_HOME) / ".claude" / "todos"
+            todos_dir.mkdir(parents=True, exist_ok=True)
+            empty_todo = todos_dir / "keep-empty-agent-keep-empty.json"
+            empty_todo.write_text("[]")
+            old_todo = todos_dir / "keep-old-agent-keep-old.json"
+            old_todo.write_text('[null, {"content": "Old task", "status": "pending"}]')
+            _old = old_todo.stat().st_mtime - 8 * 86400
+            os.utime(old_todo, (_old, _old))
+            try:
+                todo_out = run_script(session_start, json.dumps(
+                    {"directory": str(test_path), "session_id": "keep-old"}))
+                if (empty_todo.exists() and old_todo.exists()
+                        and "[1 pending tasks from previous session]" in todo_out):
+                    log_pass("SessionStart preserves empty and over-seven-day todo files")
+                else:
+                    log_fail("SessionStart preserves empty and over-seven-day todo files",
+                             "both kept, 1 pending counted",
+                             f"empty={empty_todo.exists()} old={old_todo.exists()} out={todo_out[-300:]}")
+            finally:
+                empty_todo.unlink(missing_ok=True)
+                old_todo.unlink(missing_ok=True)
 
             # =========================================================================
             # PERSISTENT MODE TESTS
@@ -2662,53 +2685,6 @@ def main():
                     else:
                         log_fail("Orphan-lock reap keeps a lock re-created on a new inode since it opened",
                                  "kept", f"reaped={reaped} exists={swapped_lock.exists()}")
-
-            # =========================================================================
-            # STALE TODO CLEANUP TESTS
-            # =========================================================================
-            log_section("Stale todo cleanup")
-
-            # Plant fixtures in the NEUTRAL home the subprocess sees (run_script
-            # pins HOME there) — never in the developer's real ~/.claude/todos.
-            todos_dir = Path(_NEUTRAL_HOME) / ".claude" / "todos"
-            todos_dir.mkdir(parents=True, exist_ok=True)
-
-            # Create empty todo file — should be cleaned up immediately
-            empty_todo = todos_dir / "empty-session-agent-empty.json"
-            empty_todo.write_text("[]")
-
-            # Create old todo with incomplete tasks (>7 days) — should be cleaned up
-            old_todo = todos_dir / "old-abandoned-agent-old.json"
-            old_todo.write_text('[{"content": "Ancient task", "status": "in_progress"}]')
-            very_old = _time.time() - (8 * 86400)
-            os.utime(old_todo, (very_old, very_old))
-
-            # Create recent todo with incomplete tasks (<7 days) — should survive
-            recent_todo = todos_dir / "recent-session-agent-recent.json"
-            recent_todo.write_text('[{"content": "Fresh task", "status": "pending"}]')
-
-            # Run session-start to trigger cleanup
-            run_script(session_start, json.dumps({"directory": str(test_path)}))
-
-            if not empty_todo.exists():
-                log_pass("Cleanup removes empty todo file")
-            else:
-                log_fail("Cleanup removes empty todo file", "file deleted", "file still exists")
-                empty_todo.unlink(missing_ok=True)
-
-            if not old_todo.exists():
-                log_pass("Cleanup removes abandoned todo file (>7 days)")
-            else:
-                log_fail("Cleanup removes abandoned todo file (>7 days)", "file deleted", "file still exists")
-                old_todo.unlink(missing_ok=True)
-
-            if recent_todo.exists():
-                log_pass("Cleanup preserves recent todo file (<7 days)")
-            else:
-                log_fail("Cleanup preserves recent todo file (<7 days)", "file exists", "file deleted")
-
-            # Clean up
-            recent_todo.unlink(missing_ok=True)
 
             # =========================================================================
             # MODELS HELPER TESTS (is_verbose / truncate)

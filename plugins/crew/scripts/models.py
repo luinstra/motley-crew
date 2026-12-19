@@ -807,6 +807,7 @@ def load_todos(path: Path) -> list[TodoItem]:
                     active_form=item.get("activeForm", ""),
                 )
                 for item in data
+                if isinstance(item, dict)
             ]
     except (OSError, json.JSONDecodeError):
         pass

@@ -359,37 +359,6 @@ def report_stale_artifacts(crew_dir: Path | None = None) -> str:
     )
 
 
-def cleanup_stale_todos(todos_dir: Path) -> None:
-    """Remove stale todo files from ~/.claude/todos/.
-
-    - Empty todo files ([] arrays): delete immediately
-    - Todo files older than MAX_AGE_DAYS with no incomplete tasks: delete
-    - Todo files older than MAX_AGE_DAYS with incomplete tasks: delete (abandoned)
-    """
-    if not todos_dir.is_dir():
-        return
-
-    now = time.time()
-
-    for todo_file in todos_dir.glob("*.json"):
-        try:
-            with open(todo_file) as f:
-                todos = json.load(f)
-
-            # Empty array — always safe to remove
-            if isinstance(todos, list) and len(todos) == 0:
-                todo_file.unlink()
-                continue
-
-            # Old files — remove regardless (abandoned sessions)
-            age = now - todo_file.stat().st_mtime
-            if age > MAX_AGE_SECONDS:
-                todo_file.unlink()
-
-        except (OSError, json.JSONDecodeError, ValueError):
-            pass
-
-
 def build_plugin_guidance() -> str:
     """Build crew's own agent guidance for session context.
 
@@ -618,7 +587,6 @@ def main():
     home = Path.home()
 
     # Run cleanup (silent, best-effort)
-    cleanup_stale_todos(home / ".claude" / "todos")
     cleanup_stale_files(home / ".claude")
     crew_dir = directory / ".crew"
     cleanup_stale_files(crew_dir)
