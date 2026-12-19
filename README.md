@@ -44,17 +44,17 @@ Not every task earns all four. A one-line fix earns none of them: just make the 
 
 ```bash
 # Add the marketplace
-/plugin marketplace add luinstra/claude_crew
+/plugin marketplace add luinstra/motley-crew
 
 # Install crew plugin (agents, commands, hooks)
-/plugin install crew@claude-crew
+/plugin install crew@motley-crew
 ```
 
 ### From Local Directory (Development)
 
 ```bash
-git clone https://github.com/luinstra/claude_crew.git
-cd claude_crew
+git clone https://github.com/luinstra/motley-crew.git
+cd motley-crew
 # Install from plugins directory
 cd plugins/crew && /plugin && cd ../..
 ```
@@ -531,7 +531,7 @@ crew names no skills. It cannot see whether another plugin is installed, so a sk
 ## Project Structure
 
 ```
-claude-crew/
+motley-crew/
 ├── .claude-plugin/
 │   └── marketplace.json      # Marketplace manifest
 ├── plugins/
@@ -604,7 +604,7 @@ inactive files after a day.
 
 ```bash
 # Remove the plugin
-claude plugin uninstall crew@claude-crew
+claude plugin uninstall crew@motley-crew
 
 # Clean up project state (optional, per-project). Substitute the project's
 # absolute path for <project-root>, keeping it a double-quoted literal (the

@@ -22,7 +22,7 @@ source instead:
   SessionStart hook also names the ones you invoke directly; the rest
   (review-panel seats and their helpers) are driven by the commands, not called
   by hand.
-- **Slash commands**: `/help`, or the command list in the claude-crew repository's top-level `README.md`.
+- **Slash commands**: `/help`, or the command list in the motley-crew repository's top-level `README.md`.
 
 What follows is the part no registry can tell you: how to drive the panel and
 how the loops end.
@@ -37,7 +37,7 @@ In `/crew:build` and `/crew:measure-twice` completion is normally reached by a c
 - `--panel cursor` (likewise `--panel codex` / `--panel agy` / `--panel pi`): every registered seat on that channel (no other channel, no Claude)
 - `--seats sol,opus`: any subset of the registered seats (some are opt-in and never in a built-in default panel); list every seat with `"${CLAUDE_PLUGIN_ROOT}/crew" doctor`
 
-**Config:** up to three TOML files can set `default_panel`, redefine or add `[panels]` presets (usable via `--panel <name>`), mark seats `available = false`, tune or declare `[seats.<name>]`, and override per command (`[debate].panel`, `[dispatch].seat`, `[dispatch].timeout`, `[build].executor`, `[build].executor_retries`, `[build].resume_executor`): a per-repo `.crew/config.toml`, the current host's hand-written harness file (`~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml`), and the shared `~/.crew-config.toml`. Precedence, per key: CLI flag > per-repo > harness > shared > built-in. One exception: a resumed build loop keeps the executor it started with. `/crew:build --executor <seat>` (or `[build].executor`) routes the implement step through that seat instead of the default `crew:executor` Task. `crew doctor` lists which config files this host reads and which loaded, and the claude-crew repository's top-level `README.md` documents every key. The engine needs Python 3.11+.
+**Config:** up to three TOML files can set `default_panel`, redefine or add `[panels]` presets (usable via `--panel <name>`), mark seats `available = false`, tune or declare `[seats.<name>]`, and override per command (`[debate].panel`, `[dispatch].seat`, `[dispatch].timeout`, `[build].executor`, `[build].executor_retries`, `[build].resume_executor`): a per-repo `.crew/config.toml`, the current host's hand-written harness file (`~/.claude/crew-config.toml`, `~/.codex/crew-config.toml` or `~/.pi/crew-config.toml`), and the shared `~/.crew-config.toml`. Precedence, per key: CLI flag > per-repo > harness > shared > built-in. One exception: a resumed build loop keeps the executor it started with. `/crew:build --executor <seat>` (or `[build].executor`) routes the implement step through that seat instead of the default `crew:executor` Task. `crew doctor` lists which config files this host reads and which loaded, and the motley-crew repository's top-level `README.md` documents every key. The engine needs Python 3.11+.
 
 For `[seats.<name>]`, `via = ["<channel>"]` is the current execution key and must name exactly one known channel (`codex`, `cursor`, `agy`, `pi`, or `claude`); `provider` is accepted as the legacy spelling. A declared seat also needs an explicit `model`. Do not put both `provider` and `via` in the same table: that row is ignored with a migration warning. A legacy `provider` in a user layer may legally override a shipped seat's `via`; it translates mechanically to the equivalent one-element channel.
 

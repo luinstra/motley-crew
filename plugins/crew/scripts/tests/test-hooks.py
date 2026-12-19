@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test script for claude-crew hooks
+Test script for crew hooks
 Run from project root: python3 plugins/crew/scripts/tests/test-hooks.py
 """
 

@@ -1,6 +1,6 @@
 {
   "$schema": "https://code.claude.com/marketplace.schema.json",
-  "name": "claude-crew",
+  "name": "motley-crew",
   "description": "Persistence and specialized agents for Claude Code",
   "owner": {
     "name": "Jeremy Luinstra",

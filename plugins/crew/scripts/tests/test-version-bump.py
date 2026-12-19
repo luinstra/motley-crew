@@ -65,7 +65,7 @@ def check(name: str, cond: bool, expected: str = "", got: str = "") -> None:
 
 MARKETPLACE_JSON = """{
   "$schema": "https://code.claude.com/marketplace.schema.json",
-  "name": "claude-crew",
+  "name": "motley-crew",
   "description": "test marketplace",
   "metadata": {
     "version": "0.19.2",
