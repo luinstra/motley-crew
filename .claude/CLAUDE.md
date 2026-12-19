@@ -107,7 +107,7 @@ for an approved one.
 
 **`session-start` reports orphan dirs; `crew swab` deletes them.** The hook still
 auto-cleans the ephemeral bookkeeping (stale state files, lock and temp
-set-asides, aged agent signal markers), but it never deletes review-run or debate
+set-asides), but it never deletes review-run or debate
 directories or aged Pi `pi-recipe-*.md` recovery files: destructive removal of
 the user's disk from an unattended hook was the wrong venue. It reports them as a
 one-line count pointing at `crew swab`, and the attended `crew swab` command owns

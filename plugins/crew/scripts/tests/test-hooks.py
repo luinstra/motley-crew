@@ -2826,15 +2826,13 @@ def main():
             # =========================================================================
             # The destructive review-run + debate rmtree sweeps are GONE from the
             # unattended hook (that venue moved to the attended `crew swab`). What
-            # remains: signal markers still auto-reap, and stale review-run/debate
-            # orphans are REPORTED (never deleted) via the shared artifact_prune
-            # enumerator.
+            # remains: stale review-run/debate orphans are reported (never deleted)
+            # via the shared artifact_prune enumerator.
             log_section("session-start artifact cleanup (report-only)")
 
             ss_spec = importlib.util.spec_from_file_location("crew_session_start", SCRIPT_DIR / "session-start.py")
             ss_module = importlib.util.module_from_spec(ss_spec)
             ss_spec.loader.exec_module(ss_module)
-            sweep_signal_markers_all = ss_module.sweep_signal_markers_all
             report_stale_artifacts = ss_module.report_stale_artifacts
 
             # The restore banner is a third deadline consumer: the no-deadline
@@ -2904,18 +2902,14 @@ def main():
             rp_debate.mkdir()
             (rp_debate / "question.md").write_text("q")
 
-            # Signal markers: aged one reaped, fresh one kept, a foreign name never
-            # touched (the ONLY auto-delete session-start still performs).
+            # A signals/ folder an older crew left on disk: the report must neither
+            # count it, trip on it, nor delete it.
             rp_signals = rp_sess1 / "signals"
             rp_signals.mkdir()
             rp_sig_old = rp_signals / "exec-abandoned.json"
             rp_sig_old.write_text('{"tag": "exec-abandoned", "status": "done"}')
-            rp_sig_fresh = rp_signals / "exec-live.json"
-            rp_sig_fresh.write_text('{"tag": "exec-live", "status": "done"}')
-            rp_sig_foreign = rp_signals / "my.report.json"
-            rp_sig_foreign.write_text("not a crew marker")
 
-            for _p in (rp_orphan, rp_debate, rp_sig_old, rp_sig_foreign):
+            for _p in (rp_orphan, rp_debate, rp_sig_old):
                 _age(_p, over_mtime)
             _age(rp_live, ancient_mtime)
 
@@ -2996,6 +2990,12 @@ def main():
             else:
                 log_fail("report_stale_artifacts leaves an ACTIVE loop's run dir (protected, no error)",
                          "dir kept", "dir removed")
+
+            if rp_sig_old.exists():
+                log_pass("report_stale_artifacts leaves an aged legacy signals/ file alone")
+            else:
+                log_fail("report_stale_artifacts leaves an aged legacy signals/ file alone",
+                         "file kept", "file removed")
 
             # Non-vacuity: with the two candidates removed the report must return
             # "" (proves the earlier surfacing was not an unconditional string).
@@ -3086,118 +3086,22 @@ def main():
                 log_fail("main() additionalContext OMITS the swab notice when the tree is clean",
                          "no swab notice in additionalContext", fx1_clean_ctx[-400:])
 
-            # --- The signal sweep: still auto-reaps, still anchored to the grammar. ---
-            sweep_signal_markers_all(rp_crew_dir)
-
-            if not rp_sig_old.exists():
-                log_pass("sweep_signal_markers_all reaps an 8-day-old signal marker")
-            else:
-                log_fail("sweep_signal_markers_all reaps an 8-day-old signal marker",
-                         "marker removed", "marker exists")
-
-            if rp_sig_fresh.exists():
-                log_pass("sweep_signal_markers_all keeps a fresh signal marker")
-            else:
-                log_fail("sweep_signal_markers_all keeps a fresh signal marker",
-                         "marker kept", "marker removed")
-
-            if rp_sig_foreign.exists():
-                log_pass("sweep_signal_markers_all preserves signals/my.report.json (outside the tag grammar)")
-            else:
-                log_fail("sweep_signal_markers_all preserves signals/my.report.json (outside the tag grammar)",
-                         "file kept", "file swept by a bare *.json glob")
-
-            # The signal sweep touches no run dir (the live one is still ancient).
-            if rp_live.exists():
-                log_pass("sweep_signal_markers_all deletes no review-run dir")
-            else:
-                log_fail("sweep_signal_markers_all deletes no review-run dir",
-                         "dir kept", "dir removed")
-
-            # No reviews dir → both are no-ops, no error.
+            # No reviews dir → a no-op, no error.
             no_reviews = test_path / "no-reviews" / ".crew"
             no_reviews.mkdir(parents=True, exist_ok=True)
             try:
-                sweep_signal_markers_all(no_reviews)
                 report_stale_artifacts(no_reviews)
-                log_pass("sweep_signal_markers_all + report_stale_artifacts no-op when reviews dir absent")
+                log_pass("report_stale_artifacts no-op when reviews dir absent")
             except Exception as e:
-                log_fail("sweep_signal_markers_all + report_stale_artifacts no-op when reviews dir absent",
+                log_fail("report_stale_artifacts no-op when reviews dir absent",
                          "no exception", repr(e))
 
-            # --- The signal sweep refuses a SYMLINKED dir segment at every level
-            # (own_dir = is_dir AND not is_symlink). This sweep unlink()s aged
-            # <tag>.json UNATTENDED every session start, so a symlinked `.crew` root,
-            # `reviews`, session, or `signals` dir must NOT let it delete
-            # normally-named JSON at the link target OUTSIDE the project. The `.crew`
-            # root case is the one-level-up gap: a symlinked `.crew` resolves to a
-            # real reviews/ at the target, so guarding reviews/ alone would miss it. ---
-            _ap = ss_module.artifact_prune
-
-            def _build_symlink_case(kind: str, tag: str):
-                """A .crew tree where the `kind` segment is a SYMLINK to an external
-                dir holding a crew-grammar victim.json aged past the 7-day rule. The
-                target layout is chosen so that IF the sweep followed the link it
-                would reach `.../signals/exec-victim.json` and unlink it. For the
-                `crew` kind the SYMLINK is `.crew` itself (the root)."""
-                base = test_path / f"sl-{tag}"
-                crew_dir = base / ".crew"
-                external = test_path / f"sl-{tag}-ext"
-                if kind == "signals":
-                    victim = external / "exec-victim.json"       # link stands in for signals/
-                    link = crew_dir / "reviews" / "sess1" / "signals"
-                elif kind == "session":
-                    victim = external / "signals" / "exec-victim.json"  # link is the session dir
-                    link = crew_dir / "reviews" / "sess1"
-                elif kind == "reviews":
-                    victim = external / "sess1" / "signals" / "exec-victim.json"  # link is reviews/
-                    link = crew_dir / "reviews"
-                else:  # crew: the `.crew` ROOT itself is the symlink
-                    victim = external / "reviews" / "sess1" / "signals" / "exec-victim.json"
-                    link = crew_dir
-                victim.parent.mkdir(parents=True, exist_ok=True)
-                victim.write_text('{"tag": "exec-victim", "status": "done"}')
-                _age(victim, over_mtime)
-                link.parent.mkdir(parents=True, exist_ok=True)
-                os.symlink(external, link)
-                return crew_dir, victim
-
-            for _kind in ("crew", "signals", "session", "reviews"):
-                _cd, _victim = _build_symlink_case(_kind, _kind)
-                sweep_signal_markers_all(_cd)
-                if _victim.exists():
-                    log_pass(f"sweep_signal_markers_all refuses a symlinked {_kind} segment (external JSON kept)")
-                else:
-                    log_fail(f"sweep_signal_markers_all refuses a symlinked {_kind} segment (external JSON kept)",
-                             "external file survives (symlink skipped)",
-                             "external file deleted THROUGH the symlink")
-
-            # Non-vacuity: swap own_dir for a symlink-FOLLOWING is_dir (the pre-fix
-            # behavior) and the SAME sweep DOES delete the external file, proving the
-            # own_dir guard is what blocks the delete-through. Both the `signals`
-            # segment AND the `.crew` ROOT (the one-level-up guard) are checked, so
-            # neither guard can be silently a no-op.
-            _saved_own_dir = _ap.own_dir
-            try:
-                _ap.own_dir = lambda p: p.is_dir()
-                for _nv_kind in ("signals", "crew"):
-                    _cd_nv, _victim_nv = _build_symlink_case(_nv_kind, f"{_nv_kind}-nv")
-                    sweep_signal_markers_all(_cd_nv)
-                    if not _victim_nv.exists():
-                        log_pass(f"sweep_signal_markers_all non-vacuity: is_dir (symlink-following) DELETES through a symlinked {_nv_kind}")
-                    else:
-                        log_fail(f"sweep_signal_markers_all non-vacuity: is_dir (symlink-following) DELETES through a symlinked {_nv_kind}",
-                                 "external file deleted (guard is load-bearing)",
-                                 "external file kept even without the own_dir guard (test is vacuous)")
-            finally:
-                _ap.own_dir = _saved_own_dir
-
-            # --- Anchoring: both resolve `.crew` through the shared crew_base()
+            # --- Anchoring: the report resolves `.crew` through the shared crew_base()
             # (CLAUDE_PROJECT_DIR or cwd, except a terminal `.crew` fallback cwd
             # re-anchors to its parent with a one-time stderr advisory), never
-            # cwd-relative. The default-arg calls (as `main()` makes them) act on the CLAUDE_PROJECT_DIR tree the
+            # cwd-relative. The default-arg call (as `main()` makes it) acts on the CLAUDE_PROJECT_DIR tree the
             # WRITERS/swab now also resolve, so with cwd and CLAUDE_PROJECT_DIR
-            # pointing at DIFFERENT trees the report/sweep name the
+            # pointing at different trees the report names the
             # CLAUDE_PROJECT_DIR tree's artifacts, not the cwd tree's. Mirrors the
             # swab anchoring test in test-multiagent.py. ---
             dv_cwd = test_path / "divergence" / "cwd"
@@ -3210,26 +3114,15 @@ def main():
                 (d / "sol.json").write_text("{}")
                 return d
 
-            def _mk_aged_marker(crew_dir: Path, tag: str) -> Path:
-                sig = crew_dir / "reviews" / "sess1" / "signals"
-                sig.mkdir(parents=True, exist_ok=True)
-                m = sig / f"{tag}.json"
-                m.write_text(json.dumps({"tag": tag, "status": "done"}))
-                _age(m, over_mtime)
-                return m
-
-            # The CWD tree: exactly ONE orphan review run + one aged marker. After
-            # anchoring, the default-arg sweeps must IGNORE this tree entirely.
+            # The cwd tree: exactly one orphan review run. After anchoring, the
+            # default-arg report must ignore this tree entirely.
             dv_cwd_orphan = _mk_orphan(dv_cwd / ".crew", "run-dddddddddddd")
-            dv_cwd_marker = _mk_aged_marker(dv_cwd / ".crew", "exec-cwd")
-            # The CLAUDE_PROJECT_DIR tree: a DIFFERENT count (TWO orphans) + its own
-            # aged marker. This is the tree crew_base() resolves, so the report must
-            # say "2" and the sweep must reap THIS marker; the cwd tree's ONE and its
-            # marker are the non-vacuity discriminators (a cwd-relative regression
-            # would report "1" and spare this marker).
+            # The CLAUDE_PROJECT_DIR tree: a different count (two orphans). This is
+            # the tree crew_base() resolves, so the report must say "2"; the cwd
+            # tree's one is the non-vacuity discriminator (a cwd-relative regression
+            # would report "1").
             dv_proj_orphan_a = _mk_orphan(dv_proj / ".crew", "run-eeeeeeeeeeee")
             dv_proj_orphan_b = _mk_orphan(dv_proj / ".crew", "run-ffffffffffff")
-            dv_proj_marker = _mk_aged_marker(dv_proj / ".crew", "exec-proj")
 
             _dv_saved_cwd = os.getcwd()
             _dv_saved_proj = os.environ.get("CLAUDE_PROJECT_DIR")
@@ -3237,7 +3130,6 @@ def main():
             os.environ["CLAUDE_PROJECT_DIR"] = str(dv_proj)
             try:
                 _dvreport = report_stale_artifacts()   # no arg -> crew_base() root
-                sweep_signal_markers_all()             # no arg -> crew_base() root
             finally:
                 os.chdir(_dv_saved_cwd)
                 if _dv_saved_proj is None:
@@ -3251,14 +3143,6 @@ def main():
             else:
                 log_fail("report_stale_artifacts (default arg) reports the CLAUDE_PROJECT_DIR tree, not cwd",
                          "'2 stale crew artifact(s)' (projdir tree)", repr(_dvreport))
-
-            # Signal sweep reaped the projdir marker, left the cwd marker (non-vacuity).
-            if not dv_proj_marker.exists() and dv_cwd_marker.exists():
-                log_pass("sweep_signal_markers_all (default arg) reaps the CLAUDE_PROJECT_DIR tree's marker, spares cwd's")
-            else:
-                log_fail("sweep_signal_markers_all (default arg) reaps the CLAUDE_PROJECT_DIR tree's marker, spares cwd's",
-                         "projdir marker gone, cwd marker kept",
-                         f"proj_exists={dv_proj_marker.exists()} cwd_exists={dv_cwd_marker.exists()}")
 
             # The report deleted nothing in either tree.
             if (dv_cwd_orphan.exists() and dv_proj_orphan_a.exists()
@@ -4535,6 +4419,20 @@ def main():
                              "exit 0, active=True, stop_fires=0, marker cleared",
                              f"code={code} state={after} err={err[:120]}")
 
+            _clear_state_files()
+
+            # The README's `ask` rule matches the full --force, so a prefix must not
+            # parse as it (with no state file, init would otherwise succeed).
+            _abbrev = [run_crew_state(argv, test_path) for argv in (
+                ["init", "bl", "--prompt", "fresh run", "--forc"],
+                ["record-verdict", "bl", "APPROVED", "--forc"])]
+            if all(code == 2 and "unrecognized arguments: --forc" in err
+                   for _, err, code in _abbrev):
+                log_pass("state init / record-verdict --forc - usage error (exit 2), not --force")
+            else:
+                log_fail("state init / record-verdict --forc - usage error (exit 2), not --force",
+                         "exit 2 + unrecognized arguments",
+                         repr([(code, err[-120:]) for _, err, code in _abbrev]))
             _clear_state_files()
 
             # =========================================================================

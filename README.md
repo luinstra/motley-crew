@@ -68,33 +68,32 @@ The plugins activate automatically when Claude Code starts.
 
 ### Recommended: Allow List Entry
 
-To avoid permission prompts for loop state management, add this to your Claude Code settings:
+To run `crew` without a prompt on each call while still confirming the flags that act for you, add this to your Claude Code settings:
 
 ```json
 {
   "permissions": {
     "allow": [
       "Bash(*/crew *)"
-    ]
+    ],
+    "ask": ["Bash(*/crew *--force*)", "Bash(*/crew swab *--yes*)"]
   }
 }
 ```
 
-This allows the plugin-root `crew` dispatcher to run without confirmation. A
-single `*/crew *` rule covers BOTH the review/debate engine (`crew render`,
-`crew run`, `crew seats`, `crew debate`) AND loop state management
-(`crew state …`, used by `/crew:build`, `/crew:measure-twice`, and their cancel
-commands). A project-relative variant proven in live use is
+The one `allow` rule covers every `crew` call, including `crew dispatch` (a
+seat edits the working tree) and the flags that act for the human:
+`crew swab --yes` (deletes stale review and debate folders, and Pi recovery
+recipe files older than seven days) and every `--force`
+(`crew state record-verdict` completes a loop over an advisory,
+`crew state init` restarts a loop that hit a safety limit,
+`crew scaffold-config` overwrites an existing config file). The `ask` rules keep
+those flags prompting, because an `ask` rule wins over an `allow` rule. They
+match only the `crew` dispatcher, so remove any older allow rule for the scripts
+themselves (`Bash(*/crew-state.py *)`, a `cli.py` rule) from every settings
+file. A project-relative variant proven in live use is
 `Bash(plugins/crew/crew:*)`, which matches the dispatcher invoked by its
 repo-relative path.
-
-> **Migrating from an older install?** Earlier versions invoked
-> `…/scripts/multiagent/cli.py` and `…/scripts/crew-state.py` directly. The
-> shipped commands now call the bare `…/crew` dispatcher instead, so replace any
-> `Bash(*/crew-state.py *)` (and `Bash(*/cli.py *)`) allowlist rule with the
-> single `Bash(*/crew *)` above. The old direct paths still work (nothing forbids
-> them), so an un-migrated allowlist won't hard-break — but the shipped commands
-> now emit only `crew`, so the new rule is what they need.
 
 ### Requirements
 
@@ -119,7 +118,6 @@ repo-relative path.
 | Command | Description |
 |---------|-------------|
 | `/crew:status` | Show active loops and crew state |
-| `/crew:deepinit` | Initialize CLAUDE.md hierarchy for a codebase |
 
 ### Setup
 

@@ -106,7 +106,7 @@ def _has_commits(cwd: str | None = None) -> bool:
 
 
 def _is_engine_artifact(path: str) -> bool:
-    # The engine writes its own state, run dirs, and signals under ``.crew/``.
+    # The engine writes its own state and run dirs under ``.crew/``.
     # A working-tree review that included them would re-hash on every run (the
     # panel's own artifacts land mid-review), so completion would warn on the
     # engine's own bookkeeping. Excluded here so drift reflects reviewed content.

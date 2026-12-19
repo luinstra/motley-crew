@@ -34,7 +34,8 @@ Tests: `scripts/check.sh` (repo root) runs every suite; or run
   `"${CLAUDE_PLUGIN_ROOT}/crew" <sub> …`, never `…/scripts/multiagent/cli.py`.
   Loop state is routed through it too, as `crew state <sub> …`, never the bare
   `crew-state.py`, so one allowlist rule (`Bash(*/crew *)`) covers engine and
-  state. The dispatcher lets `crew-state.py`'s `SystemExit` propagate, so exit
+  state, with the README's `ask` rules keeping `--force` and `swab --yes`
+  prompting. The dispatcher lets `crew-state.py`'s `SystemExit` propagate, so exit
   codes are unchanged. `--out <file>` replaces a shell redirect for the same
   allowlisting reason.
 - **Every `.crew` path from `crew_base()`** (`CLAUDE_PROJECT_DIR`, else cwd,
@@ -179,12 +180,6 @@ The review-bearing recipes rely on these mechanics.
   candidate only as an older `run-<12 hex>` dir with a `run.json`, or a
   `<label>-<8 hex>` dir whose `run.json` derives that name (a name alone proves
   nothing). An active loop or current-run pointer protects its run.
-- `signal` / `wait --signal` serve long-lived teammates only. Markers persist and
-  `wait` releases on any marker whose tag and session id both match (a mismatch
-  on either exits 2), so a reused tag needs `signal <tag> --clear` before
-  dispatch. `signal` requires `--session-id` with
-  no env fallback: a teammate's env names its own session, not the
-  orchestrator's.
 
 ## Hook output
 
@@ -299,8 +294,7 @@ would reset it forever. The absolute deadline does the job.
   `*.corrupt`, `.*.tmp` or `*.lock`: the exact legacy state name or its
   `-<id>` form (`state_discovery.is_loop_state_file`; `build-statement.json` is
   foreign), plus those names with `.corrupt`, `.lock` or the atomic-write temp
-  pattern, and signal markers matching the `<tag>.json` grammar. These
-  non-state artifacts go after 7 days.
+  pattern. These non-state artifacts go after 7 days.
 - **Every state-file delete re-checks under the state lock.** The scan is a snapshot, so
   the sweep tries the sibling lock once (busy means skip until next time) and
   re-reads the file, keeping it if it is now missing, newer-schema or fresh.

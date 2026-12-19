@@ -10,9 +10,8 @@ import { CREW, formatResult, piModel, projectRoot, runCrew, shutdownCrewChildren
 
 const COMMANDS = [
   "init", "status", "cancel-build", "cancel-measure-twice", "review", "debate",
-  "dispatch", "build", "measure-twice", "crew-config", "deepinit",
+  "dispatch", "build", "measure-twice", "crew-config",
 ];
-const WORKFLOW_COMMANDS = new Set(["review", "debate", "build", "measure-twice"]);
 const AGENT_ROLES = ["advisor", "executor", "reader", "document-writer", "formatter", "scribe"];
 const PLUGIN_ROOT = dirname(CREW);
 const RECIPES = join(dirname(fileURLToPath(import.meta.url)), "recipes");
@@ -159,15 +158,6 @@ export async function renderCommandDoc(command, argument, session, ctx, { codemo
   return { text: rendered, recipePath };
 }
 
-async function recipeText(command, argument, session, ctx, options) {
-  if (WORKFLOW_COMMANDS.has(command)) {
-    return (await renderCommandDoc(command, argument, session, ctx, options)).text;
-  }
-  const recipe = (await readFile(join(RECIPES, `${command}.md`), "utf8"))
-    .split("<project-root>").join(shellSafeRoot(ctx));
-  return argument.trim() ? `${recipe}\n\nUser request (verbatim):\n${argument}\n` : recipe;
-}
-
 // Codemode lets one model turn launch every seat concurrently; activate it once
 // when Pi has it but it is off.
 function activateCodemode(pi, ctx) {
@@ -216,9 +206,10 @@ async function runCommand(command, rawArgs, ctx, pi) {
     show(ctx, await readFile(join(RECIPES, "crew-config.md"), "utf8"));
     return;
   }
-  // The rest (workflows, deepinit) run as a model turn.
-  const codemode = WORKFLOW_COMMANDS.has(command) && activateCodemode(pi, ctx);
-  pi.sendUserMessage(await recipeText(command, rawArgs, session, ctx, { codemode }), { deliverAs: "followUp" });
+  // The rest are the workflows, each run as a model turn.
+  const codemode = activateCodemode(pi, ctx);
+  const { text } = await renderCommandDoc(command, rawArgs, session, ctx, { codemode });
+  pi.sendUserMessage(text, { deliverAs: "followUp" });
 }
 
 // This session's active loop, read straight from its state file. Both run hooks land

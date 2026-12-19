@@ -28,7 +28,6 @@ if sys.version_info < (3, 11):
     sys.exit(0)
 
 import os
-import re
 import time
 from pathlib import Path
 
@@ -243,81 +242,6 @@ def cleanup_stale_files(directory: Path) -> None:
                         json_file.unlink()
             except (OSError, AttributeError, KeyError, ValueError):
                 pass
-
-
-# `crew signal` mints EXACTLY `<tag>.json` with the tag in [A-Za-z0-9_-], so the
-# marker name grammar is this sweep's anchor: a bare `*.json` would reap whatever
-# else was parked in the dir.
-_SIGNAL_MARKER_RE = re.compile(r"^[A-Za-z0-9_-]+\.json$")
-
-REVIEWS_SUBDIR = "reviews"
-SIGNALS_SUBDIR = "signals"
-
-
-def _sweep_signal_markers(session_dir: Path, now: float) -> None:
-    """Reap aged agent signal markers under ``<session>/signals/``.
-
-    Nothing else prunes them (``wait`` reads and LEAVES a marker so the report
-    stays readable at the path it printed), so they accumulate forever. The age
-    rule needs no liveness check of its own: a wait blocks for minutes, so a
-    marker this old cannot be one a live wait is about to read, and an
-    orchestrator reusing a tag clears it before dispatch regardless.
-    """
-    # own_dir (is_dir AND not is_symlink), never a plain is_dir: this sweep
-    # unlink()s under signals/ UNATTENDED every session start, so a symlinked
-    # signals/ segment would let it delete normally-named JSON at the link target,
-    # OUTSIDE the project. A symlinked segment means this is not the tree crew
-    # created, so skip it (leak, never delete-through).
-    signals_dir = session_dir / SIGNALS_SUBDIR
-    if not artifact_prune.own_dir(signals_dir):
-        return
-    for marker in signals_dir.glob("*.json"):
-        try:
-            if not marker.is_file() or not _SIGNAL_MARKER_RE.match(marker.name):
-                continue
-            if now - marker.stat().st_mtime > MAX_AGE_SECONDS:
-                marker.unlink()
-        except OSError:
-            continue
-
-
-def sweep_signal_markers_all(crew_dir: Path | None = None) -> None:
-    """Reap aged agent signal markers across every session under ``.crew/reviews/``.
-
-    Signal markers are ephemeral bookkeeping (the same sanctioned auto-clean class
-    as state files): nothing else prunes them, so ``session-start`` still reaps the
-    aged ones. This function is signal-sweeping ONLY. It deletes NO review-run dir:
-    that destructive venue moved to the attended ``crew swab`` command, and
-    ``report_stale_artifacts`` merely reports the orphans (and aged Pi recipe files)
-    it would remove.
-
-    The `.crew` root defaults to the shared `crew_base()` root (CLAUDE_PROJECT_DIR
-    or cwd, except a terminal `.crew` fallback cwd re-anchors to its parent with a
-    one-time stderr advisory), the SAME resolver `crew swab` and the engine's
-    review/signal WRITERS now derive from, so this sweep looks exactly where the
-    markers were written even when cwd != CLAUDE_PROJECT_DIR. An explicit
-    `crew_dir` is honored (the tests pass one).
-    """
-    if crew_dir is None:
-        crew_dir = crew_base() / ".crew"
-    # own_dir at EVERY directory segment, `.crew` root FIRST (then reviews root,
-    # each session dir, and the signals dir inside _sweep_signal_markers): a
-    # symlinked segment would redirect this unattended unlink() sweep to delete
-    # files outside the project. is_dir() follows symlinks and would delete-through;
-    # own_dir refuses the link. Guarding reviews_root alone leaves the one-level-up
-    # gap: a symlinked `.crew` still resolves to a real reviews/ at the link target,
-    # so reviews_root would pass and aged external JSON would be unlinked.
-    if not artifact_prune.own_dir(crew_dir):
-        return
-    reviews_root = crew_dir / REVIEWS_SUBDIR
-    if not artifact_prune.own_dir(reviews_root):
-        return
-
-    now = time.time()
-    for session_dir in reviews_root.iterdir():
-        if not artifact_prune.own_dir(session_dir):
-            continue
-        _sweep_signal_markers(session_dir, now)
 
 
 def report_stale_artifacts(crew_dir: Path | None = None) -> str:
@@ -591,11 +515,10 @@ def main():
     crew_dir = directory / ".crew"
     cleanup_stale_files(crew_dir)
     # Pass the SAME resolved `.crew` the state cleanup used to the artifact
-    # sweeps. `directory` came from the ONE resolver (models `_get_project_dir`
-    # delegates to crew_base), and the sweeps' own bare crew_base() default
-    # resolves IDENTICALLY, so passing crew_dir explicitly just avoids
-    # re-resolving the same root (it does not change which tree they act on).
-    sweep_signal_markers_all(crew_dir)
+    # report. `directory` came from the one resolver (models `_get_project_dir`
+    # delegates to crew_base), and the report's own bare crew_base() default
+    # resolves identically, so passing crew_dir explicitly just avoids
+    # re-resolving the same root (it does not change which tree it reads).
     swab_notice = report_stale_artifacts(crew_dir)
 
     # Build crew's agent guidance

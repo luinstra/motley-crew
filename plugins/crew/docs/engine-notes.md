@@ -335,17 +335,3 @@ awaits each seat shell instead.
 `review-prep` also stages every Task-seat prompt itself; the review commands
 stopped calling `render --stage-all` because a separate render re-resolves the
 live target and reopens the drift window the frozen snapshot closes.
-
-## Signal markers
-
-The signal protocol is convention, not enforcement. A one-shot Task needs none
-of it (its return is the completion signal); it exists for a long-lived
-teammate, which never completes, only idles. A forgotten signal looks exactly
-like an agent still working, and `wait`'s timeout is what makes that failure
-bounded and loud, so its timeout message says the agent may have finished
-without signalling. A successful wait leaves the marker in place so the report
-stays readable at the printed path. `wait --signal` checks the marker's tag and
-session (exit 2 on a mismatch; without the check any JSON object, `{}`
-included, would release it), and a `blocked` status releases too, because the
-agent spoke. The residual: an orchestrator that reuses a tag without clearing,
-over a surviving marker, can read a stale report.

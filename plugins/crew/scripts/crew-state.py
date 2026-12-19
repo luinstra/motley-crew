@@ -1326,7 +1326,9 @@ def main():
     p_await.set_defaults(func=cmd_await)
 
     # init
-    p_init = subparsers.add_parser("init", help="Initialize a loop")
+    # allow_abbrev=False here and on record-verdict: an abbreviated --force would
+    # slip past the README's `ask` rule
+    p_init = subparsers.add_parser("init", help="Initialize a loop", allow_abbrev=False)
     p_init.add_argument("loop", choices=list(LOOP_ALIASES.keys()))
     p_init.add_argument("--prompt", help="Task prompt (for build loop)")
     p_init.add_argument("--task", help="Task description (for measure-twice)")
@@ -1397,6 +1399,7 @@ def main():
     p_verdict = subparsers.add_parser(
         "record-verdict",
         help="Record the panel's verdict against the frozen run identity",
+        allow_abbrev=False,
     )
     p_verdict.add_argument("loop", choices=list(LOOP_ALIASES.keys()))
     p_verdict.add_argument("verdict", choices=list(VERDICTS))

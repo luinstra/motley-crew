@@ -1052,7 +1052,7 @@ const crewAfterBadInit = existsSync(ROOT + "/.crew");
 await commands["crew:init"]("--repo", ctx(ROOT));
 await commands["crew:dispatch"]("  ", ctx(ROOT));
 await commands["crew:crew-config"]("", ctx(ROOT));
-await commands["crew:deepinit"]("--dry-run", ctx(ROOT));
+await commands["crew:measure-twice"]("plan the cache layer", ctx(ROOT));
 await commands["crew:review"]("--seats x working-tree", ctx(ROOT));
 await commands["crew:build"]("fix it", ctx(ROOT));
 console.log(JSON.stringify({ registered, handlerNames, tools, crewAfterBadInit, notices,
@@ -1079,10 +1079,10 @@ console.log(JSON.stringify({ registered, handlerNames, tools, crewAfterBadInit, 
           any("usage: /crew:dispatch" in n for n in notices)
           and any("does not apply on Pi" in n for n in notices), "both notices", repr(notices))
     sent = out.get("sent", [])
-    check("deepinit, review and build each send one follow-up; review carries codemode, "
-          "activated once",
+    check("measure-twice, review and build each send one follow-up; codemode activates once "
+          "(on the first workflow) and review carries the fan-out script",
           len(sent) == 3 and all(s["options"] == {"deliverAs": "followUp"} for s in sent)
-          and "User request (verbatim):\n--dry-run" in sent[0]["text"]
+          and "plan the cache layer" in sent[0]["text"]
           and "<project-root>" not in sent[0]["text"]
           and "--seats x working-tree" in sent[1]["text"] and "const CREW = " in sent[1]["text"]
           and len(out.get("activeCalls", [])) == 1

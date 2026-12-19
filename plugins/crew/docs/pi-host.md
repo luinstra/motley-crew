@@ -39,11 +39,7 @@ and print and JSON modes exit without running it.
   detection, so the scaffold carries no per-seat availability flags.
   `/crew:status`, `/crew:dispatch` and the two cancel commands call the engine
   directly.
-- `/crew:deepinit` sends a short Pi recipe. `/crew:crew-config` only explains
-  that it does not apply on Pi.
-  The deepinit guides are `CLAUDE.md` files written for Claude Code: Pi reads a
-  directory's `CLAUDE.md` only when no `AGENTS.md` (or `AGENTS.override.md`)
-  sits in the same directory.
+- `/crew:crew-config` only explains that it does not apply on Pi.
 
 The project root is the nearest directory holding `.crew` up to the git top,
 else the git top, else the cwd: the same rule a crew call from Pi's bash tool
