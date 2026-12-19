@@ -256,7 +256,7 @@ snapshot_file() {
 
 # Restore every snapshotted file from its byte-snapshot (NOT git checkout, so an
 # unrelated pre-existing unstaged edit in these files is preserved) AND un-stage
-# the three json paths so a failed bump leaves nothing staged.
+# the two json paths so a failed bump leaves nothing staged.
 rollback() {
     local i
     for ((i = 0; i < ${#SNAP_FILES[@]}; i++)); do
@@ -264,8 +264,7 @@ rollback() {
     done
     git reset -q HEAD -- \
         .claude-plugin/marketplace.json \
-        plugins/crew/.claude-plugin/plugin.json \
-        plugins/sk/.claude-plugin/plugin.json 2>/dev/null || true
+        plugins/crew/.claude-plugin/plugin.json 2>/dev/null || true
 }
 
 fail() {
@@ -289,11 +288,10 @@ main() {
 
     # Decide WHICH files bump, and READ all current versions FIRST — any read
     # failure aborts before a single byte is written (byte-identical tree).
-    local do_marketplace=false do_crew=false do_sk=false
-    local mp_current="" mp_new="" crew_current="" crew_new="" sk_current="" sk_new=""
+    local do_marketplace=false do_crew=false
+    local mp_current="" mp_new="" crew_current="" crew_new=""
     local mp_json=".claude-plugin/marketplace.json"
     local crew_json="plugins/crew/.claude-plugin/plugin.json"
-    local sk_json="plugins/sk/.claude-plugin/plugin.json"
 
     # marketplace: substantive marketplace.json change OR README/docs change
     if has_substantive_changes "$mp_json" "$last_bump" \
@@ -313,15 +311,7 @@ main() {
         info "No crew plugin changes"
     fi
 
-    if has_directory_changes "plugins/sk" "$last_bump"; then
-        do_sk=true
-        sk_current=$(read_version "$sk_json") || fail "cannot read version from $sk_json"
-        sk_new=$(bump_version "$sk_current" "$bump_type") || fail "cannot bump non-semver sk version '$sk_current'"
-    else
-        info "No sk plugin changes"
-    fi
-
-    if [ "$do_marketplace" != true ] && [ "$do_crew" != true ] && [ "$do_sk" != true ]; then
+    if [ "$do_marketplace" != true ] && [ "$do_crew" != true ]; then
         info "No version changes needed"
         return 0
     fi
@@ -333,9 +323,6 @@ main() {
     fi
     if [ "$do_crew" = true ] && [ "$crew_current" != "$crew_new" ]; then
         snapshot_file "$crew_json" || fail "cannot snapshot $crew_json"
-    fi
-    if [ "$do_sk" = true ] && [ "$sk_current" != "$sk_new" ]; then
-        snapshot_file "$sk_json" || fail "cannot snapshot $sk_json"
     fi
 
     # Apply the rewrites; ANY failure rolls every snapshot back + un-stages.
@@ -357,16 +344,6 @@ main() {
             commit_parts="crew $crew_current -> $crew_new"
         fi
         bumped_paths+=("$crew_json")
-    fi
-    if [ "$do_sk" = true ] && [ "$sk_current" != "$sk_new" ]; then
-        write_version "$sk_json" "$sk_new" || fail "cannot write version to $sk_json"
-        success "sk: $sk_current -> $sk_new"
-        if [ -n "$commit_parts" ]; then
-            commit_parts="$commit_parts, sk $sk_current -> $sk_new"
-        else
-            commit_parts="sk $sk_current -> $sk_new"
-        fi
-        bumped_paths+=("$sk_json")
     fi
 
     if [ -z "$commit_parts" ] || [ ${#bumped_paths[@]} -eq 0 ]; then

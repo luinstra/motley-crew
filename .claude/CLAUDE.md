@@ -1,12 +1,12 @@
 # Claude Crew - Development Guide
 
-A Claude Code plugin marketplace with two plugins: `crew` (agents, commands,
-persistence loops, the multi-model review engine) and `sk` (tech-stack skills).
-There is no build step: plugins install straight from the repo.
+A Claude Code plugin marketplace with one plugin, `crew` (agents, commands,
+persistence loops, the multi-model review engine). There is no build step: the
+plugin installs straight from the repo.
 
 **Python 3.11+, everywhere, one floor.** The engine needs it for stdlib
-`tomllib`; the lifecycle hooks (crew's two and sk's) hold the same line so there
-is only ever one number to remember. Every entry point enforces it with a
+`tomllib`; crew's two lifecycle hooks hold the same line so there is only ever
+one number to remember. Every entry point enforces it with a
 stdlib-only, old-parseable guard placed before its real imports, degrading to a
 visible no-op (exit 0 + a loud diagnostic) rather than a traceback: the shebang
 resolves to whatever `python3` PATH hands over, which on macOS can still be the
@@ -23,7 +23,7 @@ ln -sf ../../scripts/post-commit-version-bump.sh .git/hooks/post-commit
 ```
 
 Format: `type(scope): description`, then an optional body and footer. The scope
-is optional and names the plugin or area (`crew`, `sk`, `readme`).
+is optional and names the plugin or area (`crew`, `readme`).
 
 | Commit | Bump |
 |--------|------|
@@ -50,17 +50,15 @@ on the next `git push`.
 | `python plugins/crew/scripts/tests/test-multiagent.py` | Multi-model engine and dispatcher tests |
 | `python plugins/crew/scripts/tests/test-version-bump.py` | Post-commit version-bump tests |
 | `python plugins/crew/scripts/tests/test-pi-adapter.py` | Pi host tests (detection, bash identity, project root, harness config, agent-run and lifecycle bridges, the Pi extension via node) |
-| `python plugins/sk/scripts/tests/test-sk-hook.py` | sk stack-detection hook tests |
-| `/plugin` | Install a plugin from the current directory (run from `plugins/crew/` or `plugins/sk/`) |
+| `/plugin` | Install the plugin from the current directory (run from `plugins/crew/`) |
 | `"${CLAUDE_PLUGIN_ROOT}/crew" state show bl` | Inspect build loop state (`mt` for measure-twice) |
 
 ## Rules
 
-**Plugin boundary:** each plugin's hooks speak only for that plugin. crew's
-SessionStart names crew agents; sk's SessionStart detects the stack and names sk
-skills. Neither names the other's components: a plugin cannot see whether the
-other is installed, so a cross-plugin list drifts silently (crew went on
-advertising an sk skill for days after sk deleted it).
+**Plugin boundary:** crew's hooks speak only for crew. Its SessionStart names
+crew agents and never another plugin's components: a plugin cannot see whether
+another is installed, so a cross-plugin list drifts silently (crew went on
+advertising a skill for days after sk, a separate skills plugin, deleted it).
 
 **Code comments stay repo-local.** Comments are concise and reference only
 what's in the repo. State a non-obvious constraint or a "why" the code can't

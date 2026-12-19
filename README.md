@@ -5,18 +5,17 @@
   </picture>
 </p>
 
-A Claude Code plugin for persistence, specialized agents, and tech-stack guidance.
+A Claude Code plugin for persistence and specialized agents.
 
 ## What It Does
 
 - **Persistence**: loops persist toward completion (they won't stop on a premature stop), and also end on a completing verdict, your cancel, or a safety bound (build & measure-twice loops)
 - **Specialized Agents** — Delegate to focused agents for specific tasks
-- **Tech-Stack Skills** — Auto-injected guidance for Kotlin, Exposed, Gradle, Python (via `sk` plugin)
 - **Loop Recovery**: an active build or measure-twice loop is reported again when its session resumes
 
 ## Hosts
 
-- **Claude Code** is the full experience: 8 agents, Stop-enforced persistence loops, and sk stack detection.
+- **Claude Code** is the full experience: 8 agents and Stop-enforced persistence loops.
 - **Codex** is supported; see [`plugins/crew/docs/codex-host.md`](plugins/crew/docs/codex-host.md).
 - **Pi** is experimental, through a Pi extension (see [Pi host](#pi-host) below). A `crew` call from Pi's bash tool picks up the Pi session and project root with no env prefix, and every seat runs external there. Pi as a review or executor seat is separate: see [`plugins/crew/docs/pi-seats.md`](plugins/crew/docs/pi-seats.md).
 
@@ -49,9 +48,6 @@ Not every task earns all four. A one-line fix earns none of them: just make the 
 
 # Install crew plugin (agents, commands, hooks)
 /plugin install crew@claude-crew
-
-# Install tech-stack skills (optional)
-/plugin install sk@claude-crew
 ```
 
 ### From Local Directory (Development)
@@ -61,10 +57,9 @@ git clone https://github.com/luinstra/claude_crew.git
 cd claude_crew
 # Install from plugins directory
 cd plugins/crew && /plugin && cd ../..
-cd plugins/sk && /plugin && cd ../..
 ```
 
-The plugins activate automatically when Claude Code starts.
+The plugin activates automatically when Claude Code starts.
 
 ### Recommended: Allow List Entry
 
@@ -492,34 +487,14 @@ Need to write docs?          → document-writer
 Need to read an image/PDF?   → reader
 ```
 
-## Skills
-
-Skills auto-inject guidance when Claude detects relevant keywords in the conversation.
-
-All skills ship in the **sk plugin** (the `crew` plugin ships no skills).
-
-### sk plugin (tech-stack)
-
-| Skill | Triggers On | Provides |
-|-------|-------------|----------|
-| **git** | Git commits, branching, rebase, stash, cherry-pick, history | Commit style, atomic commits, rebase and push safety |
-| **python** | Python code, exceptions, logging, dataclasses, pathlib, uv/ruff/pytest | Python idioms, project tooling patterns |
-| **kotlin** | Kotlin code, data classes, null safety | Kotlin patterns (typed IDs, sealed interfaces, null safety, extensions, coroutines) |
-| **kotlin-testing** | Tests, Kotest, MockK, TestIdProvider | Test utilities, DatabaseTest, Testcontainers patterns |
-| **exposed** | Exposed ORM, database queries | Repository patterns, transaction handling |
-| **gradle** | Gradle builds, dependencies | Version catalogs, lockfiles, plugin patterns |
-
-Skills are in `plugins/*/skills/*/SKILL.md`. They activate based on the `description` field in their frontmatter, and sk's SessionStart hook names the ones matching the detected stack (see below).
-
 ## Hooks
 
 Hooks run automatically at specific points in the session.
 
-| Plugin | Hook | When | What It Does |
-|--------|------|------|--------------|
-| crew | **SessionStart** | Session begins | Reports this session's active build / measure-twice loop and names crew's agents |
-| crew | **Stop** | Claude tries to stop | Enforces build loop / measure-twice continuation |
-| sk | **SessionStart** | Session begins | Detects the project's stack and names the matching sk skills |
+| Hook | When | What It Does |
+|------|------|--------------|
+| **SessionStart** | Session begins | Reports this session's active build / measure-twice loop and names crew's agents |
+| **Stop** | Claude tries to stop | Enforces build loop / measure-twice continuation |
 
 ### Persistence Behavior
 
@@ -542,7 +517,7 @@ A build loop normally ends on a completing verdict from the multi-model review p
 - **A hook-owned safety limit** (a stop-fire cap or the wall-clock deadline), which force-exits the loop and asks for a status report instead of an approval.
 - **A parked turn.** While the session still has background work in flight (its own panel seats, but also any unrelated background shell: a dev server, a `tail -f`), the Stop is ALLOWED and the turn ends: waiting is not quitting, and the session resumes when that work completes. The loop stays active. Consecutive parked turns are capped (20), after which a parked stop is nudged like any other, so a background process that never exits cannot switch the loop off.
 
-### SessionStart Agent Guidance (crew)
+### SessionStart Agent Guidance
 
 crew's SessionStart hook names its own agents in every session. Output volume is controlled by the `CREW_VERBOSE` environment variable:
 
@@ -551,39 +526,7 @@ crew's SessionStart hook names its own agents in every session. Output volume is
 | unset (default) | Single line listing agents |
 | `1` | Full `<system-reminder>` block with per-agent notes |
 
-crew names no skills. It cannot see whether the sk plugin is installed, so a skill list kept here would advertise skills that may not exist, and would go stale whenever sk changed.
-
-### SessionStart Stack Detection (sk)
-
-sk's own SessionStart hook (`plugins/sk/scripts/session-start.py`) scans the project for stack markers and names the sk skills that cover what it finds:
-
-| Detected | Marker | Names |
-|----------|--------|-------|
-| Kotlin | any `.kt` / `.kts` | `sk:kotlin`, `sk:kotlin-testing` |
-| Gradle | any `.gradle.kts` | `sk:gradle` |
-| Python | any `.py` | `sk:python` |
-| Exposed | `exposed` in the root `build.gradle.kts` | `sk:exposed` |
-
-`sk:git` is deliberately absent. It maps to an action (commit, rebase) rather than to anything structural about the codebase, so there is nothing to detect, and its own `description` already activates it reliably. Python is detected by extension rather than by a root `pyproject.toml` / `setup.py` / `requirements.txt`, because a repo can carry real Python with none of those present (this marketplace is one).
-
-This exists because passive activation (Claude matching a conversation against each SKILL.md `description`) rarely fired on its own.
-
-Two properties keep it honest:
-
-- **A skill is named only if sk actually ships it.** A detector whose skill has been removed stays silent instead of pointing at nothing, and lights up on its own if that skill is added back. This is the guard against the drift that had the old crew-side mapping advertising a skill for days after it was deleted.
-- **Nothing to say means nothing is said.** With no stack detected (or no shipped skill matching it), the hook emits an empty result rather than an empty reminder.
-
-#### Where the file list comes from
-
-The scan reads `git ls-files --cached --others --exclude-standard` when the project is a git repo, and falls back to a bounded directory walk when it isn't (no repo, or no `git` on PATH).
-
-The index is preferred for **correctness**, not speed. The walk needs a hard entry cap (20,000) to stay inside the 10s hook budget, and a cap plus arbitrary directory order means a large generated directory can exhaust the budget before a real source directory is ever reached — detection then under-reports the stack with no error. That is not hypothetical: a repo here has a `benchmarks/` directory with 33,213 files on disk and 14 tracked, and the walk caps out inside it and never reaches the `service/` directory holding the project's only `.py`.
-
-The index has no such failure mode. It is also gitignore-aware for free, which is a better prune list than any hardcoded set: build output, virtualenvs, and `.crew/` artifacts drop out because the project already declared them uninteresting. `--others --exclude-standard` keeps it honest mid-edit — a file written but not yet `git add`ed still counts, and a fresh `git init` is not read as an empty project. Deleted-but-still-tracked paths are confirmed on disk before they count, since the index lists entries rather than files.
-
-Both sources scale with the number of paths they see; the index simply sees far fewer of them, and pays a fixed process spawn up front. Measured on repos here (385 to 1,075 indexed paths, 783 to 34,039 on-disk files), the index route ran 9-13ms and the walk 1.5-21ms — so the walk wins on small trees, the index on larger ones, and a repo with a very large index would narrow the gap again. At these magnitudes neither matters against a 10s budget, which is why correctness decided it and not speed.
-
-Fallback triggers on anything that makes the index unusable: not a git repo, no `git` on PATH, a nonzero exit, or the 5s subprocess timeout. A capped walk that may under-report beats no detection at all.
+crew names no skills. It cannot see whether another plugin is installed, so a skill list kept here would advertise skills that may not exist, and would go stale whenever that plugin changed.
 
 ## Project Structure
 
@@ -592,38 +535,23 @@ claude-crew/
 ├── .claude-plugin/
 │   └── marketplace.json      # Marketplace manifest
 ├── plugins/
-│   ├── crew/
-│   │   ├── .claude-plugin/
-│   │   │   └── plugin.json   # Plugin manifest
-│   │   ├── crew              # Plugin-root engine dispatcher (bare executable)
-│   │   ├── agents/           # Agent definitions
-│   │   ├── commands/         # Slash commands
-│   │   ├── hooks/
-│   │   │   └── hooks.json    # Hook configuration
-│   │   ├── pi/               # Pi host extension (index.js) + its Pi recipes
-│   │   ├── scripts/
-│   │   │   ├── crew-state.py       # Loop state CLI
-│   │   │   ├── models.py           # Dataclasses for JSON structures
-│   │   │   ├── persistent-mode.py  # Build + measure-twice loop enforcement
-│   │   │   ├── session-start.py    # Loop status, agent guidance, cleanup
-│   │   │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, test-pi-adapter.py, fixtures/)
-│   │   └── docs/
-│   │       └── CLAUDE.md     # Operating instructions (installed by /crew:crew-config)
-│   └── sk/
+│   └── crew/
 │       ├── .claude-plugin/
 │       │   └── plugin.json   # Plugin manifest
+│       ├── crew              # Plugin-root engine dispatcher (bare executable)
+│       ├── agents/           # Agent definitions
+│       ├── commands/         # Slash commands
 │       ├── hooks/
 │       │   └── hooks.json    # Hook configuration
+│       ├── pi/               # Pi host extension (index.js) + its Pi recipes
 │       ├── scripts/
-│       │   ├── session-start.py  # Stack detection + skill naming
-│       │   └── tests/            # Test suite (test-sk-hook.py)
-│       └── skills/
-│           ├── git/
-│           ├── python/
-│           ├── kotlin/
-│           ├── kotlin-testing/
-│           ├── exposed/
-│           └── gradle/
+│       │   ├── crew-state.py       # Loop state CLI
+│       │   ├── models.py           # Dataclasses for JSON structures
+│       │   ├── persistent-mode.py  # Build + measure-twice loop enforcement
+│       │   ├── session-start.py    # Loop status, agent guidance, cleanup
+│       │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, test-pi-adapter.py, test-version-bump.py, fixtures/)
+│       └── docs/
+│           └── CLAUDE.md     # Operating instructions (installed by /crew:crew-config)
 └── README.md
 ```
 
@@ -645,18 +573,6 @@ backward compatibility. Cancelling a loop **deactivates in place** (sets
 inactive files after a day.
 
 ## Customization
-
-### Adding a Skill
-
-1. Create `plugins/<plugin>/skills/my-skill/SKILL.md`
-2. Add frontmatter:
-   ```yaml
-   ---
-   name: my-skill
-   description: Guidance for X. Use when working with Y or Z.
-   ---
-   ```
-3. Add guidance content
 
 ### Adding an Agent
 
@@ -681,17 +597,13 @@ inactive files after a day.
 - Run `/crew:cancel-measure-twice`
 - Or delete the session's `<project-root>/.crew/measure-twice-state-<session-id>.json`
 
-**Skills not activating**
-- Check the skill's `description` matches conversation keywords
-- Skills auto-activate; no explicit invocation needed
-
 **Active loop not reported at session start**
 - Verify the project root's `.crew/` directory exists and is writable
 
 ## Uninstallation
 
 ```bash
-# Remove the plugin (the sk plugin, if installed, is a separate uninstall: claude plugin uninstall sk@claude-crew)
+# Remove the plugin
 claude plugin uninstall crew@claude-crew
 
 # Clean up project state (optional, per-project). Substitute the project's

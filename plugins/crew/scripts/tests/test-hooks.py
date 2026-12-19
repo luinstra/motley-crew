@@ -677,11 +677,11 @@ def main():
                 log_fail("Verbose mode - <system-reminder> agent block present",
                          "contains <system-reminder>", output_v[:200])
 
-            # Tech-stack detection and skill advertisement moved to the sk plugin
-            # (plugins/sk/scripts/session-start.py). A Kotlin source in the tree
-            # is what used to trigger crew's sk + LSP block, so detect the leak
-            # with one present: crew cannot see whether sk is installed, and must
-            # name neither it nor a language server.
+            # Tech-stack detection and skill advertisement belong to the plugin
+            # that ships the skills, never crew. A Kotlin source in the tree is
+            # what used to trigger crew's skill + LSP block, so detect the leak
+            # with one present: crew cannot see whether another plugin is
+            # installed, and must name neither its skills nor a language server.
             (test_path / "Leak.kt").write_text("fun main() {}")
             for _leak in ("sk:", "select:LSP", "Project stack detected"):
                 test_not_contains(

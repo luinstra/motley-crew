@@ -7,7 +7,8 @@
 > constraint: do not regress it.
 
 Tests: `scripts/check.sh` (repo root) runs every suite; or run
-`tests/test-hooks.py`, `tests/test-multiagent.py`, `tests/test-pi-adapter.py`.
+`tests/test-hooks.py`, `tests/test-multiagent.py`, `tests/test-pi-adapter.py`,
+`tests/test-version-bump.py`.
 
 ## Map
 
@@ -188,10 +189,10 @@ The review-bearing recipes rely on these mechanics.
   session ended at its first stop attempt.
 - **SessionStart context goes through `additionalContext`**
   (`SessionStartResult.with_context`), not `message`.
-- **`build_plugin_guidance` names no sk skill and no LSP.** crew cannot see
-  whether sk is installed, and its skill list once advertised a deleted skill
-  for days; stack detection lives in sk's hook. A test in `tests/test-hooks.py`
-  pins this.
+- **`build_plugin_guidance` names no other plugin's skill and no LSP.** crew
+  cannot see whether another plugin is installed, and its skill list once
+  advertised a deleted skill for days; stack detection belongs to the plugin
+  that ships the skills. A test in `tests/test-hooks.py` pins this.
 - `CREW_HOOK_DEBUG` appends to `.crew/hook-payload-keys.txt`, which nothing
   sweeps: truncate it by hand.
 

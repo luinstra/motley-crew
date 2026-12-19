@@ -92,13 +92,6 @@ CREW_PLUGIN_JSON = """{
 }
 """
 
-SK_PLUGIN_JSON = """{
-  "name": "sk",
-  "description": "test sk",
-  "version": "0.3.0"
-}
-"""
-
 
 def _git(repo: Path, *args, env=None):
     return subprocess.run(
@@ -118,19 +111,18 @@ def _repo_env():
 
 
 def make_repo(tmp: Path, marketplace=MARKETPLACE_JSON,
-              crew=CREW_PLUGIN_JSON, sk=SK_PLUGIN_JSON) -> Path:
-    """Build a repo with the three json files + a README, one root commit."""
+              crew=CREW_PLUGIN_JSON) -> Path:
+    """Build a repo with the two json files + a README, one root commit."""
     repo = tmp / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
     _git(repo, "config", "commit.gpgsign", "false")
     (repo / ".claude-plugin").mkdir(parents=True)
     (repo / ".claude-plugin" / "marketplace.json").write_text(marketplace)
-    for name, body in (("crew", crew), ("sk", sk)):
-        d = repo / "plugins" / name / ".claude-plugin"
-        d.mkdir(parents=True)
-        (d / "plugin.json").write_text(body)
-        (repo / "plugins" / name / "src.txt").write_text("v0\n")
+    d = repo / "plugins" / "crew" / ".claude-plugin"
+    d.mkdir(parents=True)
+    (d / "plugin.json").write_text(crew)
+    (repo / "plugins" / "crew" / "src.txt").write_text("v0\n")
     (repo / "README.md").write_text("# test\n")
     (repo / "docs").mkdir()
     (repo / "docs" / "guide.md").write_text("doc\n")
@@ -394,12 +386,11 @@ def test_snapshot_restore_and_no_staging():
               after_bytes == before_bytes,
               "bytes == pre-hook (edit kept, version un-bumped)",
               f"changed={after_bytes != before_bytes}: {cj.read_text()[:200]}")
-        # index must be clean over the three json paths (git reset ran)
+        # index must be clean over the two json paths (git reset ran)
         staged = _git(repo, "diff", "--cached", "--name-only", "--",
                       ".claude-plugin/marketplace.json",
-                      "plugins/crew/.claude-plugin/plugin.json",
-                      "plugins/sk/.claude-plugin/plugin.json").stdout.strip()
-        check("nothing-staged-on-failure: index clean over the three json paths",
+                      "plugins/crew/.claude-plugin/plugin.json").stdout.strip()
+        check("nothing-staged-on-failure: index clean over the two json paths",
               staged == "", "empty", repr(staged))
 
 
@@ -407,41 +398,29 @@ def test_only_changed_plugin_bumps():
     log_section("scope: only changed plugin bumps; marketplace gated")
     with tempfile.TemporaryDirectory() as td:
         repo = make_repo(Path(td))
-        # Touch ONLY crew source (no README/docs/marketplace, no sk).
+        # Touch only crew source (no README/docs/marketplace).
         (repo / "plugins" / "crew" / "src.txt").write_text("v1\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "fix: crew only")
         proc = run_hook(repo)
         crew_v = read_version(repo / "plugins" / "crew" / ".claude-plugin" / "plugin.json")
-        sk_v = read_version(repo / "plugins" / "sk" / ".claude-plugin" / "plugin.json")
         mp_v = read_version(repo / ".claude-plugin" / "marketplace.json")
         check("crew-only change: crew bumped", crew_v == "0.40.1", "0.40.1", crew_v)
-        check("crew-only change: sk NOT bumped", sk_v == "0.3.0", "0.3.0", sk_v)
         check("crew-only change: marketplace NOT bumped", mp_v == "0.19.2",
               "0.19.2", f"{mp_v} rc={proc.returncode}")
 
     with tempfile.TemporaryDirectory() as td:
         repo = make_repo(Path(td))
-        (repo / "plugins" / "sk" / "src.txt").write_text("v1\n")
-        _git(repo, "add", "-A")
-        _git(repo, "commit", "-q", "-m", "fix: sk only")
-        proc = run_hook(repo)
-        sk_v = read_version(repo / "plugins" / "sk" / ".claude-plugin" / "plugin.json")
-        crew_v = read_version(repo / "plugins" / "crew" / ".claude-plugin" / "plugin.json")
-        check("sk-only change: sk bumped", sk_v == "0.3.1", "0.3.1",
-              f"{sk_v} rc={proc.returncode}")
-        check("sk-only change: crew NOT bumped", crew_v == "0.40.0", "0.40.0", crew_v)
-
-    with tempfile.TemporaryDirectory() as td:
-        repo = make_repo(Path(td))
-        # A README change alone bumps marketplace.
+        # A README change alone bumps marketplace and leaves crew alone.
         (repo / "README.md").write_text("# test\nmore\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "docs: readme")
         run_hook(repo)
         mp_v = read_version(repo / ".claude-plugin" / "marketplace.json")
+        crew_v = read_version(repo / "plugins" / "crew" / ".claude-plugin" / "plugin.json")
         check("README change: marketplace bumped (patch)", mp_v == "0.19.3",
               "0.19.3", mp_v)
+        check("README change: crew not bumped", crew_v == "0.40.0", "0.40.0", crew_v)
 
 
 def test_format_stability_synthetic():
@@ -467,11 +446,10 @@ def test_real_repo_inputs():
     log_section("dry-run on THIS repo's REAL json bytes (format + snapshot-restore)")
     real_mp = (REPO_ROOT / ".claude-plugin" / "marketplace.json").read_text()
     real_crew = (REPO_ROOT / "plugins" / "crew" / ".claude-plugin" / "plugin.json").read_text()
-    real_sk = (REPO_ROOT / "plugins" / "sk" / ".claude-plugin" / "plugin.json").read_text()
 
     # (1) successful bump on real bytes → format stable
     with tempfile.TemporaryDirectory() as td:
-        repo = make_repo(Path(td), marketplace=real_mp, crew=real_crew, sk=real_sk)
+        repo = make_repo(Path(td), marketplace=real_mp, crew=real_crew)
         (repo / "plugins" / "crew" / "src.txt").write_text("v1\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "fix: real-input change")
@@ -495,7 +473,7 @@ def test_real_repo_inputs():
     # (2) snapshot-restore on real bytes with an injected commit failure
     with tempfile.TemporaryDirectory() as td:
         tmp = Path(td)
-        repo = make_repo(tmp, marketplace=real_mp, crew=real_crew, sk=real_sk)
+        repo = make_repo(tmp, marketplace=real_mp, crew=real_crew)
         (repo / "plugins" / "crew" / "src.txt").write_text("v1\n")
         _git(repo, "add", "-A")
         _git(repo, "commit", "-q", "-m", "fix: real-input change")

@@ -303,11 +303,11 @@ fields, so it's a no-op, not enforcement.
 ## Why crew's SessionStart names no skills and no LSP
 
 `build_plugin_guidance` used to walk the tree for Kotlin, Gradle and Exposed
-markers, name the matching `sk:*` skills, and order a Kotlin LSP load. Both
-halves asserted what crew cannot verify. The skill list named another plugin's
-skills without being able to see that plugin, and a skill sk had deleted went on
-being advertised for days; sk's own hook now gates each name on the skill
-directory being present. The LSP block ordered a required
+markers, name another plugin's matching skills, and order a Kotlin LSP load.
+Both halves asserted what crew cannot verify. The skill list named that plugin's
+skills without being able to see it, and a skill that plugin had deleted went on
+being advertised for days; only the plugin that ships the skills can gate each
+name on the skill being present. The LSP block ordered a required
 `ToolSearch(query='select:LSP')` first action without being able to check that
 the tool exists, is configured for Kotlin, or has a server running.
 Language-server wiring is harness configuration, so it is gone rather than
