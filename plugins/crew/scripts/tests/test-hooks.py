@@ -69,8 +69,6 @@ def _neutral_env() -> dict:
 def run_script(script: Path, input_data: str, extra_env: dict = None) -> str:
     """Run a Python script with input and return output."""
     env = _neutral_env()
-    # Strip CREW_VERBOSE by default so tests run terse unless specified
-    env.pop("CREW_VERBOSE", None)
     if extra_env:
         env.update(extra_env)
     # These subprocesses run with cwd=SCRIPT_DIR, but a hook resolves its `.crew`
@@ -100,11 +98,6 @@ def run_script(script: Path, input_data: str, extra_env: dict = None) -> str:
     return result.stdout.strip()
 
 
-def run_script_verbose(script: Path, input_data: str) -> str:
-    """Run a Python script with CREW_VERBOSE=1."""
-    return run_script(script, input_data, extra_env={"CREW_VERBOSE": "1"})
-
-
 def test_equals(name: str, script: Path, input_data: str, expected: str) -> None:
     """Test that script output equals expected."""
     output = run_script(script, input_data)
@@ -126,29 +119,6 @@ def test_contains(name: str, script: Path, input_data: str, expected: str) -> No
 def test_not_contains(name: str, script: Path, input_data: str, not_expected: str) -> None:
     """Test that script output does NOT contain a substring."""
     output = run_script(script, input_data)
-    if not_expected not in output:
-        log_pass(name)
-    else:
-        log_fail(name, f"does NOT contain '{not_expected}'", f"found in: {output[:200]}")
-
-
-def test_contains_verbose(name: str, script: Path, input_data: str, expected: str) -> None:
-    """CREW_VERBOSE variant of test_contains.
-
-    The nudge's full recipe (and the copy-pasteable commands inside it) renders
-    ONLY under CREW_VERBOSE, so every assertion about the recipe's command text
-    must run verbose or it is asserting against the terse one-liner.
-    """
-    output = run_script_verbose(script, input_data)
-    if expected in output:
-        log_pass(name)
-    else:
-        log_fail(name, f"contains '{expected}'", output)
-
-
-def test_not_contains_verbose(name: str, script: Path, input_data: str, not_expected: str) -> None:
-    """CREW_VERBOSE variant of test_not_contains (see test_contains_verbose)."""
-    output = run_script_verbose(script, input_data)
     if not_expected not in output:
         log_pass(name)
     else:
@@ -637,60 +607,14 @@ def main():
             log_section("session-start.py")
             session_start = SCRIPT_DIR / "session-start.py"
 
-            # Test with empty directory (no state files)
-            # Now outputs hookSpecificOutput with plugin integration guidance
-            test_contains(
-                "No state files - outputs plugin guidance",
+            # Nothing to report (no loop, no session id, no stale artifacts):
+            # the hook still prints valid JSON, an empty object.
+            test_equals(
+                "No state files - emits an empty JSON object",
                 session_start,
                 json.dumps({"directory": str(test_path)}),
-                "hookSpecificOutput",
+                "{}",
             )
-
-            test_contains(
-                "No state files - includes crew agents guidance",
-                session_start,
-                json.dumps({"directory": str(test_path)}),
-                "advisor",
-            )
-
-            # Terse mode: one-line agent hint
-            test_contains(
-                "Terse mode - one-line agent hint present",
-                session_start,
-                json.dumps({"directory": str(test_path)}),
-                "advisor, executor, document-writer, reader",
-            )
-
-            # Terse mode: no <system-reminder> block at all
-            test_not_contains(
-                "Terse mode - no <system-reminder> tag",
-                session_start,
-                json.dumps({"directory": str(test_path)}),
-                "<system-reminder>",
-            )
-
-            # Verbose mode: full <system-reminder> agent block
-            output_v = run_script_verbose(session_start, json.dumps({"directory": str(test_path)}))
-            if "<system-reminder>" in output_v:
-                log_pass("Verbose mode - <system-reminder> agent block present")
-            else:
-                log_fail("Verbose mode - <system-reminder> agent block present",
-                         "contains <system-reminder>", output_v[:200])
-
-            # Tech-stack detection and skill advertisement belong to the plugin
-            # that ships the skills, never crew. A Kotlin source in the tree is
-            # what used to trigger crew's skill + LSP block, so detect the leak
-            # with one present: crew cannot see whether another plugin is
-            # installed, and must name neither its skills nor a language server.
-            (test_path / "Leak.kt").write_text("fun main() {}")
-            for _leak in ("sk:", "select:LSP", "Project stack detected"):
-                test_not_contains(
-                    f"crew guidance names no cross-plugin {_leak!r} on a Kotlin tree",
-                    session_start,
-                    json.dumps({"directory": str(test_path)}),
-                    _leak,
-                )
-            (test_path / "Leak.kt").unlink()
 
             crew_dir = test_path / ".crew"
             crew_dir.mkdir(parents=True, exist_ok=True)
@@ -707,19 +631,13 @@ def main():
                 "Build Loop Active",
             )
 
-            # Build loop restore banner: panel wording present in both modes
+            # Build loop restore banner: panel wording present
             test_contains(
-                "SessionStart (terse) - panel completion nudge present",
+                "SessionStart - panel completion nudge present",
                 session_start,
                 json.dumps({"directory": str(test_path)}),
                 "Continue until the multi-model panel approves completion",
             )
-            output_bl_v = run_script_verbose(session_start, json.dumps({"directory": str(test_path)}))
-            if "Continue until the multi-model panel approves completion" in output_bl_v:
-                log_pass("SessionStart (verbose) - panel completion nudge present")
-            else:
-                log_fail("SessionStart (verbose) - panel completion nudge present",
-                         "contains 'Continue until the multi-model panel approves completion'", output_bl_v[:300])
 
             # Clean up build loop state for next test
             (crew_dir / "build-state.json").unlink()
@@ -738,7 +656,7 @@ def main():
 
             # Measure-twice restore banner: panel wording present
             test_contains(
-                "SessionStart (terse) - 'Continue until the panel approves the plan' nudge present",
+                "SessionStart - 'Continue until the panel approves the plan' nudge present",
                 session_start,
                 json.dumps({"directory": str(test_path)}),
                 "Continue until the panel approves the plan",
@@ -838,64 +756,30 @@ def main():
                 "Build Loop",
             )
 
-            # The recipe nudge prescribes the multi-model panel flow, not the
-            # retired lone-advisor flow. Every recipe assertion runs VERBOSE:
-            # the recipe (and the copy-pasteable commands in it) renders only
-            # under CREW_VERBOSE, so a terse assertion would be vacuous.
-            (crew_dir / "build-state.json").write_text(
-                '{"active": true, "prompt": "Complete the task", "completion_promise": "DONE"}'
-            )
-            test_contains_verbose(
-                "Build loop nudge (verbose) - prescribes panel (review-prep)",
-                persistent_mode,
-                json.dumps({"directory": str(test_path)}),
-                "review-prep",
-            )
-            (crew_dir / "build-state.json").write_text(
-                '{"active": true, "prompt": "Complete the task", "completion_promise": "DONE"}'
-            )
-            test_not_contains_verbose(
-                "Build loop nudge (verbose) - no lone-advisor recipe",
-                persistent_mode,
-                json.dumps({"directory": str(test_path)}),
-                "Spawn advisor",
-            )
-
-            # The nudge's copy-pasteable command must not end in a bare
-            # `--session-id` when session_id is empty, and must render the
-            # flag with its value when one is present.
-            (crew_dir / "build-state.json").write_text(
-                '{"active": true, "prompt": "Complete the task", "completion_promise": "DONE"}'
-            )
-            test_not_contains_verbose(
-                "Build loop nudge (verbose) - no bare --session-id when session_id empty",
+            # The phase=done nudge carries the one copy-pasteable command (the
+            # deactivate): it must not end in a bare `--session-id` when
+            # session_id is empty, must render the flag with its value when one
+            # is present, and must shlex.quote a value carrying a space or shell
+            # metacharacter, since an unquoted one would split or execute.
+            _done_bl = ('{"active": true, "prompt": "Complete the task", "phase": "done", '
+                        '"last_verdict": "APPROVED", "schema": 3}')
+            (crew_dir / "build-state.json").write_text(_done_bl)
+            test_not_contains(
+                "Build loop done nudge - no bare --session-id when session_id empty",
                 persistent_mode,
                 json.dumps({"directory": str(test_path)}),
                 "--session-id",
             )
-            (crew_dir / "build-state.json").write_text(
-                '{"active": true, "prompt": "Complete the task", "completion_promise": "DONE"}'
-            )
-            test_contains_verbose(
-                "Build loop nudge (verbose) - renders --session-id with value",
+            (crew_dir / "build-state.json").write_text(_done_bl)
+            test_contains(
+                "Build loop done nudge - renders --session-id with value",
                 persistent_mode,
                 json.dumps({"directory": str(test_path), "session_id": "s9"}),
                 "--session-id s9",
             )
-            test_contains_verbose(
-                "Build loop nudge (verbose) - build-executor carries session flag",
-                persistent_mode,
-                json.dumps({"directory": str(test_path), "session_id": "s9"}),
-                "crew build-executor --session-id s9",
-            )
-            # A session_id carrying a space/shell metacharacter must be
-            # shlex.quote'd in the copy-pasteable nudge (complements the spaced
-            # plan-path test) — an unquoted value would split/execute.
-            (crew_dir / "build-state.json").write_text(
-                '{"active": true, "prompt": "Complete the task", "completion_promise": "DONE"}'
-            )
-            test_contains_verbose(
-                "Build loop nudge (verbose) - shell-quotes session_id with metacharacter",
+            (crew_dir / "build-state.json").write_text(_done_bl)
+            test_contains(
+                "Build loop done nudge - shell-quotes session_id with metacharacter",
                 persistent_mode,
                 json.dumps({"directory": str(test_path), "session_id": "s x;rm"}),
                 "--session-id 's x;rm'",
@@ -935,49 +819,15 @@ def main():
                 "Measure-Twice Loop",
             )
 
-            # The measure-twice recipe nudge prescribes the panel flow, not the
-            # retired lone-advisor re-review (verbose: see the build-loop block).
-            (crew_dir / "measure-twice-state.json").write_text(
-                '{"active": true, "task_description": "Design auth", "plan_file": ".crew/plans/auth.md"}'
-            )
-            test_contains_verbose(
-                "Measure-twice nudge (verbose) - prescribes panel (review-prep)",
-                persistent_mode,
-                json.dumps({"directory": str(test_path)}),
-                "review-prep",
-            )
-            (crew_dir / "measure-twice-state.json").write_text(
-                '{"active": true, "task_description": "Design auth", "plan_file": ".crew/plans/auth.md"}'
-            )
-            test_not_contains_verbose(
-                "Measure-twice nudge (verbose) - no lone-advisor recipe",
-                persistent_mode,
-                json.dumps({"directory": str(test_path)}),
-                "Spawn advisor",
-            )
-
-            # A plan path with spaces (or shell metacharacters) must be
-            # shell-quoted in the suggested review-prep command — an unquoted
-            # path splits/executes when the orchestrator copies the command.
+            # The measure-twice done nudge renders the same shlex.quote'd
+            # session_flag as the build loop.
             (crew_dir / "measure-twice-state.json").write_text(json.dumps({
                 "active": True, "task_description": "Design auth",
-                "plan_file": ".crew/plans/auth plan.md",
+                "plan_file": ".crew/plans/auth.md", "phase": "done",
+                "last_verdict": "APPROVED", "schema": 3,
             }))
-            test_contains_verbose(
-                "Measure-twice nudge (verbose) - shell-quotes spaced plan path",
-                persistent_mode,
-                json.dumps({"directory": str(test_path)}),
-                "review-prep '.crew/plans/auth plan.md'",
-            )
-
-            # The measure-twice nudge renders the same shlex.quote'd session_flag
-            # as the build loop — a spaced/metacharacter session_id is quoted.
-            (crew_dir / "measure-twice-state.json").write_text(json.dumps({
-                "active": True, "task_description": "Design auth",
-                "plan_file": ".crew/plans/auth.md",
-            }))
-            test_contains_verbose(
-                "Measure-twice nudge (verbose) - shell-quotes session_id with metacharacter",
+            test_contains(
+                "Measure-twice done nudge - shell-quotes session_id with metacharacter",
                 persistent_mode,
                 json.dumps({"directory": str(test_path), "session_id": "s x;rm"}),
                 "--session-id 's x;rm'",
@@ -1015,110 +865,62 @@ def main():
             (crew_dir / "measure-twice-state.json").unlink()
 
             # =========================================================================
-            # PERSISTENT MODE TERSE/VERBOSE TESTS
+            # PERSISTENT MODE NUDGE BODY TESTS
             # =========================================================================
-            log_section("persistent-mode.py (terse/verbose)")
+            log_section("persistent-mode.py (nudge body)")
 
             for f in crew_dir.glob("*"):
                 if f.is_file():
                     f.unlink()
 
-            # Terse (default): NO recipe, but the two lines that must survive
-            # terse mode are present: the wait guard (re-running a panel
-            # mid-flight deletes the seats that already landed) and the exit
-            # command (the sanctioned way out).
+            # The nudge carries the wait guard (re-running a panel mid-flight
+            # deletes the seats that already landed) and the exit command (the
+            # sanctioned way out).
             (crew_dir / "build-state.json").write_text(
                 '{"active": true, "prompt": "Fix auth bug"}'
             )
-            out_terse_bl = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if "verify via the multi-model panel" not in out_terse_bl:
-                log_pass("Terse nudge (bl): recipe absent")
+            out_nudge_bl = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
+            if "/crew:cancel-build" in out_nudge_bl and "Just wait" in out_nudge_bl:
+                log_pass("Nudge (bl): keeps the wait guard + exit command")
             else:
-                log_fail("Terse nudge (bl): recipe absent",
-                         "does NOT contain 'verify via the multi-model panel'", out_terse_bl[:300])
-
-            if "/crew:cancel-build" in out_terse_bl and "Just wait" in out_terse_bl:
-                log_pass("Terse nudge (bl): keeps the wait guard + exit command")
-            else:
-                log_fail("Terse nudge (bl): keeps the wait guard + exit command",
-                         "contains 'Just wait' and '/crew:cancel-build'", out_terse_bl[:300])
+                log_fail("Nudge (bl): keeps the wait guard + exit command",
+                         "contains 'Just wait' and '/crew:cancel-build'", out_nudge_bl[:300])
 
             # The banner is JUST the loop name: where the loop stands lives on
             # the budget line, which carries the only two bounds that can end it.
-            if "[Build Loop]" in out_terse_bl and "stop fires: 1/150" in out_terse_bl:
-                log_pass("Terse nudge (bl): '[Build Loop]' banner + elapsed/stop-fires budget line")
+            if "[Build Loop]" in out_nudge_bl and "stop fires: 1/150" in out_nudge_bl:
+                log_pass("Nudge (bl): '[Build Loop]' banner + elapsed/stop-fires budget line")
             else:
-                log_fail("Terse nudge (bl): '[Build Loop]' banner + elapsed/stop-fires budget line",
-                         "contains '[Build Loop]' and 'stop fires: 1/150'", out_terse_bl[:300])
+                log_fail("Nudge (bl): '[Build Loop]' banner + elapsed/stop-fires budget line",
+                         "contains '[Build Loop]' and 'stop fires: 1/150'", out_nudge_bl[:300])
 
             # The status line also says WHERE the loop is: phase names which verb
             # is legal next, round is the review verbs' count (the hook reports
             # both, it writes neither).
-            if "phase=drafting" in out_terse_bl and "round=0" in out_terse_bl:
-                log_pass("Terse nudge (bl): status line reports phase + round")
+            if "phase=drafting" in out_nudge_bl and "round=0" in out_nudge_bl:
+                log_pass("Nudge (bl): status line reports phase + round")
             else:
-                log_fail("Terse nudge (bl): status line reports phase + round",
-                         "contains 'phase=drafting' and 'round=0'", out_terse_bl[:300])
+                log_fail("Nudge (bl): status line reports phase + round",
+                         "contains 'phase=drafting' and 'round=0'", out_nudge_bl[:300])
 
             # The status line's `round=` (asserted above) is the ONLY round the
             # nudge prints. A `Round X/Y` display stays banned: nothing caps
             # revision rounds, so the Y would be invented, and the bounds that do
             # end the loop are the stop fires and the clock on the budget line.
-            if "Round" not in out_terse_bl:
-                log_pass("Terse nudge (bl): no 'Round X/Y' progress display")
+            if "Round" not in out_nudge_bl:
+                log_pass("Nudge (bl): no 'Round X/Y' progress display")
             else:
-                log_fail("Terse nudge (bl): no 'Round X/Y' progress display",
-                         "no 'Round' in the nudge", out_terse_bl[:300])
+                log_fail("Nudge (bl): no 'Round X/Y' progress display",
+                         "no 'Round' in the nudge", out_nudge_bl[:300])
 
-            # A second terse fire bumps stop_fires.
-            out_terse_bl2 = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if ("[Build Loop]" in out_terse_bl2 and "stop fires: 2/150" in out_terse_bl2
-                    and "Fix auth bug" in out_terse_bl2):
-                log_pass("Terse nudge (bl): second fire bumps stop_fires")
+            # A second fire bumps stop_fires.
+            out_nudge_bl2 = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
+            if ("[Build Loop]" in out_nudge_bl2 and "stop fires: 2/150" in out_nudge_bl2
+                    and "Fix auth bug" in out_nudge_bl2):
+                log_pass("Nudge (bl): second fire bumps stop_fires")
             else:
-                log_fail("Terse nudge (bl): second fire bumps stop_fires",
-                         "contains '[Build Loop]', 'stop fires: 2/150' and task", out_terse_bl2[:300])
-
-            # Verbose: the full recipe renders on ANY fire (there is no
-            # first-fire special case anymore).
-            out_verbose_bl = run_script_verbose(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if "verify via the multi-model panel" in out_verbose_bl:
-                log_pass("Verbose nudge (bl): full recipe present on a later fire")
-            else:
-                log_fail("Verbose nudge (bl): full recipe present on a later fire",
-                         "contains 'verify via the multi-model panel'", out_verbose_bl[:300])
-
-            # The recipe must route a resumed loop through the review verbs: a
-            # deactivate with no recorded verdict is refused, so a recipe that
-            # still said prep-then-deactivate would hand back a dead end.
-            if ("state begin-review bl" in out_verbose_bl
-                    and "state record-verdict bl" in out_verbose_bl):
-                log_pass("Verbose nudge (bl): recipe prescribes begin-review + record-verdict")
-            else:
-                log_fail("Verbose nudge (bl): recipe prescribes begin-review + record-verdict",
-                         "contains 'state begin-review bl' and 'state record-verdict bl'",
-                         out_verbose_bl[:600])
-
-            # EXACTLY ONE step owns record-verdict (see the mt recipe's twin
-            # check): a second prescribed call is refused from phase=done, which
-            # left the flow uncompletable for an orchestrator following it
-            # literally.
-            if out_verbose_bl.count("state record-verdict bl") == 1:
-                log_pass("Verbose nudge (bl): record-verdict prescribed exactly once")
-            else:
-                log_fail("Verbose nudge (bl): record-verdict prescribed exactly once",
-                         "1 occurrence of 'state record-verdict bl'",
-                         f"{out_verbose_bl.count('state record-verdict bl')} occurrences")
-
-            # The round limit in /crew:build: a REVISE with [BLOCKING] or a
-            # REJECT at round>=7 goes to the user instead of being recorded.
-            if ("state show bl" in out_verbose_bl and "round=7 or higher" in out_verbose_bl
-                    and "or a REJECT" in out_verbose_bl and "state await bl" in out_verbose_bl):
-                log_pass("Verbose nudge (bl): round limit hands back at round 7")
-            else:
-                log_fail("Verbose nudge (bl): round limit hands back at round 7",
-                         "'state show bl', 'round=7 or higher', 'or a REJECT', 'state await bl'",
-                         out_verbose_bl[:600])
+                log_fail("Nudge (bl): second fire bumps stop_fires",
+                         "contains '[Build Loop]', 'stop fires: 2/150' and task", out_nudge_bl2[:300])
 
             # Fires well under the cap keep nudging: only the hook-owned
             # stop_fires/deadline bounds force-exit (covered in the
@@ -1144,104 +946,49 @@ def main():
             if task_line:
                 task_value = task_line[0][len("Task: "):]
                 if len(task_value) == 120 and task_value.endswith("..."):
-                    log_pass("Terse mode + 500-char prompt: task truncated to 120 chars with ellipsis")
+                    log_pass("500-char prompt: task truncated to 120 chars with ellipsis")
                 else:
-                    log_fail("Terse mode + 500-char prompt: task truncated to 120 chars with ellipsis",
+                    log_fail("500-char prompt: task truncated to 120 chars with ellipsis",
                              "120 chars ending with '...'", f"len={len(task_value)}, ends={task_value[-5:]!r}")
             else:
-                log_fail("Terse mode + 500-char prompt: task line present in reason",
+                log_fail("500-char prompt: task line present in reason",
                          "Task: ... line", reason[:200])
-
-            # Also verify truncation in verbose mode
-            out_trunc_v = run_script_verbose(persistent_mode, json.dumps({"directory": str(test_path)}))
-            reason_v = json.loads(out_trunc_v).get("reason", "")
-            task_line_v = [l for l in reason_v.split("\n") if l.startswith("Task:")]
-            if task_line_v:
-                task_value_v = task_line_v[0][len("Task: "):]
-                if len(task_value_v) == 120 and task_value_v.endswith("..."):
-                    log_pass("Verbose mode + 500-char prompt: task truncated to 120 chars with ellipsis")
-                else:
-                    log_fail("Verbose mode + 500-char prompt: task truncated to 120 chars with ellipsis",
-                             "120 chars ending with '...'", f"len={len(task_value_v)}, ends={task_value_v[-5:]!r}")
-            else:
-                log_fail("Verbose mode + 500-char prompt: task line present in reason",
-                         "Task: ... line", reason_v[:200])
 
             (crew_dir / "build-state.json").unlink()
 
-            # Measure-twice terse/verbose (same contract as the build loop).
+            # Measure-twice nudge (same contract as the build loop).
             (crew_dir / "measure-twice-state.json").write_text(
                 '{"active": true, "task_description": "Design profiles", "plan_file": ".crew/plans/profiles.md"}'
             )
-            out_terse_mt = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if "When APPROVED" not in out_terse_mt:
-                log_pass("Terse nudge (mt): recipe absent")
+            out_nudge_mt = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
+            if "/crew:cancel-measure-twice" in out_nudge_mt and "Just wait" in out_nudge_mt:
+                log_pass("Nudge (mt): keeps the wait guard + exit command")
             else:
-                log_fail("Terse nudge (mt): recipe absent",
-                         "does NOT contain 'When APPROVED'", out_terse_mt[:300])
+                log_fail("Nudge (mt): keeps the wait guard + exit command",
+                         "contains 'Just wait' and '/crew:cancel-measure-twice'", out_nudge_mt[:300])
 
-            if "/crew:cancel-measure-twice" in out_terse_mt and "Just wait" in out_terse_mt:
-                log_pass("Terse nudge (mt): keeps the wait guard + exit command")
+            if ("[Measure-Twice Loop]" in out_nudge_mt and "stop fires: 1/150" in out_nudge_mt
+                    and "Round" not in out_nudge_mt
+                    and "Design profiles" in out_nudge_mt
+                    and ".crew/plans/profiles.md" in out_nudge_mt):
+                log_pass("Nudge (mt): banner (no round counter) + budget line + task/plan")
             else:
-                log_fail("Terse nudge (mt): keeps the wait guard + exit command",
-                         "contains 'Just wait' and '/crew:cancel-measure-twice'", out_terse_mt[:300])
-
-            if ("[Measure-Twice Loop]" in out_terse_mt and "stop fires: 1/150" in out_terse_mt
-                    and "Round" not in out_terse_mt
-                    and "Design profiles" in out_terse_mt
-                    and ".crew/plans/profiles.md" in out_terse_mt):
-                log_pass("Terse nudge (mt): banner (no round counter) + budget line + task/plan")
-            else:
-                log_fail("Terse nudge (mt): banner (no round counter) + budget line + task/plan",
+                log_fail("Nudge (mt): banner (no round counter) + budget line + task/plan",
                          "'[Measure-Twice Loop]', no 'Round', stop fires: 1/150, task and plan present",
-                         out_terse_mt[:300])
+                         out_nudge_mt[:300])
 
-            if "phase=drafting" in out_terse_mt and "round=0" in out_terse_mt:
-                log_pass("Terse nudge (mt): status line reports phase + round")
+            if "phase=drafting" in out_nudge_mt and "round=0" in out_nudge_mt:
+                log_pass("Nudge (mt): status line reports phase + round")
             else:
-                log_fail("Terse nudge (mt): status line reports phase + round",
-                         "contains 'phase=drafting' and 'round=0'", out_terse_mt[:300])
+                log_fail("Nudge (mt): status line reports phase + round",
+                         "contains 'phase=drafting' and 'round=0'", out_nudge_mt[:300])
 
-            out_terse_mt2 = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if "[Measure-Twice Loop]" in out_terse_mt2 and "stop fires: 2/150" in out_terse_mt2:
-                log_pass("Terse nudge (mt): second fire bumps stop_fires")
+            out_nudge_mt2 = run_script(persistent_mode, json.dumps({"directory": str(test_path)}))
+            if "[Measure-Twice Loop]" in out_nudge_mt2 and "stop fires: 2/150" in out_nudge_mt2:
+                log_pass("Nudge (mt): second fire bumps stop_fires")
             else:
-                log_fail("Terse nudge (mt): second fire bumps stop_fires",
-                         "contains '[Measure-Twice Loop]' and 'stop fires: 2/150'", out_terse_mt2[:300])
-
-            out_mt_v = run_script_verbose(persistent_mode, json.dumps({"directory": str(test_path)}))
-            if "Verify via the multi-model panel" in out_mt_v:
-                log_pass("Verbose nudge (mt): full recipe present")
-            else:
-                log_fail("Verbose nudge (mt): full recipe present",
-                         "contains 'Verify via the multi-model panel'", out_mt_v[:300])
-
-            if ("state begin-review mt" in out_mt_v
-                    and "state record-verdict mt" in out_mt_v):
-                log_pass("Verbose nudge (mt): recipe prescribes begin-review + record-verdict")
-            else:
-                log_fail("Verbose nudge (mt): recipe prescribes begin-review + record-verdict",
-                         "contains 'state begin-review mt' and 'state record-verdict mt'",
-                         out_mt_v[:600])
-
-            # EXACTLY ONE step owns record-verdict. A recipe that recorded, then
-            # said "record it, then deactivate" a step later prescribed a second
-            # call that record-verdict refuses from phase=done: an orchestrator
-            # following the steps literally could never complete the loop.
-            if out_mt_v.count("state record-verdict mt") == 1:
-                log_pass("Verbose nudge (mt): record-verdict prescribed exactly once")
-            else:
-                log_fail("Verbose nudge (mt): record-verdict prescribed exactly once",
-                         "1 occurrence of 'state record-verdict mt'",
-                         f"{out_mt_v.count('state record-verdict mt')} occurrences")
-
-            if ("state show mt" in out_mt_v and "round=7 or higher" in out_mt_v
-                    and "or a REJECT" in out_mt_v and "state await mt" in out_mt_v):
-                log_pass("Verbose nudge (mt): round limit hands back at round 7")
-            else:
-                log_fail("Verbose nudge (mt): round limit hands back at round 7",
-                         "'state show mt', 'round=7 or higher', 'or a REJECT', 'state await mt'",
-                         out_mt_v[:600])
+                log_fail("Nudge (mt): second fire bumps stop_fires",
+                         "contains '[Measure-Twice Loop]' and 'stop fires: 2/150'", out_nudge_mt2[:300])
 
             (crew_dir / "measure-twice-state.json").unlink()
 
@@ -2084,20 +1831,12 @@ def main():
                 "Session ID: test-sess-123",
             )
 
-            # Session ID preamble present in BOTH terse and verbose
             test_contains(
-                "SessionStart (terse) - 'Pass this session ID' preamble present",
+                "SessionStart - 'Pass this session ID' preamble present",
                 session_start,
                 json.dumps({"directory": str(test_path), "session_id": "test-sess-123"}),
                 "Pass this session ID",
             )
-            output_sid_v = run_script_verbose(
-                session_start, json.dumps({"directory": str(test_path), "session_id": "test-sess-123"}))
-            if "Pass this session ID" in output_sid_v:
-                log_pass("SessionStart (verbose) - 'Pass this session ID' preamble present")
-            else:
-                log_fail("SessionStart (verbose) - 'Pass this session ID' preamble present",
-                         "contains 'Pass this session ID'", output_sid_v[:300])
 
             # Preamble references the CLAUDE_SESSION_ID environment variable claim
             test_contains(
@@ -2687,7 +2426,7 @@ def main():
                                  "kept", f"reaped={reaped} exists={swapped_lock.exists()}")
 
             # =========================================================================
-            # MODELS HELPER TESTS (is_verbose / truncate)
+            # MODELS HELPER TESTS (truncate)
             # =========================================================================
             log_section("models.py helpers")
 
@@ -2695,38 +2434,7 @@ def main():
             models_spec = importlib.util.spec_from_file_location("crew_models", SCRIPT_DIR / "models.py")
             models_module = importlib.util.module_from_spec(models_spec)
             models_spec.loader.exec_module(models_module)
-            is_verbose = models_module.is_verbose
             truncate = models_module.truncate
-
-            # is_verbose: truthy values
-            saved_verbose = os.environ.pop("CREW_VERBOSE", None)
-            try:
-                for val in ("1", "true", "TRUE", "yes", "Yes"):
-                    os.environ["CREW_VERBOSE"] = val
-                    if is_verbose():
-                        log_pass(f"is_verbose() True for CREW_VERBOSE={val!r}")
-                    else:
-                        log_fail(f"is_verbose() True for CREW_VERBOSE={val!r}", "True", "False")
-
-                # is_verbose: falsy values
-                for val in ("", "0", "false", "no", "off"):
-                    os.environ["CREW_VERBOSE"] = val
-                    if not is_verbose():
-                        log_pass(f"is_verbose() False for CREW_VERBOSE={val!r}")
-                    else:
-                        log_fail(f"is_verbose() False for CREW_VERBOSE={val!r}", "False", "True")
-
-                # is_verbose: unset
-                os.environ.pop("CREW_VERBOSE", None)
-                if not is_verbose():
-                    log_pass("is_verbose() False when CREW_VERBOSE unset")
-                else:
-                    log_fail("is_verbose() False when CREW_VERBOSE unset", "False", "True")
-            finally:
-                if saved_verbose is not None:
-                    os.environ["CREW_VERBOSE"] = saved_verbose
-                else:
-                    os.environ.pop("CREW_VERBOSE", None)
 
             # truncate: short text unchanged
             if truncate("hello", 120) == "hello":
@@ -3048,7 +2756,6 @@ def main():
             # to it), so the sweep lands on that tree. ---
             def _session_start_context(cwd: Path) -> str:
                 env = _neutral_env()
-                env.pop("CREW_VERBOSE", None)
                 env["CLAUDE_PROJECT_DIR"] = str(cwd)
                 proc = subprocess.run(
                     [sys.executable, str(session_start)],
@@ -4275,7 +3982,6 @@ def main():
                         banner="Build Loop",
                         task_text="raced task",
                         detail_lines=[],
-                        recipe="RECIPE BODY",
                         cancel_cmd="/crew:cancel-build",
                         done_body='ONE step remains: "crew" state deactivate bl',
                     )
@@ -6481,23 +6187,21 @@ def main():
                 sp.write_text(json.dumps(st), encoding="utf-8")
 
                 payload = json.dumps({"directory": str(rv_root), "session_id": sid})
-                # Terse AND verbose: at `done` there are no seats in flight, so the
-                # terse wait guard is wrong too and the deactivate routing must
-                # override verbosity rather than hide behind it.
-                for label, out in (("terse", run_script(persistent_mode, payload)),
-                                   ("verbose", run_script_verbose(persistent_mode, payload))):
-                    routes_to_deactivate = f"state deactivate {loop}" in out
-                    prescribes_dead_verbs = (f"state begin-review {loop}" in out
-                                             or f"state record-verdict {loop}" in out)
-                    if routes_to_deactivate and not prescribes_dead_verbs:
-                        log_pass(f"{label} nudge ({loop}) at phase=done: routes to deactivate, "
-                                 f"prescribes neither review verb")
-                    else:
-                        log_fail(f"{label} nudge ({loop}) at phase=done: routes to deactivate, "
-                                 f"prescribes neither review verb",
-                                 f"contains 'state deactivate {loop}', no prescribed "
-                                 f"begin-review/record-verdict",
-                                 out[:400])
+                # At `done` no seat is in flight, so the wait guard is wrong too:
+                # the deactivate routing replaces it.
+                out = run_script(persistent_mode, payload)
+                routes_to_deactivate = f"state deactivate {loop}" in out
+                prescribes_dead_verbs = (f"state begin-review {loop}" in out
+                                         or f"state record-verdict {loop}" in out)
+                if routes_to_deactivate and not prescribes_dead_verbs:
+                    log_pass(f"nudge ({loop}) at phase=done: routes to deactivate, "
+                             f"prescribes neither review verb")
+                else:
+                    log_fail(f"nudge ({loop}) at phase=done: routes to deactivate, "
+                             f"prescribes neither review verb",
+                             f"contains 'state deactivate {loop}', no prescribed "
+                             f"begin-review/record-verdict",
+                             out[:400])
 
                 # The nudge still blocks (the loop IS active) and still names the
                 # way out, so `done` is a route, never a trap.

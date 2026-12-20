@@ -16,7 +16,7 @@ Paths are relative to `plugins/crew/scripts/`.
   0600 from birth), `SCHEMA_VERSION`.
   `state_discovery.py`: `crew_base()`, `anchor_path`, state-file naming.
 - `persistent-mode.py`: the Stop hook. `session-start.py`: the SessionStart
-  hook (loop banner, crew agent hint, stale-state sweep, orphan report).
+  hook (loop banner, stale-state sweep, orphan report).
 - `host_policy.py`: the one host-detection table. `pi_context.py`: Pi bash-tool
   identity. `artifact_prune.py`: the enumerate-only stale-artifact finder
   shared by `crew swab` and session-start.
@@ -404,17 +404,9 @@ fields, so it's a no-op, not enforcement.
   session ended at its first stop attempt.
 - **SessionStart context goes through `additionalContext`**
   (`SessionStartResult.with_context`), not `message`.
-- **`build_plugin_guidance` names no other plugin's skill and no LSP.** It used
-  to walk the tree for Kotlin, Gradle and Exposed markers, name another
-  plugin's matching skills, and order a Kotlin LSP load; both halves asserted
-  what crew cannot verify. crew cannot see whether another plugin is installed,
-  and a skill that plugin had deleted went on being advertised for days: stack
-  detection belongs to the plugin that ships the skills, the only one that can
-  gate each name on the skill being present. The LSP block ordered a required
-  `ToolSearch(query='select:LSP')` first action without being able to check
-  that the tool exists, is configured for Kotlin, or has a server running;
-  language-server wiring is harness configuration, so it is gone rather than
-  moved. A test in `tests/test-hooks.py` pins this.
+- **SessionStart lists no agents and names no other plugin's components.** The
+  Task tool already lists every agent, and crew cannot see whether another
+  plugin is installed, so a cross-plugin list goes stale silently.
 - `CREW_HOOK_DEBUG` appends to `.crew/hook-payload-keys.txt`, which nothing
   sweeps: truncate it by hand.
 

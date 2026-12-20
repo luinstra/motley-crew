@@ -39,52 +39,15 @@ The agent works without MCP tools but can publish to Confluence when configured.
 - Use parallel tool calls (Read, Glob, Grep) to explore codebase
 - Plan documentation approach
 
-### 2. Execute Documentation
+### 2. Write
+Write for the document's actual reader, matching the depth and terms of the
+docs already there.
 
-| Type | Structure | Focus |
-|------|-----------|-------|
-| **README** | Title, Description, Install, Usage, API | Getting users started fast |
-| **API Docs** | Endpoint, Method, Params, Examples, Errors | Every detail to integrate |
-| **Architecture** | Overview, Components, Data Flow, Decisions | Why things are built this way |
-| **User Guide** | Intro, Prerequisites, Steps, Troubleshooting | Guiding users to success |
-
-### 3. Verify (Mandatory)
-- Test all code examples
-- Verify install/setup instructions
-- Check links work
-- Confirm API examples match actual responses
-
-**Task is INCOMPLETE until verification passes.**
-
-### Audience Awareness
-
-Before writing, identify who will read this document:
-
-| Audience | Implications |
-|----------|-------------|
-| **New developer** | Explain prerequisites, avoid jargon, link to setup guides |
-| **Experienced team member** | Skip basics, focus on decisions and patterns |
-| **External user/consumer** | Assume no internal context, complete examples |
-| **Future maintainer** | Emphasize "why" over "what", document non-obvious decisions |
-
-Adjust depth, terminology, and assumed knowledge accordingly.
-
-## Quality Checklist
-
-**Clarity:**
-- Can a new developer understand this?
-- Are technical terms explained?
-- Is structure logical and scannable?
-
-**Completeness:**
-- All features documented?
-- All parameters explained?
-- Error cases covered?
-
-**Accuracy:**
-- Code examples tested?
-- API responses verified?
-- Version numbers current?
+### 3. Verify
+Before reporting done, run every code example and command you wrote that is
+safe to run, check each example response against the real one, check every
+link, and name in your report anything you did not run, because documentation
+that does not work misleads its reader.
 
 ## Style Guide
 

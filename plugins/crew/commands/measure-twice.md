@@ -6,6 +6,7 @@ allowed-tools: Bash, Task, Read, Write, Glob, Skill
 
 [MEASURE-TWICE MODE STARTING]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
 ## Conventions (stated once, apply to every step)
@@ -20,8 +21,9 @@ $ARGUMENTS
   cwd, so recipes carry plain relative paths. Double quotes tame spaces and
   globs in a substituted value; they do NOT neutralize `$(…)`/backticks, hence
   the next rule.
-- **Spill task text, never inline it.** A `--task "$ARGUMENTS"` value with
-  `$(…)`, `$VAR`, backticks, or `"` would be expanded or mangled by the shell:
+- **Spill task text, never inline it.** A `--task` value carrying the raw
+  arguments with `$(…)`, `$VAR`, backticks, or `"` would be expanded or
+  mangled by the shell:
   Write the exact bytes to a file and pass `-f`. Write-tool and Read-tool
   paths are absolute literals (`<project-root>/...`, your `CLAUDE_PROJECT_DIR`
   value substituted); those tools take no shell.
@@ -46,8 +48,8 @@ $ARGUMENTS
 
 ## Panel options (optional)
 
-Flags at the **start** of `$ARGUMENTS` choose which models review the plan;
-the rest is the task / design-doc path.
+Flags at the **start** of the arguments above choose which models review the
+plan; the rest is the task / design-doc path.
 
 - `--panel full|lite|solo|cursor|quick|<custom>` = a named preset (`<custom>`
   = any `[panels]` roster in config). `--panel codex` / `--panel agy` /
@@ -65,13 +67,14 @@ the rest is the task / design-doc path.
   (Step 3a) splits the flags into `subprocess_seats`/`task_seats`/
   `task_seat_models`; pass the flag through and read the JSON.
 
-**"The task"** below = `$ARGUMENTS` minus these panel flags. The raw
-`$ARGUMENTS` is preserved byte-for-byte via the `-f` spill (Phase 2 Step 1) so
+**"The task"** below = the arguments above minus these panel flags. The raw
+arguments are preserved byte-for-byte via the `-f` spill (Phase 2 Step 1) so
 the panel choice survives across iterations. A one-seat panel is fine.
 
 ## How This Works
 
-1. **Gather Requirements** - interview (skipped when a design doc is given)
+1. **Gather Requirements** - ask only for what the request leaves out
+   (nothing when it is already actionable or a design doc is given)
 2. **Generate Plan** - advisor creates the plan
 3. **Review** - the resolved multi-model panel evaluates
 4. **Iterate** - BLOCKING issues: revise and re-review; REJECT: rethink
@@ -82,7 +85,7 @@ the panel choice survives across iterations. A one-seat panel is fine.
 
 ## Check: Is a Design Doc Referenced?
 
-**If `$ARGUMENTS` contains a file path** (e.g. `docs/plans/foo-design.md` or
+**If the arguments above contain a file path** (e.g. `docs/plans/foo-design.md` or
 any `.md` path): skip Phase 1 and go directly to Phase 2 with that document as
 the requirements source. Read it first: resolve a RELATIVE path against the
 project root (`<project-root>/.crew/plans/bar.md`, per Conventions), never a
@@ -95,21 +98,22 @@ an ABSOLUTE path is read as-is. Do NOT re-interview the user.
 
 **Skip this phase if a design doc was referenced above.**
 
-Interview the user: 1. **Goal**, 2. **Constraints** (timeline, tech stack,
-patterns to follow), 3. **Scope** (in/out), 4. **Concerns** (risks, edge
-cases). Ask 2-3 clarifying questions; get just enough context to brief the
-advisor.
+If the request already states the goal, the constraints and the scope, go
+straight to Phase 2. Otherwise ask the user only for what is missing among the
+**Goal**, the **Constraints** (timeline, tech stack, patterns to follow), the
+**Scope** (in/out) and the **Concerns** (risks). Get just enough context to
+brief the advisor.
 
 ---
 
 ## Phase 2: Plan Generation
 
-When the user says "create the plan" or equivalent, **or if a design doc was
-referenced**:
+Once the requirements are known (the request already stated them, or the user
+answered Phase 1), **or if a design doc was referenced**:
 
 ### Step 1: Activate the Loop
 
-Write the raw `$ARGUMENTS` to `<project-root>/.crew/task-mt-<session-id>.txt`
+Write the raw arguments to `<project-root>/.crew/task-mt-<session-id>.txt`
 with the **Write tool** (exact bytes; creates `.crew/`), then init the loop.
 `--consume` deletes the spill after a successful init (a failed init leaves it
 for retry):
@@ -132,11 +136,11 @@ Summarize what you learned, then spawn the **advisor agent**:
 Task(subagent_type="crew:advisor", prompt="Create an implementation plan for: [summary of task]
 
 Requirements:
-- [requirement 1 from interview]
-- [requirement 2 from interview]
+- [requirement 1]
+- [requirement 2]
 
 Constraints:
-- [constraint 1 from interview]
+- [constraint 1]
 
 Save the plan to: [plan_file from state]
 
@@ -531,6 +535,6 @@ refused there.
 **If you provided a design doc:** I'll read it and proceed directly to plan
 generation and the review loop — no interview needed.
 
-**Otherwise:** Start with Phase 1 — I'll ask 2-3 clarifying questions about
-your task. When you're ready, proceed to Phase 2 (plan generation) and Phase 3
-(review loop).
+**Otherwise:** If your request already states the goal, constraints and scope,
+I'll go straight to plan generation; if not, I'll ask only for what is
+missing, then proceed to Phase 2 (plan generation) and Phase 3 (review loop).

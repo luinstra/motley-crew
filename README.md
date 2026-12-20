@@ -493,7 +493,7 @@ Hooks run automatically at specific points in the session.
 
 | Hook | When | What It Does |
 |------|------|--------------|
-| **SessionStart** | Session begins | Reports this session's active build / measure-twice loop and names crew's agents |
+| **SessionStart** | Session begins | Reports this session's active build / measure-twice loop |
 | **Stop** | Claude tries to stop | Enforces build loop / measure-twice continuation |
 
 ### Persistence Behavior
@@ -517,17 +517,6 @@ A build loop normally ends on a completing verdict from the multi-model review p
 - **A hook-owned safety limit** (a stop-fire cap or the wall-clock deadline), which force-exits the loop and asks for a status report instead of an approval.
 - **A parked turn.** While the session still has background work in flight (its own panel seats, but also any unrelated background shell: a dev server, a `tail -f`), the Stop is ALLOWED and the turn ends: waiting is not quitting, and the session resumes when that work completes. The loop stays active. Consecutive parked turns are capped (20), after which a parked stop is nudged like any other, so a background process that never exits cannot switch the loop off.
 
-### SessionStart Agent Guidance
-
-crew's SessionStart hook names its own agents in every session. Output volume is controlled by the `CREW_VERBOSE` environment variable:
-
-| `CREW_VERBOSE` | Agent output |
-|----------------|--------------|
-| unset (default) | Single line listing agents |
-| `1` | Full `<system-reminder>` block with per-agent notes |
-
-crew names no skills. It cannot see whether another plugin is installed, so a skill list kept here would advertise skills that may not exist, and would go stale whenever that plugin changed.
-
 ## Project Structure
 
 ```
@@ -548,7 +537,7 @@ motley-crew/
 │       │   ├── crew-state.py       # Loop state CLI
 │       │   ├── models.py           # Dataclasses for JSON structures
 │       │   ├── persistent-mode.py  # Build + measure-twice loop enforcement
-│       │   ├── session-start.py    # Loop status, agent guidance, cleanup
+│       │   ├── session-start.py    # Loop status, cleanup
 │       │   └── tests/              # Test suite (test-hooks.py, test-multiagent.py, test-pi-adapter.py, test-version-bump.py, fixtures/)
 │       └── docs/
 │           └── CLAUDE.md     # Operating instructions (installed by /crew:crew-config)

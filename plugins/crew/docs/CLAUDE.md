@@ -18,9 +18,8 @@ hand-maintained copy in your CLAUDE.md goes stale the moment crew updates (it
 has, naming agents and commands that no longer existed). Read it from the
 source instead:
 
-- **Agents**: the Task tool lists each agent with its description. Crew's
-  SessionStart hook also names the ones you invoke directly; the rest
-  (review-panel seats and their helpers) are driven by the commands, not called
+- **Agents**: the Task tool lists each agent with its description. The
+  review-panel seats and their helpers are driven by the commands, not called
   by hand.
 - **Slash commands**: `/help`, or the command list in the motley-crew repository's top-level `README.md`.
 

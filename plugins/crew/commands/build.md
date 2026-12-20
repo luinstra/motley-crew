@@ -6,11 +6,12 @@ allowed-tools: Bash, Task, Read, Write, Glob, Skill
 
 [BUILD LOOP STARTING]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
-You orchestrate; you don't implement. The executor step does each round's
-work, the panel verifies the working-tree diff, and the loop completes only on
-a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
+> You orchestrate; you don't implement. The executor step does each round's
+> work, the panel verifies the working-tree diff, and the loop completes only on
+> a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
 
 ## Conventions (stated once, apply to every step)
 
@@ -25,10 +26,11 @@ a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
   double-quoted ABSOLUTE literal, your `CLAUDE_PROJECT_DIR` value substituted
   for `<project-root>`. Double quotes tame spaces and globs in a substituted
   value; they do NOT neutralize `$(…)`/backticks, hence the next rule.
-- **Spill task text, never inline it.** A positional/`--prompt "$ARGUMENTS"`
-  value with `$(…)`, `$VAR`, backticks, or `"` would be expanded or mangled by
-  the shell: Write the exact bytes to a file and pass `-f`. Write-tool paths
-  are absolute literals (`<project-root>/...`); Write takes no shell.
+- **Spill task text, never inline it.** A positional or `--prompt` value
+  carrying the raw arguments with `$(…)`, `$VAR`, backticks, or `"` would be
+  expanded or mangled by the shell: Write the exact bytes to a file and pass
+  `-f`. Write-tool paths are absolute literals (`<project-root>/...`); Write
+  takes no shell.
 - **`<session_segment>`, never the raw id, in reconstructed run-dir paths**:
   it is the session's review folder name as the engine resolved it (from the
   prep JSON); for a UUID session it is a dated name such as
@@ -52,8 +54,8 @@ a completing verdict. On [BLOCKING] findings you re-delegate and re-verify.
 
 ## Panel options (optional)
 
-Flags at the **start** of `$ARGUMENTS` choose which models verify; the rest is
-the task.
+Flags at the **start** of the arguments above choose which models verify; the
+rest is the task.
 
 - `--panel full|lite|solo|cursor|quick|<custom>` = a named preset (`<custom>`
   = any `[panels]` roster in config). `--panel codex` / `--panel agy` /
@@ -71,14 +73,14 @@ the task.
   (Step 2a) splits the flags into `subprocess_seats`/`task_seats`/
   `task_seat_models`; pass the flag through and read the JSON.
 
-**"The task"** below = `$ARGUMENTS` minus panel and `--executor` flags. The
-raw `$ARGUMENTS` is preserved byte-for-byte via the `-f` spill so the panel
+**"The task"** below = the arguments above minus panel and `--executor` flags.
+The raw arguments are preserved byte-for-byte via the `-f` spill so the panel
 choice survives across iterations. A one-seat panel is fine.
 
 ## Executor option (optional)
 
 The IMPLEMENT step defaults to `Task(crew:executor)` (Claude); `--executor
-<seat>` (start-of-`$ARGUMENTS`) routes it through an external resolved
+<seat>` (at the start of the arguments) routes it through an external resolved
 write-capable seat instead (or the literal `crew:executor` to force the
 default),
 the panel still gating completion. A Claude seat such as `opus` runs the same
@@ -123,7 +125,7 @@ is consulted.
 
 ## MANDATORY: Activate the Loop
 
-Write the raw `$ARGUMENTS` to `<project-root>/.crew/task-bl-<session-id>.txt`
+Write the raw arguments to `<project-root>/.crew/task-bl-<session-id>.txt`
 with the **Write tool** (exact bytes; creates `.crew/`), then init. Pass the
 resolved executor settings into init. `--consume` deletes the spill after a
 successful init (a failed init leaves it for retry):
@@ -240,6 +242,8 @@ capture the summary for Step 2b:
 Execute: <the task>
 
 Work through the task systematically. Implement the changes, run builds/tests where applicable, and report back: what you changed, what you verified, and any blockers.
+
+For each check you ran, report the exact command and the last lines of its output or its exit status. If you ran no checks, say so plainly.
 ```
 
 ## Step 2: Get Multi-Model Verification
@@ -574,6 +578,8 @@ Also fix these:
 fix that structure once, then re-check every listed finding against the fix.]
 
 Address each issue. Report what you changed and what you verified. Fix these issues, plus any real bug you hit while doing so; add no design beyond what each fix needs.
+
+For each check you ran, report the exact command and the last lines of its output or its exit status. If you ran no checks, say so plainly.
 ```
 
 ## Step 4: Complete the Loop

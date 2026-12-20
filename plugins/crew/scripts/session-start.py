@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Claude Crew Session Start Hook
-Restores persistent mode states and injects crew's own agent guidance.
+Restores persistent mode states and sweeps crew's stale state files.
 """
 
 # --- Version guard: stdlib-only, old-parseable, BEFORE any project import.
@@ -50,7 +50,6 @@ from models import (
     elapsed_minutes,
     get_file_age_days,
     count_incomplete_todos,
-    is_verbose,
     read_state_json,
     DEFAULT_DEADLINE_MINUTES,
     DEFAULT_MAX_STOP_FIRES,
@@ -283,36 +282,6 @@ def report_stale_artifacts(crew_dir: Path | None = None) -> str:
     )
 
 
-def build_plugin_guidance() -> str:
-    """Build crew's own agent guidance for session context.
-
-    Output is gated by CREW_VERBOSE (see ``is_verbose``): the default is a TERSE
-    one-liner, the full bulleted block only when CREW_VERBOSE is set. Tech-stack
-    detection and skill advertisement belong to the plugin that OWNS the skills,
-    not here: crew cannot see whether another plugin is installed, so a mapping
-    kept here goes stale silently.
-    """
-    lines = []
-    verbose = is_verbose()
-
-    if verbose:
-        lines.extend([
-            "<system-reminder>",
-            "**Crew agents** for specialized work:",
-            "- Analysis/debugging/planning: `advisor` agent",
-            "- Implementation: `executor` agent",
-            "- Documentation: `document-writer` agent",
-            "- Codebase search: `reader` agent",
-            "</system-reminder>",
-        ])
-    else:
-        lines.append(
-            "Crew agents (via Task tool): advisor, executor, document-writer, reader."
-        )
-
-    return "\n".join(lines)
-
-
 def loop_budget_line(data: dict) -> str:
     """The restored loop's REAL budget: the two hook-owned bounds that can end it.
 
@@ -521,14 +490,10 @@ def main():
     # re-resolving the same root (it does not change which tree it reads).
     swab_notice = report_stale_artifacts(crew_dir)
 
-    # Build crew's agent guidance
-    guidance = build_plugin_guidance()
-
     # Build session status messages (session-scoped)
     status_messages = build_session_status(directory, home, session_id)
 
-    # Combine guidance and status into additionalContext
-    context_parts = [guidance]
+    context_parts = []
     if status_messages:
         context_parts.append("\n".join(status_messages))
     # The swab notice rides the same additionalContext channel as the rest of the

@@ -60,7 +60,7 @@ _PLAN_CRITERIA = """\
 Score the plan against EACH criterion (PASS or FAIL, with a one-line reason):
 - Clarity: Can someone execute this without guessing?
 - Testability: Are acceptance criteria concrete and measurable?
-- Completeness: Are edge cases and dependencies addressed?
+- Completeness: Does the plan cover the requirements and dependencies it states?
 - Context: Does the plan explain WHY, not just WHAT?"""
 
 _CODE_CRITERIA = """\

@@ -3,7 +3,7 @@
 You are running a shared Crew command doc on the Pi host. These rules adapt it to Pi and win where the doc assumes Claude Code.
 
 - Pi session id: `<session-id>`. Project root: `<project-root>`.
-- The user's arguments replace the doc's first standalone `$ARGUMENTS` line, verbatim. Every later `$ARGUMENTS` in the doc means that same text.
+- The user's arguments replace the doc's first standalone `$ARGUMENTS` line, verbatim.
 - This rendered workflow is saved at `<recipe-path>`. Read it again if compaction loses the steps.
 - The dispatcher prefix is this exact literal:
 

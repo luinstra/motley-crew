@@ -6,6 +6,7 @@ allowed-tools: Bash, Read, Glob, Write
 
 [DISPATCH — write-mode single-seat delegation]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
 > **What this is.** The EXECUTION complement to `/crew:review` /
@@ -40,7 +41,7 @@ resolver records the selected execution `channel` alongside its executor.
 
 ## Step 1 — Parse an optional LEADING `--seat`
 
-`--seat <name>` is recognized **only as the LEADING flag** of `$ARGUMENTS`. A
+`--seat <name>` is recognized **only as the LEADING flag** of the arguments. A
 `--seat` at the END of the task text is task DATA, not a flag. Everything
 after the optional leading `--seat <name>` is the TASK.
 

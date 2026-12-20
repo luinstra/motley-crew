@@ -8140,7 +8140,7 @@ def test_measure_twice_md_loop_sentinels():
     norm = " ".join(raw.split())
 
     pins = [
-        ("literal 1", "**If `$ARGUMENTS` contains a file path**"),
+        ("literal 1", "**If the arguments above contain a file path**"),
         ("literal 2", "Do NOT re-interview the user."),
         ("literal 3", "**Skip this phase if a design doc was referenced above.**"),
         ("literal 4", "Then get the state to find the plan file path:"),
@@ -12515,6 +12515,22 @@ def test_command_fences_no_expansions():
                   and "reviews/<session-id>" not in l
                   for l in coll),
               "quoted relative -o/--full, session_segment stem", str(coll))
+
+
+def test_command_arguments_pasted_once():
+    """Claude Code pastes the full request at every `$ARGUMENTS`, so a command
+    doc carries the token at most once, alone on its line: the Pi renderer
+    inlines the request only at a line matching `^\\$ARGUMENTS$`."""
+    log_section("ALL command docs: $ARGUMENTS at most once, alone on its line")
+    mds = sorted((SCRIPT_DIR.parent / "commands").glob("*.md"))
+    check("command markdown dir is non-empty (lint is non-vacuous)",
+          len(mds) > 5, "> 5 command files", str([m.name for m in mds]))
+    for md in mds:
+        text = md.read_text(encoding="utf-8")
+        hits = [l for l in text.splitlines() if "$ARGUMENTS" in l]
+        check(f"{md.name}: $ARGUMENTS appears at most once, alone on its line",
+              text.count("$ARGUMENTS") <= 1 and all(l == "$ARGUMENTS" for l in hits),
+              "at most one standalone $ARGUMENTS line", str(hits))
 
 
 def test_path_arg_anchoring():
@@ -20572,6 +20588,7 @@ def main():
     test_build_md_executor_task_anchoring()
     test_init_md_detection_fence_anchoring()
     test_command_fences_no_expansions()
+    test_command_arguments_pasted_once()
     test_path_arg_anchoring()
     test_repair_seat_name_form()
     test_build_executor()

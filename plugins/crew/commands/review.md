@@ -6,6 +6,7 @@ allowed-tools: Bash, Task, Read, Write, Glob
 
 [MULTI-MODEL REVIEW]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
 ## Conventions
@@ -33,7 +34,7 @@ names via `--seats`. Census: `crew doctor` / the README panel table.
 
 ## Step 1: resolve the target
 
-Read `$ARGUMENTS` after removing panel flags. Choose a plan target when the
+Read the arguments above after removing panel flags. Choose a plan target when the
 request names a plan, a `.md` path, or is empty or `latest` (empty or `latest`
 resolves to the newest `.md` in `<project-root>/.crew/plans/`); choose a code
 target for code, diff, working-tree, branch, commit, or scope wording. Map

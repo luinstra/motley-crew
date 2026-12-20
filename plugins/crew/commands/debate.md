@@ -6,6 +6,7 @@ allowed-tools: Bash, Task, Read, Glob, Write
 
 [CREW-NATIVE DEBATE]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
 > **`allowed-tools` scopes THIS orchestrator only.** Seat tool access is
@@ -26,7 +27,7 @@ $ARGUMENTS
   round, is built by the engine's `render` subcommand. NEVER hand-write a
   seat's prompt: render it so all seats see byte-identical material.
 
-## Options (all optional; flags go at the START of `$ARGUMENTS`)
+## Options (all optional; flags go at the START of the arguments)
 
 - **Rounds**: `--rounds N` (1-5, default **1**). 1 = single-round council;
   N>1 = multi-round debate where each round sees the prior round's positions
@@ -55,8 +56,8 @@ $ARGUMENTS
   seat with no shell (a pi seat). Strip it like the other flags and add it to
   each review-mode `render` (A2.1 and A3).
 
-Resolve the flags to the **roster split**, strip them from `$ARGUMENTS` (the
-remainder is the question/target). **When the user named NEITHER `--panel` NOR
+Resolve the flags to the **roster split**, strip them from the arguments above
+(the remainder is the question/target). **When the user named NEITHER `--panel` NOR
 `--seats`, do NOT assume `full`**: ask the engine for the config-aware split.
 `--json` returns the panel ALREADY split, the same split fields the review
 flows consume, so this command never classifies a seat name or hardcodes a

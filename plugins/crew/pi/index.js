@@ -59,8 +59,8 @@ async function runRole(role, task, ctx, signal) {
   return JSON.parse(await invoke(args, task, ctx, signal));
 }
 
-// Inline the request once, at the doc's standalone `$ARGUMENTS` line; later mentions
-// keep the token (the preamble defines it), so a long request is not repeated.
+// Inline the request at the doc's first standalone `$ARGUMENTS` line, the one place
+// each command doc carries the token; a doc without that line has every mention replaced.
 function inlineArgumentsOnce(text, argument) {
   const at = text.search(/^\$ARGUMENTS$/m);
   if (at < 0) return text.split("$ARGUMENTS").join(argument);

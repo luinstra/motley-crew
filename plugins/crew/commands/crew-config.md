@@ -3,6 +3,9 @@ description: Configure Claude Crew for current project or globally
 allowed-tools: Bash, Read, Edit, Write
 ---
 
+**Arguments (the raw request):**
+$ARGUMENTS
+
 ## Configure Claude Crew
 
 Installs crew's working-style instructions as a SEPARATE crew-owned file, then
@@ -29,7 +32,7 @@ mkdir -p .claude
 cp "${CLAUDE_PLUGIN_ROOT}/docs/CLAUDE.md" .claude/crew-instructions.md
 ```
 
-Global scope, when `$ARGUMENTS` contains "global":
+Global scope, when the arguments above contain "global":
 
 ```bash
 mkdir -p ~/.claude

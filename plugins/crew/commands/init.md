@@ -6,6 +6,7 @@ allowed-tools: Bash, Read
 
 [INIT — config scaffolder / provider detection]
 
+**Arguments (the raw request):**
 $ARGUMENTS
 
 > **What this is.** The onboarding companion to the two tuning files it writes:
@@ -39,7 +40,7 @@ $ARGUMENTS
 
 ## Step 1 — Parse an optional LEADING `--repo`
 
-`--repo` is recognized ONLY as the LEADING token of `$ARGUMENTS`. With
+`--repo` is recognized ONLY as the LEADING token of the arguments. With
 `--repo`, the scaffold targets the per-repo `.crew/config.toml`: seeded
 VERBATIM from an existing global `~/.crew-config.toml` (then lightly
 adjusted), or a fresh cost-safe scaffold when no global exists. Without

@@ -6,7 +6,7 @@ Persistence, specialized agents, and workflow commands for Claude Code.
 
 - **8 specialized agents**: advisor, executor, reader, document-writer, reviewer, panelist, formatter, scribe
 - **Slash commands**: review, debate, dispatch, build/measure-twice loops
-- **2 lifecycle hooks**: SessionStart loop status and agent guidance, Stop persistence enforcement
+- **2 lifecycle hooks**: SessionStart loop status, Stop persistence enforcement
 - **Python state machine**: session-scoped JSON state files in `.crew/`
 - **Pi extension** (`pi/`, experimental): the `/crew:*` commands on the Pi host; see [`docs/pi-host.md`](./docs/pi-host.md)
 

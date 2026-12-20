@@ -35,7 +35,6 @@ from models import (
     update_state_json,
     read_hook_input,
     record_hook_payload_keys,
-    is_verbose,
     override_completion_note,
     truncate,
     utc_now_iso,
@@ -355,7 +354,7 @@ def _done_body(loop, session_flag, closing, cancel_cmd, state) -> str:
 {closing} To exit without that: `{cancel_cmd}`"""
 
 
-def _handle_loop(loop_file, state, parked, banner, task_text, detail_lines, recipe,
+def _handle_loop(loop_file, state, parked, banner, task_text, detail_lines,
                  cancel_cmd, done_body=""):
     """Shared Stop handling for both loops. Emits output; returns True if handled.
 
@@ -433,21 +432,12 @@ what did not, and what you were waiting on."""
         # above are the two.)
         _persist_fires(loop_file, state, stop_delta=1, parked="reset")
 
-    # From `done` the guidance is phase-specific and REPLACES both bodies: the
-    # verdict is already recorded, so `begin-review` and `record-verdict` would
-    # both refuse, and a loop nudged onto them cannot progress while the hook
-    # keeps blocking. The terse wait guard is wrong here too (a recorded verdict
-    # means no seat is in flight), so `done` overrides verbosity rather than
-    # sitting behind it.
+    # From `done` the guidance REPLACES the wait guard: the verdict is already
+    # recorded, so no seat is in flight and `begin-review` and `record-verdict`
+    # would both refuse. Otherwise the wait guard is the body, because re-running
+    # a panel mid-flight deletes the seats that already landed.
     if done_body and completed:
         body = done_body
-    # Otherwise the full recipe is CREW_VERBOSE-only. It used to also print on the
-    # first fire, but the first fire is not special: the loop parks and re-fires
-    # many times per round, so that only bought a wall of text at the least useful
-    # moment. The one line that must survive terse mode is the wait guard:
-    # re-running a panel mid-flight deletes the seats that already landed.
-    elif is_verbose():
-        body = recipe
     else:
         body = (
             f"Waiting on seats? Just wait. Do NOT re-run the panel or clear "
@@ -504,26 +494,6 @@ def main():
                     banner="Build Loop",
                     task_text=truncate(loop_state.task, 120),
                     detail_lines=[],
-                    recipe=f"""
-Continue working. When complete, verify via the multi-model panel
-(/crew:build Step 2):
-1. "${{CLAUDE_PLUGIN_ROOT}}/crew" review-prep working-tree{session_flag}
-2. "${{CLAUDE_PLUGIN_ROOT}}/crew" state begin-review bl{session_flag} (freeze the run identity BEFORE any seat runs; leave the tree alone until the verdict is recorded)
-3. Fan out the PENDING seats from the prep JSON (a resumed run relaunches only those), wait for every seat, collect the FULL roster, synthesize
-4. Choose the verdict the digest supports. If its quorum header reads NOT MET, a COMPLETING verdict (APPROVED, or REVISE --minor-only) needs the user's explicit --force at step 5: quorum gates sign-off only. Where the usable seats found real blocking issues, choose a plain REVISE (or REJECT); otherwise relaunch the pending seats (same --run-id) or surface the shortfall, then re-collect and choose from the new digest. If you chose a REVISE with [BLOCKING] or a REJECT and "${{CLAUDE_PLUGIN_ROOT}}/crew" state show bl{session_flag} prints round=7 or higher, do not record it: run "${{CLAUDE_PLUGIN_ROOT}}/crew" state await bl{session_flag} and hand the open findings to the user to decide
-5. Record that ONE chosen verdict: "${{CLAUDE_PLUGIN_ROOT}}/crew" state record-verdict bl <APPROVED|REVISE [--minor-only]|REJECT|FAILED>{session_flag} (the ONE place any verdict is recorded, whichever branch chose it; FAILED only when no seat returned anything usable). A completing verdict may exit 3 (a completion advisory tripped: short quorum, a drifted tree): it recorded NOTHING. Do NOT add --force yourself. Surface the advisory to the user, say what --force would do, and WAIT; re-run with --force ONLY on the user's explicit say-so (it is the human's authorization, never yours to originate)
-6. If that verdict completed the loop (APPROVED, or REVISE --minor-only), it printed phase=done: deactivate the loop and summarize
-7. If REVISE with [BLOCKING] issues, fix and re-verify from step 1
-
-When re-delegating the implement/revision step, route it through the CONFIGURED
-executor (re-resolve via `crew build-executor{session_flag}` / the shared executor-step block in
-/crew:build), NOT a bare `Task(crew:executor)`: substituting Claude for the seat the
-user configured defeats the never-silently-fall-back guarantee.
-
-If you are WAITING on seats that are still running, just wait. Do NOT re-run
-the panel and do NOT clear seat files that already landed.
-
-To exit early: `/crew:cancel-build`""",
                     done_body=_done_body(
                         "bl", session_flag,
                         "Then summarize what was accomplished.",
@@ -551,21 +521,6 @@ To exit early: `/crew:cancel-build`""",
                     banner="Measure-Twice Loop",
                     task_text=truncate(measure_state.task, 120),
                     detail_lines=[f"Plan: {measure_state.plan_file}"],
-                    recipe=f"""
-Continue refining the plan. Verify via the multi-model panel
-(/crew:measure-twice Phase 3):
-1. If a recorded REVISE or REJECT returned the loop to drafting, revise the plan to address its [BLOCKING] issues
-2. "${{CLAUDE_PLUGIN_ROOT}}/crew" review-prep {shlex.quote(measure_state.plan_file)}{session_flag}
-3. "${{CLAUDE_PLUGIN_ROOT}}/crew" state begin-review mt{session_flag} (freeze the run identity BEFORE any seat runs; leave the plan alone until the verdict is recorded)
-4. Fan out the PENDING seats from the prep JSON (a resumed run relaunches only those), wait for every seat, collect the FULL roster, synthesize
-5. Choose the verdict the digest supports. If its quorum header reads NOT MET, a COMPLETING verdict (APPROVED, or REVISE --minor-only) needs the user's explicit --force at step 6: quorum gates sign-off only. Where the usable seats found real blocking issues, choose a plain REVISE (or REJECT); otherwise relaunch the pending seats (same --run-id) or surface the shortfall, then re-collect and choose from the new digest. If you chose a REVISE with [BLOCKING] or a REJECT and "${{CLAUDE_PLUGIN_ROOT}}/crew" state show mt{session_flag} prints round=7 or higher, do not record it: run "${{CLAUDE_PLUGIN_ROOT}}/crew" state await mt{session_flag} and hand the open findings to the user to decide
-6. Record that ONE chosen verdict: "${{CLAUDE_PLUGIN_ROOT}}/crew" state record-verdict mt <APPROVED|REVISE [--minor-only]|REJECT|FAILED>{session_flag} (the ONE place any verdict is recorded, whichever branch chose it; FAILED only when no seat returned anything usable). A completing verdict may exit 3 (a completion advisory tripped: short quorum, a drifted plan): it recorded NOTHING. Do NOT add --force yourself. Surface the advisory to the user, say what --force would do, and WAIT; re-run with --force ONLY on the user's explicit say-so (it is the human's authorization, never yours to originate)
-7. If that verdict completed the loop (APPROVED, or REVISE --minor-only), it printed phase=done: deactivate the loop and present the final plan
-
-If you are WAITING on seats that are still running, just wait. Do NOT re-run
-the panel and do NOT clear seat files that already landed.
-
-To exit early: `/crew:cancel-measure-twice`""",
                     done_body=_done_body(
                         "mt", session_flag,
                         "Then present the final plan.",

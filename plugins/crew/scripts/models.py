@@ -823,11 +823,6 @@ def count_incomplete_todos(path: Path) -> int:
 # Utility Functions
 # =============================================================================
 
-def is_verbose() -> bool:
-    """Return True when CREW_VERBOSE is set to a truthy value."""
-    return os.environ.get("CREW_VERBOSE", "").lower() in ("1", "true", "yes")
-
-
 def truncate(text: str, max_length: int = 120) -> str:
     """Truncate text to max_length chars total (including ellipsis).
 
