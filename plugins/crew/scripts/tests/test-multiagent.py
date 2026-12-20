@@ -3096,16 +3096,16 @@ def test_prompts():
         check(f"reviewer.md states the footer rule: {rule[:40]}",
               rule in reviewer_norm, "rule present", "missing from reviewer.md")
 
-    # The loop recipes hand a fourth revision round to the user instead of
+    # The loop recipes hand an eighth revision round to the user instead of
     # re-delegating it. Each gated table cell leads with the round check: a
     # cell that opened with record-verdict would move the loop past the
     # hand-back before the condition was read.
-    gate = "At `round=3` or higher, follow the round limit below instead. Otherwise "
+    gate = "At `round=7` or higher, follow the round limit below instead. Otherwise "
     for rel, verdicts in (("commands/build.md", ("bl REVISE",)),
                           ("commands/measure-twice.md", ("mt REVISE", "mt REJECT"))):
         doc = " ".join((SCRIPT_DIR.parent / rel).read_text(encoding="utf-8").split())
-        check(f"{rel} hands back at round 3 after await",
-              "**Round limit.**" in doc and "`round=3` or higher" in doc
+        check(f"{rel} hands back at round 7 after await",
+              "**Round limit.**" in doc and "`round=7` or higher" in doc
               and "Run `await`" in doc and "give the user the open findings" in doc,
               "round-limit paragraph", "missing")
         for verdict in verdicts:

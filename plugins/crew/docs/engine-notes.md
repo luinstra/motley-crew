@@ -468,7 +468,7 @@ fields, so it's a no-op, not enforcement.
   convenience. Hard errors stay exit 2, FAILED over a usable panel among them.
   REVISE and REJECT advance `revision_round` (`record-verdict` is its only
   writer), except `REVISE --minor-only`, which completes instead; the
-  three-round hand-back is recipe text, not an engine bound. A second consecutive FAILED deactivates the
+  seven-round hand-back is recipe text, not an engine bound. A second consecutive FAILED deactivates the
   loop in the same transaction (`review_failed`).
 - **Gated `deactivate`.** A live loop turns off only from `phase: done`
   (`exit_kind: approved`) or with `--cancel` (legal from any phase, because an

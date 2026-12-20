@@ -1111,13 +1111,13 @@ def main():
                          f"{out_verbose_bl.count('state record-verdict bl')} occurrences")
 
             # The round limit in /crew:build: a REVISE with [BLOCKING] or a
-            # REJECT at round>=3 goes to the user instead of being recorded.
-            if ("state show bl" in out_verbose_bl and "round=3 or higher" in out_verbose_bl
+            # REJECT at round>=7 goes to the user instead of being recorded.
+            if ("state show bl" in out_verbose_bl and "round=7 or higher" in out_verbose_bl
                     and "or a REJECT" in out_verbose_bl and "state await bl" in out_verbose_bl):
-                log_pass("Verbose nudge (bl): round limit hands back at round 3")
+                log_pass("Verbose nudge (bl): round limit hands back at round 7")
             else:
-                log_fail("Verbose nudge (bl): round limit hands back at round 3",
-                         "'state show bl', 'round=3 or higher', 'or a REJECT', 'state await bl'",
+                log_fail("Verbose nudge (bl): round limit hands back at round 7",
+                         "'state show bl', 'round=7 or higher', 'or a REJECT', 'state await bl'",
                          out_verbose_bl[:600])
 
             # Fires well under the cap keep nudging: only the hook-owned
@@ -1235,12 +1235,12 @@ def main():
                          "1 occurrence of 'state record-verdict mt'",
                          f"{out_mt_v.count('state record-verdict mt')} occurrences")
 
-            if ("state show mt" in out_mt_v and "round=3 or higher" in out_mt_v
+            if ("state show mt" in out_mt_v and "round=7 or higher" in out_mt_v
                     and "or a REJECT" in out_mt_v and "state await mt" in out_mt_v):
-                log_pass("Verbose nudge (mt): round limit hands back at round 3")
+                log_pass("Verbose nudge (mt): round limit hands back at round 7")
             else:
-                log_fail("Verbose nudge (mt): round limit hands back at round 3",
-                         "'state show mt', 'round=3 or higher', 'or a REJECT', 'state await mt'",
+                log_fail("Verbose nudge (mt): round limit hands back at round 7",
+                         "'state show mt', 'round=7 or higher', 'or a REJECT', 'state await mt'",
                          out_mt_v[:600])
 
             (crew_dir / "measure-twice-state.json").unlink()
